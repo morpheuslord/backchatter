@@ -100,11 +100,12 @@ object Link {
     /** The offline packet store's size limit in bytes, which the owner can change. */
     fun packetLimit(c: Context) = prefs(c).getLong("packetLimit", 256L shl 20)
 
-    /** Null while nothing is paired. */
+    /** Null while nothing is paired. On the local network the home address, when known, is tried before the domain. */
     fun peer(c: Context, network: android.net.Network?): Peer? {
         val p = prefs(c)
         val at = p.getString("url", null)?.let { Address.of(it) } ?: return null
-        return Peer(at, p.getString("device", "")!!, Envelope.unb64(p.getString("server", "")!!), LinkKeys.unlock(p.getString("seal", "")!!), LinkKeys::sign, { Net.dial(c, network, it) })
+        val home = if (Net.local(c, network)) lan(c)?.let { Address.of(it, plain = true) } else null
+        return Peer(at, p.getString("device", "")!!, Envelope.unb64(p.getString("server", "")!!), LinkKeys.unlock(p.getString("seal", "")!!), LinkKeys::sign, { a, ms -> Net.dial(c, network, a, connectMs = ms) }, lan = home)
     }
 
     fun answer(a: MainActivity, store: Store, call: MethodCall): Any? {
@@ -160,7 +161,7 @@ object Link {
         try {
             val ask = JSONObject().put("code", code).put("sign_key", Envelope.b64(sign)).put("seal_key", Envelope.b64(seal)).put("name", Build.MODEL.take(60)).put("kind", "phone").put("model", Build.MODEL.take(60)).put("approves", true)
             val own = booleanArrayOf(false)
-            val got = JSONObject(String(Peer.call(at, { Net.dial(c, network, it, own) }, "POST", "/ingest/v1/pair", listOf("Content-Type" to "application/json"), ask.toString().toByteArray(), 20_000)))
+            val got = JSONObject(String(Peer.call(at, { a, ms -> Net.dial(c, network, a, own, ms) }, "POST", "/ingest/v1/pair", listOf("Content-Type" to "application/json"), ask.toString().toByteArray(), 20_000)))
             val device = got.getString("device")
             if (!Regex("[a-z]{2}_[0-9A-Za-z]{6,60}").matches(device)) throw IOException("odd device id")
             if (got.getString("server_key") != Envelope.b64(server)) throw Cant("The server that answered isn’t the one that made this code. Nothing was sent.")

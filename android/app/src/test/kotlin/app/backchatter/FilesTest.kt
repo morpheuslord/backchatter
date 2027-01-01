@@ -31,7 +31,7 @@ class FilesTest {
     private val asked = ArrayList<String>()
     private var spoil = 0; private var odd: String? = null; private var refuse: Pair<Int, String>? = null
 
-    private val peer = Peer(Address.of("https://a.b")!!, "ph_1", key("server_public"), key("phone_seal_private"), { b -> Signature.getInstance("SHA256withECDSA").run { initSign(sign.private); update(b); sign() } }, { Line() }, { 1000 })
+    private val peer = Peer(Address.of("https://a.b")!!, "ph_1", key("server_public"), key("phone_seal_private"), { b -> Signature.getInstance("SHA256withECDSA").run { initSign(sign.private); update(b); sign() } }, { _, _ -> Line() }, { 1000 })
 
     private inner class Line : Socket() {
         private val out = ByteArrayOutputStream()
