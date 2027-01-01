@@ -92,10 +92,12 @@ class Packets(private val db: Db) {
         return gone
     }
 
-    /** Everything up to message [have] is on the server's disk, so let it go here, and free what held those messages. */
-    fun confirm(run: String, have: Int) {
-        if (have <= 0) return
+    /** Everything up to message [have] is on the server's disk, so let it go here, and free what held those messages.
+     *  Returns the bytes of packets this call actually let go, so the sender can count what reached the server. */
+    fun confirm(run: String, have: Int): Long {
+        if (have <= 0) return 0
         if (have > (acked[run] ?: 0)) acked[run] = have
+        val freed = (db.all("SELECT COALESCE(SUM(kept), 0) AS n FROM packet WHERE run = ? AND seq > 0 AND seq <= ?", run, have).first()["n"] as Number).toLong()
         db.run("DELETE FROM packet WHERE run = ? AND seq > 0 AND seq <= ?", run, have)
         val base = run.hashCode().toLong() shl 20
         // Now that the server has them, a flow those messages announced is really announced: advance pflow (never down).
@@ -110,6 +112,7 @@ class Packets(private val db: Db) {
         // Drop the built bytes and the per-message state the moment they are confirmed, so neither grows without bound.
         frames.keys.removeAll { keyRun(it) == base && keySeq(it) in 1..have }
         seqLost.keys.removeAll { keyRun(it) == base && keySeq(it) in 1..have }
+        return freed
     }
 
     /**
@@ -219,13 +222,13 @@ class Packets(private val db: Db) {
      * Sends every message that waits for this run and keeps going while new ones are batched, over [wire], with at most
      * 8 messages unanswered at once. Returns when nothing is left or the socket failed. [more] says whether to go on.
      */
-    fun pump(run: String, wire: PacketWire, more: () -> Boolean = { true }) {
+    fun pump(run: String, wire: PacketWire, more: () -> Boolean = { true }, onSent: (Long) -> Unit = {}) {
         frames.clear()
         val h0 = wire.have(run)
         // A reconnect that answers less than the server already confirmed means it was restored from a backup (no
         // packets in one). Abandon the run rather than resend gone messages; the fresh run is drained on the next pass.
         if (h0 in 0 until (acked[run] ?: 0)) { restart(run); return }
-        if (h0 > 0) confirm(run, h0)
+        if (h0 > 0) onSent(confirm(run, h0))
         val inflight = LinkedHashMap<Int, Boolean>()
         val sent = HashSet<Int>()
         val seqOf = HashMap<String, Int>()
@@ -257,7 +260,7 @@ class Packets(private val db: Db) {
             }
             val have = a.optInt("have", -1)
             if (have >= 0) {
-                confirm(run, have); inflight.keys.retainAll { it > have }; sent.retainAll { it > have }; seqOf.values.retainAll { it > have }
+                onSent(confirm(run, have)); inflight.keys.retainAll { it > have }; sent.retainAll { it > have }; seqOf.values.retainAll { it > have }
                 // If `have` won't move for STALL answers while messages still wait, the server is stuck behind a gap the
                 // `skipped` didn't clear (an older server, or one wedged). The lost was recorded, so stop spinning and
                 // let a later pass try rather than wedging the one sender thread.

@@ -95,8 +95,9 @@ class CaptureService : VpnService() {
         notices.notify(NOTICE, notice())
     }
 
-    /** Whole packets are captured for the server only while watching runs and the server takes them. */
-    private fun capturePackets() = Link.stage(this) == Link.ON && Link.prefs(this).getBoolean("started", false) && Link.takes(this, "packets")
+    /** Whole packets are captured for the server only while watching runs, the server takes them, the stop switch is on
+     *  and the owner gave the first-time go-ahead. */
+    private fun capturePackets() = Link.stage(this) == Link.ON && Link.prefs(this).getBoolean("started", false) && Link.takes(this, "packets") && Link.streaming(this)
 
     /** Keeps the packets too, if the owner asked for it. */
     private fun keep() {
