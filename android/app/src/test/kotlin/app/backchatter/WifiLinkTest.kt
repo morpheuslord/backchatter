@@ -19,4 +19,13 @@ class WifiLinkTest {
 
     @Test fun `nothing changed, nothing sent`() =
         assertFalse(bump(Snap(0, null, 4), Snap(0, null, 4)))
+
+    @Test fun `the link id is a stable uuid the server accepts`() {
+        val id = WifiLink.idFor(42)
+        assertEquals("same row, same id across rev sends", id, WifiLink.idFor(42))
+        assertEquals("a real UUID, not wifi:<row>", id, java.util.UUID.fromString(id).toString())
+        assertNotEquals(WifiLink.idFor(7), id)
+    }
+
+    @Test fun `no link is reported before tracking starts`() = assertNull(WifiLink.current())
 }

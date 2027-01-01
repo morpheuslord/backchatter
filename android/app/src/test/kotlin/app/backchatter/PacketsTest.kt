@@ -75,7 +75,7 @@ class PacketsTest {
         val sent = ArrayList<JSONObject>()
         var firstAnswerAfter = -1
         override fun have(run: String) = 0
-        override fun send(raw: ByteArray) { val nl = raw.indexOfFirst { it == '\n'.code.toByte() }; sent += JSONObject(String(raw, 0, nl)) }
+        override fun send(raw: ByteArray): String { val nl = raw.indexOfFirst { it == '\n'.code.toByte() }; sent += JSONObject(String(raw, 0, nl)); return "id${sent.size}" }
         override fun answer(): JSONObject { if (firstAnswerAfter < 0) firstAnswerAfter = sent.size; return JSONObject().put("have", 1_000_000) }
     }
 
@@ -117,7 +117,7 @@ class PacketsTest {
         val drop = object : PacketWire {
             var sent = 0
             override fun have(run: String) = 0
-            override fun send(raw: ByteArray) { sent++ }
+            override fun send(raw: ByteArray): String { sent++; return "id$sent" }
             override fun answer(): JSONObject = throw java.io.IOException("closed")
         }
         runCatching { pk.pump(run, drop) }
@@ -126,7 +126,7 @@ class PacketsTest {
         val ok = object : PacketWire {
             val sent = ArrayList<ByteArray>()
             override fun have(run: String) = 0
-            override fun send(raw: ByteArray) { sent += raw }
+            override fun send(raw: ByteArray): String { sent += raw; return "id${sent.size}" }
             override fun answer(): JSONObject = JSONObject().put("have", 1_000_000)
         }
         pk.pump(run, ok)
@@ -141,7 +141,7 @@ class PacketsTest {
         val wire = object : PacketWire {
             var got = 0; var peak = 0
             override fun have(run: String) = 0
-            override fun send(raw: ByteArray) { got++ }
+            override fun send(raw: ByteArray): String { got++; return "id$got" }
             override fun answer(): JSONObject { peak = maxOf(peak, size("frames"), size("seqLost"), size("announce")); return JSONObject().put("have", got) }
         }
         pk.pump(run, wire)
@@ -172,10 +172,69 @@ class PacketsTest {
         val stuck = object : PacketWire {
             var answers = 0
             override fun have(run: String) = 0
-            override fun send(raw: ByteArray) {}
+            override fun send(raw: ByteArray) = "id"
             override fun answer(): JSONObject { if (++answers > 100) throw IllegalStateException("pump never stopped"); return JSONObject().put("have", 0) }
         }
         pk.pump(run, stuck) // returns rather than spinning forever on a have that can't move
         assertTrue("pump gave up on the stuck server, answers was ${stuck.answers}", stuck.answers in 1..50)
+    }
+
+    /** Fix 7a: a message deleted unsent is announced as `skipped` on the next one, so the server moves `have` past it. */
+    @Test fun `a trimmed message tells the server to skip it`() {
+        pk.submit(grab(1, "f", "h", 0, 200)); assertEquals(1, pk.batch(run))
+        pk.submit(grab(1, "f", "h", 2_000_000, 40)); assertEquals(2, pk.batch(run))
+        assertEquals("message one is dropped whole", 1, pk.trim(40))
+        val wire = object : PacketWire {
+            val lines = ArrayList<JSONObject>()
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray): String { val nl = raw.indexOfFirst { it == '\n'.code.toByte() }; lines += JSONObject(String(raw, 0, nl)); return "id${lines.size}" }
+            override fun answer(): JSONObject = JSONObject().put("have", lines.last().getInt("seq"))
+        }
+        pk.pump(run, wire)
+        val m = wire.lines.single()
+        assertEquals(2, m.getInt("seq"))
+        assertEquals("the one deleted message before it is skipped", 1, m.getInt("skipped"))
+        assertEquals("the server confirmed past the hole", 0, pk.count(run))
+    }
+
+    /** Fix 7b: a restored server knows less than it confirmed, so the run starts over under a fresh id, numbered from 1. */
+    @Test fun `a backwards have starts a fresh run`() {
+        pk.submit(grab(1, "f", "h", 0, 40)); assertEquals(1, pk.batch(run))
+        pk.pump(run, object : PacketWire {
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray) = "id"
+            override fun answer(): JSONObject = JSONObject().put("have", 1) // the server reaches message one
+        })
+        assertEquals("the confirmed message is gone", 0, pk.count(run))
+        pk.submit(grab(1, "f", "h", 2_000_000, 40)); assertEquals(2, pk.batch(run))
+        pk.pump(run, object : PacketWire {
+            override fun have(run: String) = 0 // now it answers less than it had confirmed: it was restored
+            override fun send(raw: ByteArray) = "id"
+            override fun answer(): JSONObject = JSONObject().put("have", 0)
+        })
+        assertEquals("nothing is left under the old run", 0, pk.count(run))
+        val fresh = pk.runs().single()
+        assertTrue("a new run id", fresh != run)
+        assertEquals("the leftover packet moved to it", 1, pk.count(fresh))
+        assertEquals("and is numbered from scratch", 1, pk.batch(fresh))
+    }
+
+    /** Fix 7c: {"id","error"} means a message can't be read; its packets go and an empty filler keeps its number's place. */
+    @Test fun `a message the server can't read is not resent`() {
+        pk.submit(grab(1, "f", "h", 0, 40)); assertEquals(1, pk.batch(run))
+        pk.submit(grab(1, "f", "h", 2_000_000, 40)); assertEquals(2, pk.batch(run))
+        val wire = object : PacketWire {
+            val raws = ArrayList<ByteArray>(); val ids = ArrayList<String>(); var errored = false
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray): String { raws += raw; val id = "id${raws.size}"; ids += id; return id }
+            override fun answer(): JSONObject = if (!errored) { errored = true; JSONObject().put("id", ids.first()).put("error", "can’t read it") } else JSONObject().put("have", 1_000_000)
+        }
+        pk.pump(run, wire)
+        val seq1 = wire.raws.map { parse(it) }.filter { it.first.getInt("seq") == 1 }
+        assertEquals("seq 1: once for real, once as an empty filler, never its packets again", 2, seq1.size)
+        assertEquals("the real message carried its packet", 1, seq1.first().second.size)
+        assertEquals("the filler carries no packets", 0, seq1.last().second.size)
+        assertEquals("and reports the dropped packet as lost", 1, seq1.last().first.getInt("lost"))
+        assertEquals("the unreadable message is gone, not left to resend", 0, pk.count(run))
     }
 }
