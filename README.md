@@ -51,7 +51,7 @@ The server's tower map, with made-up data. The red tower dropped the phone to 2G
 
 - On the phone, everything is in a database encrypted with a key from the phone's secure hardware. Connections clear after 7 days.
 - Your records stay on the phone unless you set up your own server. What goes there is encrypted to that server's key, so a tunnel provider can't read it. [A few tools](docs/app/data.md#what-leaves-the-phone), such as the street map, contact other sites when you use them.
-- Bank, payment, password, authenticator and health apps are never decrypted. There is no switch for it.
+- Decrypted traffic can hold passwords, codes and payment details, from banking apps too. It stays encrypted on the phone, for 7 days.
 
 [Security](docs/security.md) explains the rules in full, and [Limits](docs/reference/limits.md) what Android doesn't allow and what Backchatter refuses to do.
 
@@ -75,4 +75,4 @@ mkdocs serve
 
 ---
 
-Record only devices and networks that are yours, or that you have permission to test.
+Record only devices and networks that are yours, or that you have permission to test. Testing a company's servers needs its permission or a disclosure policy that covers it.

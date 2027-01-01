@@ -4,9 +4,10 @@ What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released
 
 The app runs in emulators with Android 12 and 15, and test versions have been opened on a phone.
 
-!!! bug "Known problem"
+!!! bug "Known problems"
 
-    The app can stop responding after longer use. The cause is being looked for.
+    - The app could stop responding after longer use. A fix is in, but not confirmed on a phone yet. If it happens again, **Settings**, then **Why the app last closed**, saves the reason to a file.
+    - A [test copy](app/decryption.md#test-copy) of a banking, payment or password app can fail after the original is uninstalled.
 
 ## App
 
@@ -14,7 +15,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 |---|---|
 | Connections, captures, app records, trackers, blocking rules | <span class="is-wait">Written, being tested</span> |
 | Decryption, holding, resending | <span class="is-wait">Written, being tested</span> |
-| Certificates of other apps, test copies | <span class="is-wait">Written, being tested.</span> Many apps stay closed even as a copy |
+| Readable apps, certificates of other apps, deep search, test copies | <span class="is-wait">Written, being tested.</span> Many apps stay closed even as a copy |
 | Wi-Fi, Bluetooth, towers, satellites, maps | <span class="is-wait">Written, being tested</span> |
 | The other tools, findings, sweeps | <span class="is-wait">Written, being tested</span> |
 | Fingerprint lock | <span class="is-wait">Written, being tested</span> |
