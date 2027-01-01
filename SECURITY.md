@@ -18,7 +18,7 @@ only asks for a private contact.
 | Gitleaks | Passwords and keys in every file and the whole history |
 | Trivy | Known vulnerabilities in Dart, Python, npm, Java and Kotlin packages, and every Monday in the container images |
 | actionlint and zizmor | The GitHub workflows |
-| `security/device/test.py` | The running app in Android 12 and 15 emulators, when it changes: encryption, lock, open ports, closed parts |
+| `security/device/test.py` | Started by hand on a machine of your own, never on GitHub. The running app in Android 12 and 15 emulators: encryption, lock, open ports, closed parts |
 | `security/guardrails.py` | The app's permissions, open components, backups and cleartext settings |
 
 `security/check-rules.sh` plants a known problem for the Dart, Kotlin, secret, package and guardrail checks on every

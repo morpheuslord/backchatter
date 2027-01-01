@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Runs the app in an Android emulator and checks what the guardrails promise, from the outside.
 
-  python3 -I security/device/test.py FOLDER [tour]     needs a booted emulator with the debug app and android/probe installed
+  python3 -I security/device/test.py FOLDER [tour] [soak]   needs a booted emulator with the debug app and android/probe installed
+  python3 -I security/device/test.py FOLDER release         the release build, freshly installed
+  python3 -I security/device/test.py FOLDER over APK        then another release build with the same number and key over it
+
+Runs on a machine of your own, never on GitHub. Emulator 35.6, 36.3 or 36.4 with `-gpu swiftshader_indirect`: with Android 12,
+37.3 and those up to 35.3 draw a closed window once more after its picture is gone ("Failed to find ColorBuffer").
 
 Pictures and Android's log go to FOLDER. With "tour" it also opens every page and runs the tools, which takes long. Needs the debug build, because only that lets adb look into the app's files.
 """
@@ -188,6 +193,91 @@ def frozen() -> None:
     if "ANR in " + APP in log:
         print("\n".join(x[:240] for x in re.findall(r"(?:ANR in app|Reason:|Load:).*", log)[:6]))
         threads()
+
+
+# The emulator's own apps that go online by themselves and would bury the test's traffic. They come back at the end.
+CHATTY = ("com.google.android.apps.messaging", "com.google.android.googlequicksearchbox", "com.google.android.youtube", "com.google.android.apps.youtube.music",
+          "com.google.android.apps.maps", "com.google.android.apps.photos", "com.google.android.gm", "com.google.android.calendar", "com.android.chrome")
+
+
+def online() -> bool:
+    """A name resolves and a connection opens. GitHub's machines let no ping out."""
+    return sh(f"echo | nc -w 4 {SITE} 80 > /dev/null 2>&1; echo $?").strip() == "0"
+
+
+def ready() -> bool:
+    """A clean start: the emulator itself is online, no lock or window is left from before, and its own apps are quiet."""
+    there = sh("pm list packages -e").split()
+    for a in CHATTY:
+        if "package:" + a in there:
+            sh(f"pm disable-user --user 0 {a}")
+    sh(f"am force-stop {PROBE}; am force-stop {APP}; locksettings clear --old {PIN}; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME")
+    adb("logcat", "-G", "4M")
+    adb("logcat", "-c")
+    good = wait(online, 120)
+    check("The emulator is online before the test starts", good, sh(f"echo | nc -w 4 {SITE} 80; ip addr | grep inet; dumpsys connectivity | grep -m6 -o 'NetworkAgentInfo.\\{{0,300\\}}'"))
+    return good
+
+
+def tidy() -> None:
+    """Puts back what the test changed, whether it passed or not. Faults were read before this."""
+    sh(f"am task lock stop; am force-stop {PROBE}; am force-stop {APP}; locksettings clear --old {PIN}; rm -f /sdcard/ui.xml; input keyevent KEYCODE_HOME")
+    off = sh("pm list packages -d").split()
+    for a in CHATTY:
+        if "package:" + a in off:
+            sh(f"pm enable {a}")
+
+
+def listed() -> bool:
+    """Whether the open Traffic page holds the test app's connections. It shows every app, newest first, so this searches, as an owner would."""
+    field = next(((x, y) for w, x, y in screen() if "[field]" in w), (540, 700))
+    sh(f"input tap {field[0]} {field[1]}")
+    time.sleep(1)
+    say("Probe")
+    return wait(lambda: bool(re.search(rf"{re.escape(SITE)}\nProbe", words())), 20)
+
+
+def again() -> None:
+    """Closes the app with all its windows and opens it, so that the next part starts from the first page."""
+    sh(f"am force-stop {APP}")
+    sh(f"am start -W -n {APP}/.MainActivity", t=120)
+    time.sleep(7)
+
+
+def away_and_back() -> None:
+    """Leaves the app and returns to it, again and again, and taps at once. It must come back with a window that takes the tap."""
+    adb("logcat", "-c")
+    slow = []
+    for i in range(15):
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1)
+        sh(f"am start -n {APP}/.MainActivity; input tap 540 1200")
+        if not wait(lambda: f" {APP}/" in sh("dumpsys window | grep mCurrentFocus"), 5):
+            slow.append(f"{i}: " + sh("dumpsys window | grep mCurrentFocus").strip())
+    check("It comes back to the front 15 times", not slow and not crashes(), "\n".join(slow) + crashes())
+    frozen()
+
+
+def random_taps(seed: int) -> None:
+    """Random taps, the same ones for a seed, so that a fault can be repeated. Android's own lock-in keeps the taps in the
+    app: a tap on the home button would otherwise spend the rest of them on other apps."""
+    again()
+    home([])
+    adb("logcat", "-c")
+    task = re.search(rf"ActivityRecord\{{\S+ u0 {re.escape(APP)}/\.MainActivity t(\d+)", sh("dumpsys activity activities"))
+    sh(f"am task lock {task[1]}" if task else "true")
+    try:
+        said = sh(f"monkey -p {APP} -s {seed} --pct-syskeys 0 --pct-appswitch 0 --pct-majornav 0 --throttle 60 --kill-process-after-error -v -v 4000", t=420)
+        bad = crashes()
+        check(f"4,000 random taps don't crash it, set {seed}", bool(task) and not bad and "Events injected: 4000" in said, bad or said[-500:])
+        if bad:
+            print("      the last taps: " + "\n      ".join(said.splitlines()[-30:])[:3000])
+            print("      in front: " + sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; dumpsys activity activities | grep -m3 ResumedActivity"))
+            log = adb("logcat", "-d", "-v", "time", t=90).splitlines()
+            print("      windows: " + "\n      ".join(x[:240] for x in log if re.search(r"ActivityTaskManager|no window has focus|ANR in|E/flutter|Fatal signal|FATAL", x))[-5000:], flush=True)
+            frozen()
+    finally:
+        sh("am task lock stop")
 
 
 def outside() -> None:
@@ -399,7 +489,8 @@ def tour() -> None:
 def release() -> int:
     """The build that people get, where unused code is taken out: does it open, watch, and open again?"""
     OUT.mkdir(parents=True, exist_ok=True)
-    adb("logcat", "-c")
+    if not ready():
+        return 1
     sh(f"appops set {APP} ACTIVATE_VPN allow; appops set {APP} GET_USAGE_STATS allow; pm grant {APP} android.permission.POST_NOTIFICATIONS")
     sh(f"am start -W -n {APP}/.MainActivity", t=120)
     time.sleep(8)
@@ -427,9 +518,37 @@ def release() -> int:
     return bool(failed)
 
 
+def over(apk: str) -> int:
+    """An APK with the same number and key but another name goes over the installed one, and everything stays."""
+    def about() -> dict:
+        return dict(re.findall(r"(versionCode|versionName|firstInstallTime)=(\S+)", sh(f"dumpsys package {APP}")))
+
+    again()
+    check("The installed build watches", wait(watching, 30), words())
+    probe(f"https://{SITE}/", 4)
+    time.sleep(8)
+    again()
+    tap("Traffic")
+    check("The installed build has traffic recorded", listed(), words())
+    old, said = about(), adb("install", "-r", apk, t=180)
+    new = about()
+    print(f"      before: {old}\n      after:  {new}", flush=True)
+    check("A build with the same number installs over it", "Success" in said and old["versionName"] != new["versionName"] and old["versionCode"] == new["versionCode"], said)
+    again()
+    w = words()
+    check("It opens without a new setup", "Home" in w and "See which apps use the internet" not in w, w)
+    check("It goes on watching", wait(watching, 30), words())
+    sh(f"am force-stop {PROBE}")
+    tap("Traffic")
+    check("The traffic from before is still there", listed(), words())
+    check("The build that went over the old one doesn't crash", not crashes(), crashes())
+    return bool(failed)
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    adb("logcat", "-c")
+    if not ready():
+        return 1
     sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
     sh(f"appops set {APP} ACTIVATE_VPN allow; appops set {APP} GET_USAGE_STATS allow; dumpsys deviceidle whitelist +{APP}")
     sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
@@ -476,6 +595,24 @@ def main() -> int:
     seen = adb("logcat", "-d", "-s", "Probe:W")
     check("Other apps stay online while it watches", len(re.findall(r" 200 |FileNotFoundException", seen)) >= 12, f"{len(seen.splitlines())} lines\n{seen[-500:]}")  # FileNotFound: the server answered, with a refusal
 
+    # The phone moves between networks while it watches, as it does on the way out of the house.
+    def reach(what: str) -> None:
+        sh(f"am force-stop {PROBE}")
+        before = len(adb("logcat", "-d", "-s", "Probe:W").splitlines())
+        probe(f"https://{SITE}/", 4)
+        new = lambda: "\n".join(adb("logcat", "-d", "-s", "Probe:W").splitlines()[before:])
+        check(what, wait(lambda: len(re.findall(r" 200 ", new())) >= 2, 40), new()[-500:])
+
+    sh("svc wifi disable")
+    try:
+        wait(lambda: "state DOWN" in (w := sh("ip addr show wlan0")) or "does not exist" in w or "inet " not in w, 20)
+        reach("Other apps stay online when Wi-Fi goes off")
+    finally:
+        sh("svc wifi enable")
+    wait(lambda: "inet " in sh("ip addr show wlan0"), 40)
+    time.sleep(5)
+    reach("Other apps stay online when Wi-Fi is back")
+
     sh(f"am start -n {APP}/.MainActivity")
     time.sleep(3)
     for tab in ("Home", "Apps", "Traffic", "Tools"):
@@ -483,8 +620,9 @@ def main() -> int:
         time.sleep(1.5)
         shot(f"3-{tab.lower()}")
         if tab == "Traffic":
-            w = words()
-            check("The test traffic is on the Traffic screen", SITE in w, w)
+            check("The test traffic is on the Traffic screen", listed(), words())
+            shot("3-traffic-found")
+            again()
     check("No crash so far", not crashes(), crashes())
 
     # What is on disk. The debug build lets adb look.
@@ -533,10 +671,9 @@ def main() -> int:
     sh(f"locksettings clear --old {PIN}")
     check("Watching goes on after the app was stopped and opened again", wait(watching))
 
-    # Random taps, always the same ones, so that a crash can be repeated.
-    sh(f"monkey -p {APP} -s 7 --pct-syskeys 0 --pct-appswitch 0 --pct-majornav 0 --throttle 60 --kill-process-after-error -v 4000", t=420)
-    check("4,000 random taps don't crash it", not crashes(), crashes())
-    frozen()
+    away_and_back()
+    for seed in (7, 8, 9):
+        random_taps(seed)
     (OUT / "log.txt").write_text(adb("logcat", "-d", t=90))
     print(f"\n{len(done)} ok, {len(failed)} failed")
     return bool(failed)
@@ -552,4 +689,8 @@ def wait(good, s: int = 15) -> bool:
 
 
 if __name__ == "__main__":
-    sys.exit(release() if "release" in sys.argv[2:] else main())
+    part = (sys.argv[2:] or [""])[0]
+    try:
+        sys.exit(release() if part == "release" else over(sys.argv[3]) if part == "over" else main())
+    finally:
+        tidy()
