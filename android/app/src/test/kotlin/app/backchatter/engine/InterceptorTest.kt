@@ -182,8 +182,8 @@ class InterceptorTest {
     }
 
     @Test fun `finds personal data`() {
-        val f = Secrets.personal("{\"email\":\"ana@mail.example\",\"lat\":12.97160,\"lon\":77.59456,\"gaid\":\"38400000-8cf0-11bd-b23e-10b96e40000d\"}", "body").associate { it.kind to it.value }
-        assertEquals("ana@mail.example", f["Email address"]); assertEquals("12.97160, 77.59456", f["Location"]); assertEquals("38400000-8cf0-11bd-b23e-10b96e40000d", f["Advertising ID"])
+        val f = Secrets.personal("{\"email\":\"ana@mail.example\",\"lat\":51.48160,\"lon\":-0.01456,\"gaid\":\"38400000-8cf0-11bd-b23e-10b96e40000d\"}", "body").associate { it.kind to it.value }
+        assertEquals("ana@mail.example", f["Email address"]); assertEquals("51.48160, -0.01456", f["Location"]); assertEquals("38400000-8cf0-11bd-b23e-10b96e40000d", f["Advertising ID"])
     }
 
     @Test fun `splits edited text with bare newlines`() {
