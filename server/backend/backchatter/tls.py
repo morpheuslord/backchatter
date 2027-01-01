@@ -342,6 +342,7 @@ class Key12:
             return None
 
     def _cbc(self, bound, body: bytes, kind: int) -> tuple[int, bytes] | None:
+        """TLS 1.2 has suites with CBC, so recordings hold it. Nothing leaves here before the record's MAC was right."""
         n = len(self.mac)
         if self.etm:
             body, tag = body[:-n], body[-n:]
@@ -355,7 +356,8 @@ class Key12:
         if self.etm:
             return kind, plain
         plain, tag = plain[:-n], plain[-n:]
-        return (kind, plain) if len(tag) == n and hmac.compare_digest(hmac.digest(self.mac, bound(len(plain)) + plain, self.mac_name), tag) else None
+        right = hmac.HMAC(self.mac, bound(len(plain)) + plain, self.mac_name).digest()
+        return (kind, plain) if hmac.compare_digest(right, tag) else None
 
 
 @dataclass

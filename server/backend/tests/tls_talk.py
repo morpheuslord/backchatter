@@ -45,7 +45,11 @@ def talk(say: list[tuple[str, bytes]], version="TLSv1_3", kind="ec", suite13: st
 
 
 def main(a: dict) -> dict:
-    log = tempfile.mktemp()  # noqa: S306
+    with tempfile.TemporaryDirectory() as folder:
+        return talk_here(a, os.path.join(folder, "keys.log"))
+
+
+def talk_here(a: dict, log: str) -> dict:
     ends = {"up": ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), "down": ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)}
     ends["up"].check_hostname, ends["up"].verify_mode = False, ssl.CERT_NONE
     ends["down"].load_cert_chain(a["cert"])

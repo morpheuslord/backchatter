@@ -351,11 +351,10 @@ def packets(plain: bytes):
 
 # Deleting ----------------------------------------------------------------------------------
 
-OWNED = ("EXISTS (SELECT 1 FROM packet_flows f JOIN packet_runs u ON u.id=f.run JOIN records r ON r.id=f.record AND r.device=u.device "
-         "WHERE f.run=c.run AND f.n=c.flow AND r.evidence)")
 # By the packets' own time, so what an old run catches up on goes first. A phone's clock that is ahead doesn't help.
 AGE = "least(p.last_us, extract(epoch FROM p.received)*1000000)"
-LOOSE = f"(NOT p.kept OR EXISTS (SELECT 1 FROM packet_chunks c WHERE c.file=p.id AND NOT {OWNED}))"
+LOOSE = ("(NOT p.kept OR EXISTS (SELECT 1 FROM packet_chunks c WHERE c.file=p.id AND NOT EXISTS "
+         "(SELECT 1 FROM packet_owned o WHERE o.run=c.run AND o.flow=c.flow AND o.seq=c.seq)))")
 
 
 async def used() -> int:
@@ -418,7 +417,7 @@ async def drop(ident: int, everything: bool = False) -> None:
         if not f:
             return
         await c.execute("SELECT 1 FROM packet_runs WHERE id=%s FOR UPDATE", (f["run"],))
-        keep = await (await c.execute(f"SELECT c.flow,c.seq,c.pos,c.size,c.first_us,c.last_us FROM packet_chunks c WHERE c.file=%s AND {OWNED} ORDER BY c.pos", (ident,))).fetchall()
+        keep = await (await c.execute("SELECT flow,seq,pos,size,first_us,last_us FROM packet_owned WHERE file=%s ORDER BY pos", (ident,))).fetchall()
         if keep and os.path.exists(_path(ident)):
             new = (await (await c.execute("INSERT INTO packet_files (run,kept,first_us,last_us,received) SELECT run,true,%s,%s,received FROM packet_files WHERE id=%s RETURNING id",
                                           (min(k["first_us"] for k in keep), max(k["last_us"] for k in keep), ident))).fetchone())["id"]
