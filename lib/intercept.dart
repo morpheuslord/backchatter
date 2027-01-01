@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'access.dart';
 import 'captures.dart';
+import 'certs.dart';
 import 'figures.dart';
 import 'home.dart';
 import 'phone.dart';
@@ -141,7 +142,7 @@ class _TargetsPageState extends State<TargetsPage> {
       if (no.isNotEmpty) ...[
         const Head('Stay encrypted'),
         Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('These refuse a certificate you add. You still see their servers, times and sizes.', style: sans(13, c: t.dim))),
-        for (final r in no) Line(lead: AppIcon(r['pkg'] as String), title: r['label'] as String, end: Icon(LucideIcons.lock, size: 17, color: t.faint)),
+        for (final r in no) Line(lead: AppIcon(r['pkg'] as String), title: r['label'] as String, end: Icon(LucideIcons.lock, size: 17, color: t.faint), onTap: () => context.go(CertsPage(r['pkg'] as String))),
       ],
       if (never.isNotEmpty) ...[
         const Head('Never read'),
