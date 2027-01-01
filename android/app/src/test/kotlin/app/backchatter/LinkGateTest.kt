@@ -25,4 +25,12 @@ class LinkGateTest {
 
     @Test fun `no first-time go-ahead, no streaming`() =
         assertFalse(Link.mayStream(stopSwitch = true, confirmed = false))
+
+    @Test fun `the packets question waits until it is answered`() {
+        assertTrue("closed without an answer, it is asked again", Link.mustAsk(takes = true, confirmed = false, answered = false))
+        assertFalse("yes", Link.mustAsk(takes = true, confirmed = true, answered = true))
+        assertFalse("no", Link.mustAsk(takes = true, confirmed = false, answered = true))
+        assertFalse("a yes given in 1.0.0", Link.mustAsk(takes = true, confirmed = true, answered = false))
+        assertFalse("the server takes no packets", Link.mustAsk(takes = false, confirmed = false, answered = false))
+    }
 }
