@@ -16,6 +16,7 @@ object TlsFlow {
     const val NOT_TLS = "This connection isn’t TLS"
     const val NO_HELLO = "The start of the handshake wasn’t captured"
     const val TLS13_KEYS = "The key log is missing this TLS 1.3 session’s traffic secrets"
+    const val KEY_UPDATE_STOP = "Backchatter stopped after a key change (KeyUpdate)"
 
     /** What came of one connection. */
     class Result(
@@ -88,25 +89,60 @@ object TlsFlow {
         val cTraffic = entry.secrets["CLIENT_TRAFFIC_SECRET_0"]
         val sTraffic = entry.secrets["SERVER_TRAFFIC_SECRET_0"]
         if (cTraffic == null && sTraffic == null) return fail(TLS13_KEYS, v = "1.3", c = suite.name, cr = KeyLog.hex(ch.random), host = ch.host)
-        var records = 0; var bytes = 0
+        var records = 0; var bytes = 0; var stoppedAtUpdate = false
         val sides = listOf(
             client to listOfNotNull(entry.secrets["CLIENT_HANDSHAKE_TRAFFIC_SECRET"], cTraffic),
             server to listOfNotNull(entry.secrets["SERVER_HANDSHAKE_TRAFFIC_SECRET"], sTraffic),
         )
         for ((recs, secrets) in sides) {
             if (secrets.isEmpty()) continue
-            val epochs = secrets.map { Tls.keys13(it, suite) }
-            var epoch = 0; var seq = 0L
+            // A ladder of traffic secrets for this direction: the handshake and application secrets from the log, then
+            // a secret appended for each KeyUpdate this side sends ("traffic upd" from the one before). The keys follow.
+            val ladder = secrets.toMutableList()
+            val epochs = ladder.map { Tls.keys13(it, suite) }.toMutableList()
+            var epoch = 0; var seq = 0L; var sawUpdate = false
             for (r in recs) {
                 if (r.type != 23) continue                     // only real records are protected; skip CCS etc.
                 var plain = Tls.open13(suite, epochs[epoch].key, epochs[epoch].iv, seq, header(r))
                 if (plain == null && epoch + 1 < epochs.size) { epoch++; seq = 0; plain = Tls.open13(suite, epochs[epoch].key, epochs[epoch].iv, seq, header(r)) }
+                if (plain == null) {
+                    // After a KeyUpdate we've followed, a record that still won't open is a change we can't follow: stop
+                    // and say so rather than failing silently. Before any KeyUpdate this is just a record we can't read.
+                    if (sawUpdate) { stoppedAtUpdate = true; break }
+                    seq++; continue
+                }
                 seq++
-                val inner = plain?.let { Tls.inner(it) } ?: continue
-                if (inner.first == 23) { records++; bytes += inner.second.size }
+                val inner = Tls.inner(plain) ?: continue
+                when {
+                    inner.first == 23 -> { records++; bytes += inner.second.size }
+                    inner.first == 22 && keyUpdate(inner.second) -> {
+                        // The next application traffic secret for this direction (RFC 8446 section 7.2); records after
+                        // the KeyUpdate use it, from sequence zero. Advance again on each further KeyUpdate.
+                        val next = Tls.expandLabel(suite.hash, ladder.last(), "traffic upd", ByteArray(0), ladder.last().size)
+                        ladder += next; epochs += Tls.keys13(next, suite)
+                        epoch = epochs.size - 1; seq = 0; sawUpdate = true
+                    }
+                }
             }
         }
-        return Result(true, "1.3", suite.name, records > 0, if (records > 0) null else "The keys matched but no application data was decrypted", records, bytes, KeyLog.hex(ch.random), ch.host)
+        val reason = when {
+            stoppedAtUpdate -> KEY_UPDATE_STOP
+            records > 0 -> null
+            else -> "The keys matched but no application data was decrypted"
+        }
+        return Result(true, "1.3", suite.name, records > 0, reason, records, bytes, KeyLog.hex(ch.random), ch.host)
+    }
+
+    /** True when a decrypted handshake fragment holds a KeyUpdate (handshake type 24). Bounded, parse-safe. */
+    private fun keyUpdate(hs: ByteArray): Boolean {
+        var i = 0
+        while (i + 4 <= hs.size) {
+            val type = hs[i].toInt() and 0xff
+            if (type == 24) return true
+            val len = ((hs[i + 1].toInt() and 0xff) shl 16) or ((hs[i + 2].toInt() and 0xff) shl 8) or (hs[i + 3].toInt() and 0xff)
+            i += 4 + len
+        }
+        return false
     }
 
     private fun header(r: Rec): ByteArray {
