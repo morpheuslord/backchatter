@@ -177,6 +177,8 @@ class MainActivity : FlutterActivity() {
                 "battery" to getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
                 "running" to store.running(), "reading" to Decrypt.session?.let { mapOf("pkg" to it.pkg, "until" to it.until, "hold" to it.proxy.hold, "holdAnswers" to it.proxy.holdAnswers, "held" to it.proxy.held.size) },
                 "ca" to Certificate.status(this), "ended" to getSharedPreferences("app", MODE_PRIVATE).getString("decryptEnd", null), "requests" to store.one("SELECT COUNT(*) AS n FROM http")?.get("n"),
+                "verdict" to (Decrypt.session?.let { runCatching { Decrypt.verdict(this, store, it.pkg, it.run, it.start) }.getOrNull() }
+                    ?: getSharedPreferences("app", MODE_PRIVATE).getString("decryptVerdict", null)?.let { j -> runCatching { org.json.JSONObject(j).let { o -> o.keys().asSequence().associateWith { k -> o.get(k) } } }.getOrNull() }),
             )
             "apps" -> {
                 apps.refresh()
@@ -247,6 +249,9 @@ class MainActivity : FlutterActivity() {
                 store.all("SELECT pkg, label, system FROM app WHERE removed = 0").map { a -> Readable.of(this, a["pkg"] as String).let { (k, why) -> a + mapOf("can" to k, "why" to why) } }
             }
             "readable" -> Readable.of(this, call.arguments as String).let { (k, why) -> mapOf("can" to k, "why" to why, "fixed" to Readable.untouchable(this, call.arguments as String)) }
+            "steps" -> Steps.list(store, call.argument("flow")!!, call.argument("pkg")!!)
+            "stepsSave" -> Steps.save(this, store, call.argument("flow")!!, call.argument("pkg")!!, call.argument("label") ?: call.argument<String>("pkg")!!)
+            "stepsClear" -> { Steps.clear(store, call.argument("flow")!!, call.argument("pkg")!!); null }
             "caSave" -> Certificate.save(this)
             "caDelete" -> { Certificate.destroy(this); null }
             "certificates" -> Certificate.others().map { c -> mapOf("name" to c.subjectX500Principal.name, "from" to c.notBefore.time, "to" to c.notAfter.time, "sha" to java.security.MessageDigest.getInstance("SHA-256").digest(c.encoded).joinToString(":") { "%02X".format(it) }, "own" to (c == Certificate.current(this))) }

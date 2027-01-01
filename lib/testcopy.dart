@@ -6,6 +6,7 @@ import 'captures.dart' show StepNumber;
 import 'figures.dart';
 import 'intercept.dart';
 import 'phone.dart';
+import 'steps.dart';
 import 'ui.dart';
 import 'words.dart';
 
@@ -85,6 +86,10 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
   }
 
   Future<void> remove() async {
+    final warn = [...?(r!['but'] as List?)?.cast<String>()].where((b) => b.contains('not start')).toList();
+    if (warn.isNotEmpty) {
+      if (!await sure(context, 'The copy may not start', '${warn.join(' ')} If it doesn’t start, you’ll have lost the original’s data for nothing. You can get the original back from its store.', 'I understand') || !mounted) return;
+    }
     if (await sure(context, 'Uninstall the original?', 'Everything ${r!['label']} keeps on this phone is deleted: accounts, settings and files that aren’t stored online. Android asks you once more.', 'Uninstall') && mounted) await act('copy.uninstall');
   }
   Future<void> back() async {
@@ -122,6 +127,7 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
           step(1, 'Check', 'Android lets an app refuse your certificate. A test copy has other network settings, and accepts it.'),
           step(2, 'Make the copy', making ? now ?? 'Working' : at > 1 ? 'Signed with a test key that stays in this phone' : 'Same code, other network settings, signed with a test key made on this phone'),
           if (making) LinearProgressIndicator(value: part, minHeight: 3, color: t.ink, backgroundColor: t.p3),
+          if (at == 2) for (final b in but.where((b) => b.contains('not start'))) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Note('$b Uninstalling the original first would lose its data for nothing.', state: 'stop')),
           step(3, 'Uninstall the original', at > 2 ? 'Done' : 'Android allows only one of the two. The app’s data on this phone is lost.'),
           step(4, 'Install the copy', at > 3 ? 'Done' : allowed || at < 3 ? 'Android asks you before it installs anything' : 'Android first wants you to allow installs from Backchatter'),
           step(5, 'Decrypt', 'Use the copy while Backchatter reads it'),
@@ -144,6 +150,7 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
           const Head('Kept files'),
           Line(icon: LucideIcons.hardDrive, title: 'The original, version ${r['version']}', sub: '${size(r['size'] as int)}, only inside Backchatter', end: Tap(LucideIcons.trash2, 'Delete the kept files', drop)),
         ],
+        if (stage != 'missing') StepLog('copy', widget.pkg, label: label),
       ],
     );
   }

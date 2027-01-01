@@ -127,6 +127,8 @@ object TestCopy {
         if (!busy.compareAndSet(false, true)) throw Cant("A test copy is being made already")
         stopped = false; doing = pkg
         val dir = place(c, pkg); var done = false
+        val run = Steps.begin(); Steps.trim(store, "copy", pkg)
+        Steps.log(store, "copy", pkg, run, "ok", "Started", "Making a test copy. Only network settings and the signature change; the code stays as it is.")
         try {
             @Suppress("DEPRECATION") val i = c.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES); val a = i.applicationInfo!!
             val from = Certs.files(a); val whole = from.sumOf { it.length() }
@@ -141,23 +143,32 @@ object TestCopy {
             val kept = from.mapIndexed { k, f ->
                 File(original, "$k.apk").also { o -> say("Keeping the original"); f.inputStream().use { s -> o.outputStream().use { t -> val b = ByteArray(1 shl 18); while (true) { go(); val x = s.read(b); if (x < 0) break; t.write(b, 0, x); n += x; if (n shr 23 != (n - x) shr 23) say("Keeping the original") }; t.fd.sync() } } }
             }
+            Steps.log(store, "copy", pkg, run, "read", "Kept", "The original’s ${kept.size} file${if (kept.size == 1) "" else "s"} copied into Backchatter, so it can be put back.")
             val own = HashSet<Int>(); val t = Trust.of(c, a, own = own)
+            val clear = t.base.clear || t.domains.any { it.clear }
             val (key, cert) = key()
             kept.forEachIndexed { k, f ->
                 go(); say(if (k == 0) "Changing its network settings" else "Part ${k + 1} of ${kept.size}")
                 val raw = File(dir, "raw"); val goes = { !stopped }
                 try {
-                    if (k == 0) Remake.base(f, kept.drop(1), raw, t.base.clear || t.domains.any { it.clear }, own.toList(), File(dir, "table"), goes) else Remake.split(f, raw, goes)
+                    if (k == 0) {
+                        Remake.base(f, kept.drop(1), raw, clear, own.toList(), File(dir, "table"), goes)
+                        Steps.log(store, "copy", pkg, run, "ok", "Network settings", "Rewritten to accept Android’s, your added, and the app’s own ${own.size} certificate${if (own.size == 1) "" else "s"}, pinning none${if (clear) ", plain connections kept" else ""}.")
+                    } else { Remake.split(f, raw, goes); Steps.log(store, "copy", pkg, run, "read", "Copied", "Part ${k + 1} of ${kept.size} copied without its old signature.") }
                     n += f.length(); go(); say("Signing with your test key")
                     Remake.sign(raw, File(made, f.name), key, cert)
                     n += f.length()
                 } finally { raw.delete() }
             }
+            Steps.log(store, "copy", pkg, run, "ok", "Signed", "All ${kept.size} part${if (kept.size == 1) "" else "s"} signed with your test key, which stays in this phone.")
             @Suppress("DEPRECATION") if (c.packageManager.getPackageArchiveInfo(File(made, "0.apk").path, 0)?.packageName != pkg) throw Cant("Android can’t read the copy, so nothing was changed")
             go()
             store.put("testcopy", "pkg" to pkg, "label" to c.packageManager.getApplicationLabel(a), "at" to System.currentTimeMillis(), "version" to i.versionName, "signer" to installed(c, pkg), "used" to 0)
             done = true
-        } catch (e: java.io.IOException) { throw Cant("The copy couldn’t be written: ${e.message?.take(120)}") } finally {
+            Steps.log(store, "copy", pkg, run, "ok", "Ready", "The copy is made. The original is still installed until you uninstall it.")
+        } catch (e: java.io.IOException) { Steps.log(store, "copy", pkg, run, "stop", "Failed", "The copy couldn’t be written: ${e.message?.take(120)}"); throw Cant("The copy couldn’t be written: ${e.message?.take(120)}") }
+        catch (e: Cant) { Steps.log(store, "copy", pkg, run, "stop", "Stopped", e.message ?: "Stopped before it finished"); throw e }
+        finally {
             if (!done) drop(c, store, pkg)
             busy.set(false); Live.tell("copy", mapOf("pkg" to pkg, "done" to true))
         }
@@ -172,6 +183,8 @@ object TestCopy {
         val files = apks(File(place(c, pkg), if (original) "original" else "made")).ifEmpty { throw Cant("The files are gone. Get the app from its store.") }
         if (!busy.compareAndSet(false, true)) throw Cant("Wait until it’s finished")
         doing = pkg
+        val run = Steps.begin()
+        Steps.log(store, "copy", pkg, run, "read", "Installing", "Handing the ${if (original) "original" else "test copy"}’s ${files.size} file${if (files.size == 1) "" else "s"} to Android. Android asks you before it installs.")
         try {
             val app = c.applicationContext; val pi = app.packageManager.packageInstaller
             pi.mySessions.forEach { s -> runCatching { pi.abandonSession(s.sessionId) } }
@@ -192,7 +205,10 @@ object TestCopy {
                         }
                         runCatching { app.unregisterReceiver(this) }
                         if (status != PackageInstaller.STATUS_SUCCESS) android.util.Log.w("Backchatter", "Install status $status")
-                        Live.tell("copy", mapOf("pkg" to pkg, "done" to true, "ok" to (status == PackageInstaller.STATUS_SUCCESS), "why" to why(status, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), original)))
+                        val reason = why(status, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), original)
+                        if (status == PackageInstaller.STATUS_SUCCESS) Steps.log(store, "copy", pkg, run, "ok", "Installed", "Android installed the ${if (original) "original" else "test copy"}.")
+                        else Steps.log(store, "copy", pkg, run, "stop", "Not installed", reason ?: "Android didn’t install it.")
+                        Live.tell("copy", mapOf("pkg" to pkg, "done" to true, "ok" to (status == PackageInstaller.STATUS_SUCCESS), "why" to reason))
                     }
                 }
                 androidx.core.content.ContextCompat.registerReceiver(app, hear, IntentFilter(action), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)

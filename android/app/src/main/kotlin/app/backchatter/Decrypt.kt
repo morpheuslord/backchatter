@@ -74,7 +74,7 @@ object Certificate {
 /** Reads one chosen app for at most 15 minutes, or until the screen locks. */
 object Decrypt : Sink {
     const val MINUTES = 15
-    class Session(val pkg: String, val uid: Int, val until: Long, val proxy: Interceptor)
+    class Session(val pkg: String, val uid: Int, val until: Long, val proxy: Interceptor) { val start = System.currentTimeMillis(); val run = start }
 
     @Volatile var session: Session? = null
         private set
@@ -87,16 +87,52 @@ object Decrypt : Sink {
         Readable.forget()
         store = Store.of(c)
         val uid = c.packageManager.getPackageUid(pkg, 0)
-        session = Session(pkg, uid, System.currentTimeMillis() + MINUTES * 60_000L, Interceptor(Certificate.ca(c), this, { it == uid && Readable.may(c, uid) }, never = Readable::closed))
+        val s = Session(pkg, uid, System.currentTimeMillis() + MINUTES * 60_000L, Interceptor(Certificate.ca(c), this, { it == uid && Readable.may(c, uid) }, never = Readable::closed))
+        session = s
         store.running()?.let { store.put("mark", "capture" to it["id"], "at" to System.currentTimeMillis(), "label" to "Decryption on") }
+        Steps.trim(store, "decrypt", pkg)
+        Steps.log(store, "decrypt", pkg, s.run, "ok", "Started", "Decryption is on. Open and use the app so it makes connections.")
     }
 
     @Synchronized fun stop(c: Context, why: String) {
         val s = session ?: return
         session = null
         s.proxy.close()
-        c.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putString("decryptEnd", why).apply()
+        val prefs = c.getSharedPreferences("app", Context.MODE_PRIVATE)
+        prefs.edit().putString("decryptEnd", why).putString("decryptPkg", s.pkg).apply()
+        runCatching {
+            val v = verdict(c, store, s.pkg, s.run, s.start)
+            Steps.log(store, "decrypt", s.pkg, s.run, v["job"] as String, "Verdict", "${v["title"]} ${v["detail"]}")
+            prefs.edit().putString("decryptVerdict", org.json.JSONObject(v).toString()).apply()
+        }
         Live.changed()
+    }
+
+    /**
+     * One plain answer at the end of an attempt, in the three cases the owner can tell apart: the app refused the
+     * certificate (expected, not a fault), Backchatter could not finish a step (a real failure), or a step is still
+     * missing (nothing was driven through it). Flutter apps keep their traffic closed even in a copy, and this says so.
+     */
+    fun verdict(c: Context, store: Store, pkg: String, run: Long, start: Long): Map<String, Any?> {
+        val read = (store.one("SELECT COUNT(*) AS n FROM http WHERE pkg = ? AND at >= ? AND method != ''", pkg, start)?.get("n") as Long? ?: 0)
+        val leak = (store.one("SELECT COUNT(*) AS n FROM personal WHERE pkg = ? AND at >= ?", pkg, start)?.get("n") as Long? ?: 0)
+        val refusedApp = (store.one("SELECT COUNT(*) AS n FROM http WHERE pkg = ? AND at >= ? AND method = '' AND note LIKE '%accept the certificate%'", pkg, start)?.get("n") as Long? ?: 0)
+        val refusedOther = (store.one("SELECT COUNT(*) AS n FROM http WHERE pkg = ? AND at >= ? AND method = '' AND note NOT LIKE '%accept the certificate%'", pkg, start)?.get("n") as Long? ?: 0)
+        val flutter = "flutter" in runCatching { Certs.look(c, pkg).marks }.getOrDefault(emptySet())
+        val copy = TestCopy.isOne(c, pkg)
+        return verdictOf(read, leak, refusedApp, refusedOther, flutter, copy)
+    }
+
+    /** The pure decision, so it can be checked on its own: which of the three cases this attempt fell into. */
+    internal fun verdictOf(read: Long, leak: Long, refusedApp: Long, refusedOther: Long, flutter: Boolean, copy: Boolean): Map<String, Any?> = when {
+        read > 0 -> mapOf("job" to "read", "title" to "Decryption worked.", "detail" to "$read request${if (read == 1L) " was" else "s were"} read${if (leak > 0) ", $leak with personal data" else ""}.")
+        refusedApp == 0L && refusedOther == 0L -> mapOf(
+            "job" to "wait", "title" to "No traffic was seen.",
+            "detail" to (if (!copy) "Nothing was driven through. Install the test copy, then open and use it while decryption is on." else "Nothing was driven through. Open the test copy and use it while decryption is on."),
+        )
+        flutter -> mapOf("job" to "wait", "title" to "The app kept its traffic closed.", "detail" to "It is built with Flutter, which ignores added certificates, so even a test copy stays closed here. This is expected, not a fault in Backchatter.")
+        refusedApp > 0 -> mapOf("job" to "wait", "title" to "The app refused your certificate.", "detail" to "It closed $refusedApp connection${if (refusedApp == 1L) "" else "s"} rather than accept it${if (!copy) ". A test copy accepts it unless the app pins its keys." else ", likely because it pins its keys. This is the app’s doing, not a fault in Backchatter."}")
+        else -> mapOf("job" to "stop", "title" to "Connections could not be read.", "detail" to "$refusedOther connection${if (refusedOther == 1L) "" else "s"} could not be set up. Check that the server answers and the copy is installed.")
     }
 
     private val owners = HashMap<Int, String>()
@@ -116,14 +152,22 @@ object Decrypt : Sink {
                 "qh" to e.request.toString(), "qb" to e.requestBody, "rh" to r?.toString(), "rb" to e.responseBody,
             )
             // Only what leaves the phone counts as given away.
-            for (f in Secrets.personal(java.net.URLDecoder.decode(e.request.path.replace("%(?![0-9a-fA-F]{2})".toRegex(), "%25"), "UTF-8"), "address") + Secrets.personal(asked, "contents") + Secrets.personal(e.request.toString().substringAfter("\r\n"), "headers"))
-                store.put("personal", "http" to e.id, "at" to e.at, "pkg" to app, "host" to e.host, "kind" to f.kind, "value" to f.value, "place" to f.where)
+            var leaked = 0
+            for (f in Secrets.personal(java.net.URLDecoder.decode(e.request.path.replace("%(?![0-9a-fA-F]{2})".toRegex(), "%25"), "UTF-8"), "address") + Secrets.personal(asked, "contents") + Secrets.personal(e.request.toString().substringAfter("\r\n"), "headers")) {
+                store.put("personal", "http" to e.id, "at" to e.at, "pkg" to app, "host" to e.host, "kind" to f.kind, "value" to f.value, "place" to f.where); leaked++
+            }
+            session?.takeIf { it.uid == e.uid }?.let { s ->
+                if (leaked > 0) Steps.log(store, "decrypt", app, s.run, "leak", "Personal data", "${e.request.method} ${e.host} sent $leaked piece${if (leaked == 1) "" else "s"} of personal data.")
+                else Steps.log(store, "decrypt", app, s.run, "read", "Read", "${e.request.method} ${e.host} read, ${r?.status ?: 0}.")
+            }
         }
         Live.tell("http")
     }
 
     override fun refused(uid: Int, host: String, why: String) {
-        store.put("http", "id" to System.nanoTime(), "at" to System.currentTimeMillis(), "pkg" to pkg(uid), "host" to host, "port" to 443, "secure" to 1, "method" to "", "path" to "", "status" to 0, "note" to why, "qh" to "", "up" to 0, "down" to 0, "ms" to 0)
+        val app = pkg(uid)
+        store.put("http", "id" to System.nanoTime(), "at" to System.currentTimeMillis(), "pkg" to app, "host" to host, "port" to 443, "secure" to 1, "method" to "", "path" to "", "status" to 0, "note" to why, "qh" to "", "up" to 0, "down" to 0, "ms" to 0)
+        session?.takeIf { it.uid == uid }?.let { s -> Steps.log(store, "decrypt", app, s.run, "stop", "Refused", "$host — $why.") }
         Live.tell("http")
     }
 

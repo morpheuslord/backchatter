@@ -12,6 +12,7 @@ import 'figures.dart';
 import 'home.dart';
 import 'main.dart';
 import 'phone.dart';
+import 'steps.dart';
 import 'testcopy.dart';
 import 'traffic.dart';
 import 'ui.dart';
@@ -299,7 +300,14 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
           ],
         ])),
         if (r != null) for (final x in seen.take(3)) RequestLine(x, key: ValueKey(x['id'])),
-        if (r == null && p.prefs['decryptEnd'] != null && !shut) Note('The last session ended because ${p.prefs['decryptEnd']}.'),
+        if (!shut && (p.verdict['title'] != null || (r == null && p.prefs['decryptEnd'] != null))) Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (r == null && p.prefs['decryptEnd'] != null) Padding(padding: const EdgeInsets.only(bottom: 6), child: _small('The last session ended because ${p.prefs['decryptEnd']}.')),
+            if (p.verdict['title'] != null) Note('${p.verdict['title']} ${p.verdict['detail']}', state: p.verdict['job'] as String? ?? 'read'),
+          ]),
+        ),
+        if (!shut && target != null) StepLog('decrypt', target, label: name, title: r != null ? 'What is happening' : 'What happened last time'),
         if (installed) const Padding(padding: EdgeInsets.only(left: 40), child: Note('Remove the certificate in Android’s settings when you finish.')),
         const Head('Certificates you added'), AddedCertificates(key: ValueKey('$installed$file')),
         if (p.ca['made'] == true) Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Align(alignment: Alignment.centerLeft, child: Btn('Delete the certificate’s key', () async {
