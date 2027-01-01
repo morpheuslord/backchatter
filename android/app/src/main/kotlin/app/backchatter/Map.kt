@@ -68,18 +68,18 @@ private fun InputStream.most(n: Int): ByteArray {
  * and a question with the old mark after that. None stays longer than 30 days, and all together take [most] bytes at most.
  */
 internal class Tiles(private val dir: File, private val base: String, private val agent: String, private val most: Long = 60_000_000) {
-    private class Piece(val mark: String, val until: Long, val png: ByteArray)
+    private class Piece(val mark: String, val until: Long, val made: Long, val png: ByteArray)
     @Volatile private var quiet = 0L
     private var put = 0
 
     init { dir.mkdirs(); trim(System.currentTimeMillis()) }
 
-    private fun read(f: File): Piece? = runCatching { DataInputStream(ByteArrayInputStream(f.readBytes())).use { Piece(it.readUTF(), it.readLong(), it.readBytes()) } }.getOrNull()?.takeIf { png(it.png) }
+    private fun read(f: File): Piece? = runCatching { DataInputStream(ByteArrayInputStream(f.readBytes())).use { Piece(it.readUTF(), it.readLong(), it.readLong(), it.readBytes()) } }.getOrNull()?.takeIf { png(it.png) }
     private fun png(b: ByteArray) = b.size > 8 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() && b[2] == 'N'.code.toByte() && b[3] == 'G'.code.toByte()
 
     private fun write(f: File, p: Piece, now: Long) {
         val part = File.createTempFile("part", null, dir)
-        DataOutputStream(part.outputStream()).use { it.writeUTF(p.mark); it.writeLong(p.until); it.write(p.png) }
+        DataOutputStream(part.outputStream()).use { it.writeUTF(p.mark); it.writeLong(p.until); it.writeLong(now); it.write(p.png) }
         part.setLastModified(now)
         if (!part.renameTo(f)) part.delete()
         if (synchronized(this) { ++put % 40 == 0 }) trim(now)
@@ -88,7 +88,7 @@ internal class Tiles(private val dir: File, private val base: String, private va
     fun get(z: Int, x: Int, y: Int, now: Long = System.currentTimeMillis()): ByteArray {
         if (z !in 0..19 || x !in 0 until (1 shl z) || y !in 0 until (1 shl z)) throw Cant("No such place")
         val f = File(dir, "$z-$x-$y")
-        val old = read(f)?.takeIf { now - f.lastModified() < KEEP }
+        val old = read(f)?.takeIf { now - it.made < KEEP }
         if (old != null && now < old.until) return old.png
         if (now < quiet) return old?.png ?: throw Cant("The map server asked for a pause")
         val c = URL("$base/$z/$x/$y.png").openConnection() as HttpURLConnection
@@ -98,13 +98,13 @@ internal class Tiles(private val dir: File, private val base: String, private va
             if (old != null && old.mark.isNotEmpty()) c.setRequestProperty("If-None-Match", old.mark)
             val code = c.responseCode
             val until = now + life(c)
-            if (code == 304 && old != null) { write(f, Piece(old.mark, until, old.png), now); return old.png }
+            if (code == 304 && old != null) { write(f, Piece(old.mark, until, now, old.png), now); return old.png }
             if (code == 403 || code == 429 || code >= 500) { quiet = now + 5 * 60_000; throw IOException("Refused with $code") }
             if (code != 200) throw IOException("Answered $code")
             val b = c.inputStream.use { it.most(1_000_000) }
             // A hotel's sign-in page also answers with 200.
             if (!png(b)) throw IOException("No picture")
-            write(f, Piece(c.getHeaderField("ETag").orEmpty().take(200), until, b), now)
+            write(f, Piece(c.getHeaderField("ETag").orEmpty().take(200), until, now, b), now)
             return b
         } catch (e: IOException) {
             return old?.png ?: throw Cant(if (now < quiet) "The map server refused. Backchatter asks again in 5 minutes." else "The map server can’t be reached")
