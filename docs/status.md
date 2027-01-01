@@ -1,27 +1,32 @@
 # Status
 
-What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released yet.
+What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released yet. [All methods](methods/index.md) has the same for every single check.
 
 The app runs in emulators with Android 12 and 15, and test versions have been opened on a phone.
 
 !!! bug "Known problems"
 
     - The app could stop responding after longer use. A fix is in, but not confirmed on a phone yet. If it happens again, **Settings**, then **Why the app last closed**, saves the reason to a file.
-    - A [test copy](app/decryption.md#test-copy) of a banking, payment or password app can fail after the original is uninstalled.
+    - The buttons that browse, save and restore the data of a [clone](app/decryption.md#keep-the-original) don't work yet.
 
 ## App
 
 | Feature | State |
 |---|---|
 | Connections, captures, app records, trackers, blocking rules | <span class="is-wait">Written, being tested</span> |
-| Decryption, holding, resending | <span class="is-wait">Written, being tested</span> |
-| Readable apps, certificates of other apps, deep search, test copies | <span class="is-wait">Written, being tested.</span> Many apps stay closed even as a copy |
+| Decryption | <span class="is-ok">Works on a phone</span> with an app that accepts the certificate |
+| Holding and resending | <span class="is-wait">Written, being tested</span> |
+| Readable apps | <span class="is-ok">Works on a phone</span> |
+| Certificates of other apps, deep search, test copies | <span class="is-wait">Written, being tested.</span> Many apps stay closed even as a copy |
+| Clones beside the original | <span class="is-wait">Written.</span> None installed on a phone yet |
 | Wi-Fi, Bluetooth, towers, satellites, maps | <span class="is-wait">Written, being tested</span> |
 | The other tools, findings, sweeps | <span class="is-wait">Written, being tested</span> |
 | Fingerprint lock | <span class="is-wait">Written, being tested</span> |
 | Sending to your server | <span class="is-wait">Written.</span> No real phone has been paired yet |
 | NFC and RFID | <span class="is-no">Not tried with real tags or readers</span> |
 | USB-C | <span class="is-no">Not tried with real devices</span> |
+| Changing and sending RFID data | <span class="is-no">Not built</span> |
+| TLS key log for Wireshark, tools for rooted phones | <span class="is-no">Planned</span> |
 | Link to the add-on board | <span class="is-wait">Works with a simulated board.</span> Never tried on a real one |
 
 ## Server

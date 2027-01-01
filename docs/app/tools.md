@@ -1,6 +1,6 @@
 # Tools
 
-Each tile shows what its tool found last. Tap a tile to open the tool. Android asks for a permission the first time a tool needs one.
+Each tile shows what its tool found last. Tap a tile to open the tool. [All methods](../methods/index.md) explains how each one reaches its result. Android asks for a permission the first time a tool needs one.
 
 Wi-Fi, Bluetooth, cell towers and satellites scan live until you tap **Stop**.
 

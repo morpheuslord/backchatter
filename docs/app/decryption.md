@@ -1,6 +1,6 @@
 # Decryption
 
-Decryption shows what one app sends, for 15 minutes at a time.
+Decryption shows what one app sends, for 15 minutes at a time. [Interception methods](../methods/interception.md) explains how it works underneath.
 
 !!! note "These pictures show the design"
 
@@ -48,7 +48,9 @@ An app's record has a **Certificates** page. It shows which certificates its ser
 
 **Deep search by content** goes through every file of the app and finds certificates, private keys, key stores and pinned keys, even under changed file names. You can save what it finds.
 
-Certificates and pinned keys are public. They show what the app trusts, but decrypt nothing by themselves. A private key inside an app is a real finding.
+The search stops after 2 minutes or 512 MB, or when you tap **Stop**, and then says that it is incomplete.
+
+Certificates and pinned keys are public. They show what the app trusts, but [decrypt nothing by themselves](../methodology/handshake.md). A private key inside an app is a real finding.
 
 ## Test copy
 
@@ -57,10 +59,6 @@ If an app refuses your certificate, Backchatter can make a copy that accepts it.
 !!! danger "The original has to go first"
 
     Android allows only one of the two. Uninstalling the original deletes its accounts, settings and files on this phone, unless they are stored online.
-
-!!! bug "Not for banking, payment or password apps yet"
-
-    Backchatter can currently refuse to install the copy of such an app after the original is gone, and refuse to put the original back. Don't make a test copy of one until this is fixed.
 
 Backchatter keeps the original's installer, so you can put the app back when you are done. It starts empty.
 
@@ -71,6 +69,14 @@ A copy often doesn't work:
 - Servers whose keys are pinned in the app's code stay closed.
 
 Before you uninstall anything, read the warnings listed under **Found in this app**.
+
+### Keep the original
+
+**Clone beside the original** builds the same kind of copy under another package name. The original stays installed and keeps its data. The clone starts empty, and the limits above apply to it too.
+
+!!! bug "Not finished"
+
+    No clone has been installed on a phone yet. The buttons that browse, save and restore a clone's data don't work in this version. Apps recognised as banking, payment, password or health can't be cloned.
 
 ## The certificate
 
