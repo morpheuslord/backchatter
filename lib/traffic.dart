@@ -91,15 +91,16 @@ class _FlowsPageState extends State<FlowsPage> {
     final t = context.t, b = widget.bench;
     final list = flows.where((f) => switch (show) { 'leak' => f.track != null, 'plain' => f.plain, 'open' => f.open, 'bad' => f.failed, 'cut' => f.blocked, _ => true }).toList();
     return Page(
-      title: widget.title, root: b?.root ?? false, head: b?.head, tabs: b?.tabs, scroll: scroll, refresh: load, data: widget.host != null, lead: widget.pkg == null ? null : AppIcon(widget.pkg!, size: 22),
+      title: widget.title, root: b?.root ?? false, head: b?.head, tabs: b?.tabs, scroll: scroll, refresh: load, data: widget.host != null, lead: b != null || widget.pkg == null ? null : AppIcon(widget.pkg!, size: 22),
       pill: waiting == 0 ? null : NewPill(waiting, scroll),
       actions: b?.actions ?? [if (Phone.it.on && widget.to == null) Tap(paused ? LucideIcons.play : LucideIcons.pause, paused ? 'Continue' : 'Hold the list still', () => setState(() => paused = !paused))],
       children: [
+        // A live list must show its true state, so a quiet or stopped capture can’t look live.
+        if (widget.to == null) CaptureBar(flows.firstOrNull?.at),
         Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 8), child: Field(hint: widget.pkg == null ? 'Server, address or app' : 'Server or address', icon: LucideIcons.search, onChanged: (v) { find = v.trim(); flows = []; load(); })),
         TimeFigure([for (final f in flows) (f.at, f.failed || f.blocked ? 'stop' : f.track != null ? 'leak' : null)]),
         Chips(const {'all': 'All', 'leak': 'Trackers', 'plain': 'Not encrypted', 'open': 'Open now', 'bad': 'No answer', 'cut': 'Blocked'}, show, (v) => setState(() => show = v), pad: 12),
         const SizedBox(height: 6),
-        if (b != null && !Phone.it.on) Note('Watching is off. This is what was seen before.', action: 'Turn on', onAction: () => watch(context)),
         for (final f in list) Fresh(key: ValueKey(f.id), on: f.id > known, child: FlowLine(f, app: widget.pkg == null)),
         if (list.isEmpty && !busy) Empty(LucideIcons.arrowRightLeft, 'No connections', find.isNotEmpty || show != 'all' ? 'Nothing fits this filter.' : Phone.it.on ? 'Connections appear the moment an app makes one.' : 'Turn on watching to see them.'),
         if (list.isNotEmpty && !more) Padding(padding: const EdgeInsets.all(16), child: Text('Connections clear after 7 days.', style: sans(12.5, c: t.faint))),
