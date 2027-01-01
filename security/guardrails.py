@@ -20,7 +20,8 @@ NEVER = {
     "BIND_INPUT_METHOD": "a custom keyboard", "BIND_AUTOFILL_SERVICE": "autofill", "BIND_CREDENTIAL_PROVIDER_SERVICE": "autofill",
     "RECEIVE_SMS": "text messages", "READ_SMS": "text messages", "SEND_SMS": "text messages", "BROADCAST_SMS": "the default SMS app",
     "WRITE_SECURE_SETTINGS": "ADB-level settings", "READ_LOGS": "other apps' logs", "MANAGE_EXTERNAL_STORAGE": "all files",
-    "REQUEST_INSTALL_PACKAGES": "installing packages", "INSTALL_PACKAGES": "installing packages",
+    # REQUEST_INSTALL_PACKAGES stood here until the owner asked for test copies (1.0.0-test4). Android still asks before each install.
+    "INSTALL_PACKAGES": "installing packages without asking",
     "moe.shizuku": "Shizuku", "rikka.shizuku": "Shizuku",
 }
 DOMAINS = {"root", "file", "database", "sharedpref", "external", "device_root", "device_file", "device_database", "device_sharedpref"}
