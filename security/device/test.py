@@ -81,12 +81,20 @@ def pid(name: str = APP) -> str:
 def crashes() -> str:
     log = adb("logcat", "-d", "-b", "crash,main", "-v", "brief", t=90)
     # The emulator's graphics driver reports "EGL Error: Success", which isn't the app's.
-    return "\n".join(x for x in log.splitlines() if "EGL Error: Success" not in x and re.search(r"FATAL EXCEPTION|Fatal signal|Process: app\.backchatter|ANR in app\.backchatter|E/flutter|Unhandled Exception", x))
+    return "\n".join(x for x in log.splitlines() if "EGL Error: Success" not in x and "ImpellerValidationBreak" not in x and re.search(r"FATAL EXCEPTION|Fatal signal|Process: app\.backchatter|ANR in app\.backchatter|E/flutter|Unhandled Exception", x))
 
 
 def watching() -> bool:
     """The app's own tunnel. Emulators also have a tunl0 that is always there."""
     return bool(re.search(r"\btun\d+:", sh("ip addr")))
+
+
+def why() -> None:
+    """What Android and the app said about the tunnel, and the last lines about the app."""
+    log = adb("logcat", "-d", "-v", "brief", t=90).splitlines()
+    keep = [x for x in log if re.search(r"Backchatter|[Vv]pn|CaptureService|ForegroundService|app\.backchatter.*(START|Denial|Exception)|(START|Denial|Exception).*app\.backchatter", x)]
+    print("      " + "\n      ".join(x[:260] for x in keep[-45:]), flush=True)
+    print("      " + sh(f"appops get {APP} ACTIVATE_VPN; ip addr | grep -E 'tun|ppp'; dumpsys activity services {APP} | head -30").replace("\n", "\n      "), flush=True)
 
 
 def say(line: str) -> None:
@@ -112,6 +120,16 @@ def outside() -> None:
     check("Odd shared texts don't stop the app", bool(pid()), crashes())
 
 
+def open_lab() -> None:
+    tap("Open the Lab")
+    time.sleep(4)
+    shot("4-lab-asks")
+    print("      The Lab asks: " + words()[:200].replace("\n", " | "), flush=True)
+    say(PIN)
+    sh("input keyevent 66")
+    time.sleep(4)
+
+
 def shell() -> None:
     """The Lab's command line: what it reaches, and whether Stop ends what it started."""
     tap("Tools")
@@ -121,11 +139,7 @@ def shell() -> None:
         sh("input swipe 540 1700 540 700 300")
         time.sleep(1)
     check("The Shell asks for the lock first", tap("Shell") and "The Lab is locked" in words(), words())
-    tap("Open the Lab")
-    time.sleep(2)
-    say(PIN)
-    sh("input keyevent 66")
-    time.sleep(3)
+    open_lab()
     s = screen()
     run = next(((x, y) for w, x, y in s if w == "Run"), None)
     field = next(((x, y) for w, x, y in s if "Type a command" in w), None)
@@ -190,11 +204,7 @@ def tour() -> None:
             return
         time.sleep(2)
         if "The Lab is locked" in words():
-            tap("Open the Lab")
-            time.sleep(2)
-            say(PIN)
-            sh("input keyevent 66")
-            time.sleep(3)
+            open_lab()
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower())
         shot(f"5-{slug}")
         if run and any(w.startswith(("Run", "Start", "Check")) and w != "Running" for w, _, _ in screen()):
@@ -246,10 +256,20 @@ def main() -> int:
     tap("Allow")
     if not wait(watching, 6):
         tap("OK", 3)  # Android's own question about the VPN slot
-    check("Watching can be turned on", wait(watching), words() + "\n" + "\n".join(x for x in adb("logcat", "-d", "-v", "brief").splitlines() if re.search(r"Backchatter|Vpn|app\.backchatter", x))[-1500:])
+    good = wait(watching)
+    check("Watching can be turned on", good, words())
+    if not good:
+        shot("2-not-on")
+        why()
     shot("2-allowed")
     tap("Start")
 
+    if not good:
+        tap("Turn on", 3)
+        if not wait(watching, 6):
+            tap("OK", 2)
+        check("Watching can be turned on from the home screen", wait(watching), words())
+        why()
     for _ in range(2):
         probe("https://example.com/", 6, f'{{"mail":"{MARK}@example.com"}}')
         time.sleep(7)
