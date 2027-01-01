@@ -90,6 +90,15 @@ class NdefCodeTest {
         assertTrue(NdefCode.signs(poster).any { it.second == "It says www.bank.example.org, but opens evil.example" })
     }
 
+    @Test fun `a saved copy written with a changed field carries the change, not the original`() {
+        val was = make("link", "u" to "https://e.example/a")
+        val now = make("link", "u" to "https://e.example/b")
+        assertFalse(was.hex() == now.hex())
+        assertEquals("https://e.example/b", (fields(now) as Map<*, *>)["u"])
+        assertTrue(NdefCode.whole(now))
+        assertArrayEquals(now, NdefCode.pack(NdefCode.parse(now)))
+    }
+
     @Test fun `nothing wrong is written`() {
         for ((k, v) in listOf("link" to mapOf("u" to "https://"), "link" to mapOf("u" to ""), "wifi" to mapOf("s" to "a", "p" to "short"), "wifi" to mapOf("s" to "x".repeat(33)), "mail" to mapOf("m" to "no"), "app" to mapOf("a" to "app"), "text" to mapOf("t" to " "), "text" to mapOf("t" to "x".repeat(9000)), "act" to mapOf()))
             assertThrows(Cant::class.java) { NdefCode.make(k, v) }
