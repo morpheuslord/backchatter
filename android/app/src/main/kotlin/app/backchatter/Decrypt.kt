@@ -26,9 +26,11 @@ object Certificate {
     private const val ALIAS = "backchatter.ca"
     private fun prefs(c: Context) = c.getSharedPreferences("ca", Context.MODE_PRIVATE)
 
-    fun current(c: Context): X509Certificate? = prefs(c).getString("cert", null)
+    /** The stored authority, even past its end, so a screen can show that it expired. */
+    private fun stored(c: Context): X509Certificate? = prefs(c).getString("cert", null)
         ?.let { CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(Base64.decode(it, Base64.NO_WRAP))) as X509Certificate }
-        ?.takeIf { it.notAfter.time > System.currentTimeMillis() }
+
+    fun current(c: Context): X509Certificate? = stored(c)?.takeIf { it.notAfter.time > System.currentTimeMillis() }
 
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -54,7 +56,7 @@ object Certificate {
     /** Every certificate someone added to this phone by hand. */
     fun others(): List<X509Certificate> = KeyStore.getInstance("AndroidCAStore").run { load(null); aliases().toList().filter { it.startsWith("user:") }.mapNotNull { getCertificate(it) as? X509Certificate } }
 
-    fun status(c: Context): Map<String, Any?> = current(c).let { mapOf("made" to (it != null), "until" to it?.notAfter?.time, "sha" to it?.let { c -> java.security.MessageDigest.getInstance("SHA-256").digest(c.encoded).joinToString(":") { b -> "%02X".format(b) } }, "installed" to installed(c)) }
+    fun status(c: Context): Map<String, Any?> = stored(c).let { mapOf("made" to (it != null), "until" to it?.notAfter?.time, "sha" to it?.let { c -> java.security.MessageDigest.getInstance("SHA-256").digest(c.encoded).joinToString(":") { b -> "%02X".format(b) } }, "installed" to installed(c)) }
 
     /** Saves the public part to Downloads, where Android's settings can pick it. */
     fun save(c: Context): String {
@@ -69,6 +71,9 @@ object Certificate {
 
     /** Makes the installed copy useless at once, also before it is removed from the settings. */
     fun destroy(c: Context) { Decrypt.stop(c, "certificate deleted"); runCatching { store().deleteEntry(ALIAS) }; prefs(c).edit().clear().apply() }
+
+    /** Throws the old authority away and makes a new one, saved to Downloads. The owner installs the new one. */
+    fun renew(c: Context): String { destroy(c); return save(c) }
 }
 
 /** Reads one chosen app for at most 15 minutes, or until the screen locks. */
@@ -92,6 +97,7 @@ object Decrypt : Sink {
         store.running()?.let { store.put("mark", "capture" to it["id"], "at" to System.currentTimeMillis(), "label" to "Decryption on") }
         Steps.trim(store, "decrypt", pkg)
         Steps.log(store, "decrypt", pkg, s.run, "ok", "Started", "Decryption is on. Open and use the app so it makes connections.")
+        if (!Certificate.installed(c)) Steps.log(store, "decrypt", pkg, s.run, "wait", "Certificate not installed", "The Backchatter certificate isn’t installed on this phone, so apps can’t accept it and little will be read. Install it first.")
     }
 
     @Synchronized fun stop(c: Context, why: String) {

@@ -283,6 +283,13 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
           if (can != null) Padding(padding: const EdgeInsets.only(top: 8), child: never
               ? Text.rich(TextSpan(children: [TextSpan(text: 'Backchatter never decrypts this app. ', style: sans(13.5, w: 600, c: t.stop)), TextSpan(text: '${can!['why']}. Its connections are still listed by server, time and size.')]), style: sans(13.5, c: t.dim))
               : _small('${can!['why']}.')),
+          if (can != null && can!['private'] == true && !never) Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text.rich(TextSpan(children: [
+              TextSpan(text: 'This is a money, password or health app. ', style: sans(13.5, w: 600, c: t.leak)),
+              const TextSpan(text: 'Its passwords and one-time codes will be recorded on this phone, and on your server if you’ve connected one.'),
+            ]), style: sans(13.5, c: t.dim)),
+          ),
         ])),
         Stage(2, 'Certificate', state: shut ? never ? 'next' : 'stop' : installed ? 'ok' : target != null ? 'now' : 'next', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (never) _small('Not needed.')

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'access.dart';
+import 'cert.dart';
 import 'intercept.dart';
 import 'phone.dart';
 import 'server_link.dart';
@@ -25,7 +26,7 @@ class SettingsPage extends StatelessWidget {
       const Head('Protection'),
       row('Always on', '$on on', () => context.go(const AlwaysOnPage())),
       row('Blocking', rules == 0 ? 'No rules' : many(rules, 'rule'), () => context.go(const BlockingPage())),
-      row('Backchatter certificate', p.ca['installed'] == true ? 'Until ${day(p.ca['until'] as int? ?? 0)}' : 'Not installed', () => context.go(const DecryptPage())),
+      row('Backchatter certificate', p.ca['installed'] == true ? 'Until ${day(p.ca['until'] as int? ?? 0)}' : 'Not installed', () => context.go(const CertificatePage()), color: p.ca['installed'] == true ? null : t.wait),
       const Head('Access'),
       row('Usage access', p.usage ? 'Allowed' : 'Not allowed', () => allowUsage(context), color: p.usage ? null : t.wait),
       row('Background use', p.battery ? 'Allowed' : 'Not allowed', () => Phone.ask('settings', 'battery'), color: p.battery ? null : t.wait),

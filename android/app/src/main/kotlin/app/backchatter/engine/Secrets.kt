@@ -4,10 +4,16 @@ package app.backchatter.engine
 object Secrets {
     class Found(val kind: String, val value: String, val where: String)
 
-    private const val KEYS = "password|passwd|pwd|pass|token|access_token|refresh_token|id_token|secret|client_secret|api_key|apikey|api-key|session|sessionid|session_id|sid|auth|otp|pin|cvv|card_number|csrf|csrf_token|xsrf"
+    /** A secret key name, as one word or a phrase of words. camelCase, under_scores and hyphens in a key all read as word breaks. */
+    private val NAME = Regex("(?i)\\b(password|passwd|pwd|pass|passcode|token|access token|refresh token|id token|secret|client secret|api key|apikey|session|sessionid|session id|sid|auth|otp|mpin|tpin|pin|upi pin|cvv|cvc|pan|aadhaar|card number|account number|csrf|xsrf|seed|mnemonic)\\b")
+    private val CAMEL = Regex("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+    /** Whether a key names a secret, reading camelCase and separators as word breaks. */
+    private fun named(key: String) = NAME.containsMatchIn(CAMEL.replace(key, " ").replace('_', ' ').replace('-', ' '))
+
     private val HEADER = Regex("(?im)^((?:proxy-)?authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-access-token)(:[ \\t]*)([^\\r\\n]+)")
-    private val JSON = Regex("(?i)(\"(?:$KEYS)\"\\s*:\\s*\")((?:[^\"\\\\]++|\\\\.)++)(\")")
-    private val FORM = Regex("(?i)((?:^|[?&\\s])(?:$KEYS)=)([^&\\s\"']+)", RegexOption.MULTILINE)
+    /** Every key with its value, the value either a quoted string or a bare number. */
+    private val JSON = Regex("(\"(?:[^\"\\\\]++|\\\\.)*+\")\\s*:\\s*(\"(?:[^\"\\\\]++|\\\\.)*+\"|-?\\d[\\d.]*+)")
+    private val FORM = Regex("(?:^|[?&\\s])([A-Za-z0-9_.\\[\\]-]+)=([^&\\s\"']+)", RegexOption.MULTILINE)
     private val JWT = Regex("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}+\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{4,}")
     private val HIDDEN = Regex("⟨hidden (\\d+)⟩")
 
@@ -15,8 +21,13 @@ object Secrets {
     fun hide(text: String): Pair<String, List<String>> {
         val spans = ArrayList<IntRange>()
         HEADER.findAll(text).forEach { spans += it.groups[3]!!.range }
-        JSON.findAll(text).forEach { spans += it.groups[2]!!.range }
-        FORM.findAll(text).forEach { spans += it.groups[2]!!.range }
+        JSON.findAll(text).forEach { m ->
+            if (!named(m.groupValues[1].trim('"'))) return@forEach
+            val g = m.groups[2]!!; val r = g.range
+            // A quoted value keeps its quotes; a bare number is hidden whole, so it comes back without quotes.
+            spans += if (g.value.startsWith("\"")) { if (g.value.length <= 2) return@forEach; IntRange(r.first + 1, r.last - 1) } else r
+        }
+        FORM.findAll(text).forEach { m -> if (named(m.groupValues[1])) spans += m.groups[2]!!.range }
         JWT.findAll(text).forEach { spans += it.range }
         if (spans.isEmpty()) return text to emptyList()
         spans.sortBy { it.first }
