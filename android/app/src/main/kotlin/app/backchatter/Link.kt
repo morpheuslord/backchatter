@@ -66,7 +66,7 @@ object Link {
     fun prefs(c: Context) = c.getSharedPreferences("link", Context.MODE_PRIVATE)!!
     fun stage(c: Context) = prefs(c).getInt("stage", NONE)
     fun stage(c: Context, to: Int) { if (stage(c) != to) { prefs(c).edit().putInt("stage", to).commit(); Live.tell("link") } }
-    fun sends(c: Context, group: String) = prefs(c).getBoolean("kind:$group", group != "raw")
+    fun sends(c: Context, group: String) = prefs(c).getBoolean("kind:$group", group != "raw" && group != "packets")
     fun option(c: Context, key: String) = prefs(c).getBoolean(key, key in setOf("wifi", "mask"))
 
     fun queue(store: Store) = Queue(object : Db {
@@ -161,7 +161,7 @@ object Link {
         val q = queue(store)
         q.index()
         Queue.GROUPS.filter { sends(c, it) }.forEach { q.enable(it) }
-        q.trim()
+        q.trim(); Sender.prune(c, q)
         prefs(c).edit().putBoolean("started", true).commit()
         SendJob.plan(c)
         Sender.wake(c)
@@ -171,7 +171,7 @@ object Link {
         require(group in Queue.GROUPS)
         prefs(c).edit().putBoolean("kind:$group", on).commit()
         if (!prefs(c).getBoolean("started", false)) return
-        if (on) queue(store).run { enable(group); trim() } else queue(store).disable(group)
+        if (on) queue(store).run { enable(group); trim(); Sender.prune(c, this) } else queue(store).disable(group)
         Sender.wake(c)
     }
 

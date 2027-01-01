@@ -57,6 +57,26 @@ class Peer(
         return String(call(at, dial, "POST", "/ingest/v1/batches", signed("batch", id, t, body), body, 4 shl 20)) to body.size
     }
 
+    /** The parts of a file that the server lacks. None when it has all of it. */
+    fun file(sha: String, parts: Int): List<Int> {
+        val o = org.json.JSONObject(String(call(at, dial, "GET", "/ingest/v1/files/$sha", signed("file:$sha", UUID.randomUUID().toString(), now(), ByteArray(0)), null, 50_000)))
+        return if (o.getBoolean("known")) missing(o, parts) else List(parts) { it }
+    }
+
+    /** Sends one part. Returns the ones that are still missing. */
+    fun part(sha: String, n: Int, size: Long, parts: Int, b: ByteArray): List<Int> {
+        val id = UUID.randomUUID().toString(); val t = now()
+        val body = Envelope.seal(b, server, Envelope.info("part:$sha:$n", device, id, t))
+        return missing(org.json.JSONObject(String(call(at, dial, "PUT", "/ingest/v1/files/$sha/$n?size=$size&parts=$parts", signed("part:$sha:$n", id, t, body), body, 50_000))), parts)
+    }
+
+    private fun missing(o: org.json.JSONObject, parts: Int): List<Int> {
+        if (o.getBoolean("complete")) return emptyList()
+        val l = o.getJSONArray("missing").let { a -> List(a.length()) { a.getInt(it) } }.distinct()
+        if (l.isEmpty() || l.any { it !in 0 until parts }) throw IOException("The server’s answer can’t be read")
+        return l
+    }
+
     /** sessions, tags or approvals. */
     fun ask(what: String): String {
         val id = UUID.randomUUID().toString(); val t = now()
@@ -147,9 +167,9 @@ class Peer(
         /** One request on its own connection. Follows no redirects, and refuses an answer larger than [most]. */
         fun call(at: Address, dial: (Address) -> Socket, method: String, path: String, headers: List<Pair<String, String>>, body: ByteArray?, most: Int): ByteArray = dial(at).use { s ->
             s.soTimeout = 60_000
-            val end = System.nanoTime() + 180_000_000_000
             val extra = if (body == null) emptyList() else listOf("Content-Length" to "${body.size}")
             s.getOutputStream().run { write(head(method, path, at, headers + extra + ("Connection" to "close"))); body?.let(::write); flush() }
+            val end = System.nanoTime() + 180_000_000_000
             val i = s.getInputStream().buffered()
             var h = Http.head(i) ?: throw IOException("The server hung up")
             var early = 0

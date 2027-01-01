@@ -23,6 +23,9 @@ class Around(
 /** One waiting row and the records it turns into. */
 class Ref(val id: String, val group: String, val token: Long, val lines: List<Pair<String, String>>)
 
+/** A recording that waits: a file of the aux board, or the packets of a capture. */
+class Clip(val id: String, val group: String, val token: Long, val at: Long, val file: String?, val capture: Long?)
+
 /**
  * What still has to go to the server. The outbox table holds only pointers to rows that are kept anyway. Database
  * triggers add one for each new row, for the kinds the owner switched on, whoever writes it.
@@ -63,6 +66,7 @@ class Queue(private val db: Db) {
         val before = count()
         db.transact {
             db.run("INSERT OR REPLACE INTO outbox(id, kind, at, json, state) VALUES(?, 'caps', ?, ?, abs(random() / 2))", "cap:$id", c["start"], JSONObject().put("ask", ask?.trim()?.take(500) ?: "").toString())
+            if (c["packets"] == 1L) db.run("INSERT OR REPLACE INTO outbox(id, kind, at, json, state) VALUES(?, 'packets', ?, NULL, abs(random() / 2))", "tape:$id", c["start"])
             db.run("INSERT OR IGNORE INTO outbox(id, kind, at, json, state) SELECT 'flow:' || id, 'net', at, NULL, abs(random() / 2) FROM flow WHERE ended > 0 AND at >= ? AND at <= ? ${pkgs ?: ""}", *args)
             if (contents) db.run("INSERT OR IGNORE INTO outbox(id, kind, at, json, state) SELECT 'http:' || id, 'raw', at, NULL, abs(random() / 2) FROM http WHERE method != '' AND at >= ? AND at <= ? ${pkgs ?: ""}", *args)
         }
@@ -96,6 +100,20 @@ class Queue(private val db: Db) {
 
     fun gone(l: List<Ref>) = settle(l, emptyMap())
 
+    /** The finished recordings that wait, oldest first. One whose run or capture was deleted has neither name. */
+    fun clips(): List<Clip> = db.all("SELECT id, kind, at, state FROM outbox WHERE $CLIP AND kind NOT LIKE 'refused:%' ORDER BY at").mapNotNull { r ->
+        val id = r["id"] as String; val n = id.substringAfter(':').toLongOrNull()
+        val run = if (id.startsWith("file:")) db.all("SELECT data FROM run WHERE id = ?", n).firstOrNull() else null
+        val cap = if (id.startsWith("tape:")) db.all("SELECT id, ended FROM capture WHERE id = ?", n).firstOrNull() else null
+        if (cap != null && cap["ended"] == 0L) return@mapNotNull null
+        val name = run?.let { runCatching { JSONObject(it["data"] as String).getString("file") }.getOrNull() }?.takeIf { java.io.File(it).name == it && it != ".." }
+        Clip(id, r["kind"] as String, r["state"] as Long, r["at"] as Long, name, cap?.get("id") as Long?)
+    }
+
+    /** False once its switch was turned off, or the server was disconnected. */
+    fun holds(c: Clip) = n("SELECT COUNT(*) AS n FROM outbox WHERE id = ? AND state = ?", c.id, c.token) > 0
+    fun drop(c: Clip) = db.run("DELETE FROM outbox WHERE id = ? AND state = ?", c.id, c.token)
+
     /** Turns waiting rows into records. */
     inner class Maker(
         private val device: String, private val salt: String, private val contents: ByteArray?, private val around: Around,
@@ -108,13 +126,28 @@ class Queue(private val db: Db) {
         fun next(limit: Int, bytes: Int, newest: Boolean): List<Ref> {
             val out = ArrayList<Ref>()
             var n = 0; var size = 0
-            for (r in db.all("SELECT id, kind, at, json, state FROM outbox WHERE kind NOT LIKE 'refused:%' ORDER BY at ${if (newest) "DESC" else ""} LIMIT ?", limit)) {
+            for (r in db.all("SELECT id, kind, at, json, state FROM outbox WHERE kind NOT LIKE 'refused:%' AND NOT $CLIP ORDER BY at ${if (newest) "DESC" else ""} LIMIT ?", limit)) {
                 val lines = runCatching { make(r["id"] as String, r["at"] as Long, r["json"] as String?) }.getOrDefault(emptyList())
                 if (out.isNotEmpty() && n > 0 && (n + lines.size > LINES || size > bytes)) break
                 out += Ref(r["id"] as String, r["kind"] as String, r["state"] as Long, lines)
                 n += lines.size; size += lines.sumOf { it.second.length }
             }
             return out
+        }
+
+        /** The record that goes with a recording the server has as [sha]. Null if it was deleted meanwhile. */
+        fun clip(c: Clip, sha: String): Ref? {
+            val files = listOf("sha256:$sha")
+            val line = if (c.capture != null) one("SELECT * FROM capture WHERE id = ?", c.capture)?.let {
+                val start = it["start"] as Long
+                rec("capture", c.id, start, mapOf("name" to ((it["name"] as String?)?.ifEmpty { null } ?: "Capture"), "source" to "Phone", "format" to "pcap", "start" to start, "ms" to ((it["ended"] as Long) - start).coerceAtLeast(0)), mapOf("session" to of(c.capture), "labels" to listOf("contents"), "files" to files))
+            } else one("SELECT * FROM run WHERE id = ?", c.id.substringAfter(':').toLong())?.let {
+                val d = JSONObject(it["data"] as String); val args = d.optJSONObject("args"); val ms = d.optLong("ms").coerceAtLeast(0); val start = it["at"] as Long - ms
+                val radio = if (d.optString("op").startsWith("wifi")) "Wi-Fi" else "Zigbee"
+                val channel = args?.optInt("channel")?.takeIf { n -> n > 0 }
+                rec("capture", "${c.id}:${it["at"]}", start, mapOf("name" to d.optString("name").ifEmpty { if (channel == null) radio else "$radio, channel $channel" }, "source" to "Aux board", "format" to "pcap", "channel" to channel, "start" to start, "ms" to ms, "frames" to d.optLong("frames")), mapOf("files" to files))
+            }
+            return line?.let { Ref(c.id, c.group, c.token, listOf(it)) }
         }
 
         private fun one(sql: String, vararg a: Any?) = db.all(sql, *a).firstOrNull()
@@ -286,7 +319,9 @@ class Queue(private val db: Db) {
         const val MOST = 200_000
         const val LINES = 4500
         private const val TEXT = 1_000_000
-        val GROUPS = listOf("apps", "net", "raw", "caps", "cell", "sat", "wifi", "nfc", "board", "runs", "alerts")
+        val GROUPS = listOf("apps", "net", "raw", "caps", "cell", "sat", "wifi", "nfc", "board", "radio", "packets", "runs", "alerts")
+        /** These rows are files, which don't fit in a batch. */
+        private const val CLIP = "(id GLOB 'file:*' OR id GLOB 'tape:*')"
         private val ACTIONS = mapOf("open" to "opened", "close" to "closed", "off" to "screen_off", "on" to "screen_on")
         private val NETS = mapOf("2G" to "GSM", "3G" to "WCDMA", "4G" to "LTE", "5G" to "NR")
         private val SKY = setOf("GPS", "GLONASS", "Galileo", "BeiDou", "QZSS", "SBAS")
@@ -305,7 +340,8 @@ class Queue(private val db: Db) {
             kind.startsWith("sat.") -> "sat"
             kind.startsWith("wifi.") -> "wifi"
             kind.startsWith("nfc.") -> "nfc"
-            kind == "board.job" || kind == "capture" -> "board"
+            kind == "board.job" -> "board"
+            kind == "capture" -> "radio"
             kind == "tool.run" -> "runs"
             kind == "finding" || kind == "alert" -> "alerts"
             else -> null
@@ -328,6 +364,9 @@ class Queue(private val db: Db) {
             Source("nfc", "tag", "UPDATE", "'tag:' || \$id", "COALESCE(\$changed, \$made, 0)"),
             Source("nfc", "run", "INSERT", "'run:' || \$id", "\$at", where = "\$tool = 'nfc'"),
             Source("board", "run", "INSERT", "'run:' || \$id", "\$at", where = "\$tool IN ('aux', 'board')"),
+            Source("radio", "run", "INSERT", "'file:' || \$id", "\$at", where = "\$tool IN ('aux', 'board') AND \$data LIKE '%\"file\":\"%'"),
+            Source("packets", "capture", "INSERT", "'tape:' || \$id", "\$start", where = "\$ended > 0 AND \$packets = 1"),
+            Source("packets", "capture", "UPDATE OF ended", "'tape:' || \$id", "\$start", where = "\$ended > 0 AND \$packets = 1"),
             Source("runs", "run", "INSERT", "'run:' || \$id", "\$at", where = "\$tool NOT IN ('ble', 'nfc', 'aux', 'board')"),
             Source("alerts", "finding", "INSERT", "'finding:' || \$key", "\$last", where = "\$tool != 'ble'"),
             Source("alerts", "finding", "UPDATE OF settled", "'finding:' || \$key", "\$last", where = "\$tool != 'ble'"),

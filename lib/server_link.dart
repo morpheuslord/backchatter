@@ -17,9 +17,17 @@ const _kinds = <String, (IconData, String, String)>{
   'wifi': (LucideIcons.wifi, 'Wi-Fi networks', 'Name, channel, security and place'),
   'nfc': (LucideIcons.nfc, 'NFC tags', 'Tags you read, and tags you made'),
   'board': (LucideIcons.circuitBoard, 'Board jobs', 'What the aux board was asked to do, and what came back'),
+  'radio': (LucideIcons.audioWaveform, 'Radio recordings', 'The files the aux board recorded, as Wireshark reads them'),
+  'packets': (LucideIcons.package, 'Packet files', 'Every packet of a capture, as it is. Off unless you need it.'),
   'runs': (LucideIcons.listChecks, 'Tool results', 'Every run, with what it found'),
   'alerts': (LucideIcons.bell, 'Warnings', 'With the app they’re about'),
 };
+
+/// Packet files are the one thing that leaves as it is, so that is said each time.
+Future<bool> sendsPackets(BuildContext context, String title, String yes, String no) async => await sheet<bool>(context, title, (c) => [
+  Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Packet files go as they are and your server can read them. Nothing is taken out, so a password in a connection without encryption stays readable. They also hold the encrypted packets of bank, payment and health apps.', style: sans(14, c: c.t.dim))),
+  Padding(padding: const EdgeInsets.fromLTRB(16, 18, 16, 4), child: Row(spacing: 8, children: [Btn(no, () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn(yes, () => Navigator.pop(c, true), wide: true)])),
+]) ?? false;
 
 /// A time in the middle of a sentence.
 String _at(int ms) => day(ms) == 'Today' ? 'at ${hm(ms)}' : when(ms).replaceFirst('Yesterday', 'yesterday');
@@ -86,6 +94,8 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
       Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('It holds what you read and typed in apps, in full. Passwords and session tokens are removed first. It’s locked to your passkey, so the server itself can’t read it.', style: sans(14, c: c.t.dim))),
       Padding(padding: const EdgeInsets.fromLTRB(16, 18, 16, 4), child: Row(spacing: 8, children: [Btn('Keep off', () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn('Send it', () => Navigator.pop(c, true), wide: true)])),
     ]).then((v) => v ?? false)) { return; }
+    if (!mounted) return;
+    if (k == 'packets' && on && !await sendsPackets(context, 'Send packet files?', 'Send them', 'Keep off')) return;
     if (mounted) _take(await _ask<Map>(context, 'link.kind', {'kind': k, 'on': on}));
   }
 
@@ -191,7 +201,7 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
       Line(icon: LucideIcons.atSign, title: 'Email addresses and phone numbers', sub: 'In decrypted traffic, replaced with a label, so you can still count them', lines: 2, end: Toggle(o['mask'] == true, (v) => option('mask', v), name: 'Replace email addresses and phone numbers')),
       Line(icon: LucideIcons.mapPin, title: 'Exact places', sub: o['round'] == true ? 'Rounded to about 1 km' : 'Sent as they are. Turn on to round them to about 1 km.', lines: 2, end: Toggle(o['round'] == true, (v) => option('round', v), name: 'Round places')),
       const Head('Never sent'),
-      const Line(icon: LucideIcons.keyRound, title: 'Passwords and session tokens'),
+      Line(icon: LucideIcons.keyRound, title: 'Passwords and session tokens', sub: on['packets'] == true ? 'Except in packet files, which go as they are' : null, lines: 2),
       const Line(icon: LucideIcons.bluetooth, title: 'Anything about Bluetooth devices'),
       const Line(icon: LucideIcons.landmark, title: 'Contents of bank, payment and health apps', sub: 'Only the fact that they connected', lines: 2, rule: false),
     ];
@@ -205,6 +215,7 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
         : n == 0 ? ('Up to date', t.ok, last == 0 ? 'Nothing to send yet' : 'Last sent ${_at(last)}')
         : idle == 'wifi' ? ('Waiting for Wi-Fi', t.wait, 'You chose to send only on Wi-Fi')
         : idle == 'charging' ? ('Waiting for the charger', t.wait, 'You chose to send only while charging')
+        : idle == 'lab' ? ('Recordings wait for your home network', t.wait, 'Your server takes files only there. Everything else is sent.')
         : idle == 'offline' ? ('Waiting for a connection', t.wait, 'This phone is offline')
         : r['busy'] == true ? ('Sending', t.ink, 'You can leave this page') : ('${many(n, 'entry', 'entries')} waiting', t.ink, last == 0 ? 'Goes out by itself' : 'Last sent ${_at(last)}');
     return [

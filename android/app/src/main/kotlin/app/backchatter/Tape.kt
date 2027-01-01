@@ -46,6 +46,8 @@ class Tape(c: Context, private val capture: Long, private val only: Set<Int>?, p
         /** One capture has several parts when Android stopped the app in between. */
         private fun parts(c: Context, id: Long) = folder(c).listFiles().orEmpty().filter { it.name.startsWith("$id-") }.sortedBy { it.name }
         fun size(c: Context, id: Long) = parts(c, id).sumOf { it.length() }
+        fun kept(c: Context, id: Long) = parts(c, id).isNotEmpty()
+        fun join(c: Context, id: Long, to: File) = to.outputStream().buffered().use { Pcap.join(parts(c, id), it) }
         fun drop(c: Context, id: Long) { parts(c, id).forEach { it.delete() } }
 
         /** Puts the parts together in Downloads. A packet that was cut off when Android stopped the app is left out. */

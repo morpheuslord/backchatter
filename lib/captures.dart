@@ -5,6 +5,7 @@ import 'figures.dart';
 import 'home.dart';
 import 'lab.dart';
 import 'phone.dart';
+import 'server_link.dart';
 import 'traffic.dart';
 import 'ui.dart';
 import 'words.dart';
@@ -356,6 +357,7 @@ class _CapturePageState extends State<CapturePage> {
   Capture? c;
   int tab = 0, packets = 0;
   void send(Capture c) => attempt(context, () async {
+    if (packets > 24 && !await sendsPackets(context, 'Send it with its packets?', 'Send', 'Cancel')) return;
     final n = (await Phone.ask<Map>('link.capture', {'id': c.id}))?['queued'] as int? ?? 0;
     if (mounted) context.say('${many(n, 'record')} waiting for your server');
   });
