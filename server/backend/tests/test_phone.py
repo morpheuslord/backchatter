@@ -95,7 +95,8 @@ def test_sealed_contents_open_only_when_unlocked(owner, phone):
     c = one(owner, ident)["contents"]
     assert c["req"]["headers"]["Cookie"] == "[removed]" and "77" in c["req"]["body"] and "[email" in c["res"]["body"]
     tunnel = owner.get(f"/api/records/{ident}", headers={"X-BC-Route": "tunnel"})
-    assert tunnel.status_code == 403  # no Cloudflare Access here
+    assert tunnel.status_code == 200 and tunnel.json()["contents"] is None  # signed in, but contents stay closed by default
+    assert owner.post("/api/auth/unlock", json={"key": owner.secrets["contents_key"]}, headers={"X-BC-Route": "tunnel"}).status_code == 403
     owner.post("/api/auth/lock")
     assert one(owner, ident)["locked"]
 

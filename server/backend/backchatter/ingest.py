@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from starlette.requests import HTTPConnection
 
 from . import config, crypto, db, records
-from .net import address_of, route_of
+from .net import limit, route_of, visitor
 
 app = FastAPI(title="Backchatter ingest", lifespan=db.lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -30,14 +30,6 @@ async def health():
     await db.row("SELECT 1 AS ok")
     await db.redis.ping()
     return {"ok": True}
-
-
-async def limit(key: str, most: int, seconds: int) -> None:
-    n = await db.redis.incr(f"limit:{key}")
-    if n == 1:
-        await db.redis.expire(f"limit:{key}", seconds)
-    if n > most:
-        raise HTTPException(429, "Too many tries. Wait a little.")
 
 
 async def body_of(request: Request, most: int) -> bytes:
@@ -55,7 +47,7 @@ async def body_of(request: Request, most: int) -> bytes:
 @app.post("/ingest/v1/pair")
 async def pair(request: Request):
     """Trade the one-time code from the QR for a paired device. The owner still has to confirm the digits."""
-    await limit(f"pair:{address_of(request)}", 20, 300)
+    await limit(f"pair:{visitor(request)}", 20, 300)
     try:
         b = json.loads(await body_of(request, 20_000))
         code, sign_key, seal_key = str(b["code"]), crypto.unb64(b["sign_key"]), crypto.unb64(b["seal_key"])
@@ -92,6 +84,11 @@ async def device_row(device: str) -> dict:
     if d["state"] == "pending":
         raise HTTPException(409, "Confirm the six digits on the server first")
     return d
+
+
+async def known(request: Request) -> None:
+    """Turn strangers away before reading megabytes from them. The signature needs the whole body, so it comes after."""
+    await device_row(request.headers.get("x-bc-device", ""))
 
 
 async def signed(request: HTTPConnection, purpose: str, body: bytes) -> tuple[dict, str, str]:
@@ -176,6 +173,7 @@ async def take(d: dict, ident: str, when: str, body: bytes, route: str, live: bo
 
 @app.post("/ingest/v1/batches")
 async def batches(request: Request):
+    await known(request)
     body = await body_of(request, MAX_BATCH)
     d, ident, when = await signed(request, "batch", body)
     return await take(d, ident, when, body, route_of(request), live=False)
@@ -256,6 +254,7 @@ async def missing(sha: str, request: Request):
 async def put_part(sha: str, part: int, size: int, parts: int, request: Request):
     """One encrypted part of at most 8 MB. The last one triggers the check against the name."""
     path = sha_path(sha)
+    await known(request)
     body = await body_of(request, PART + 1024)
     d, ident, when = await signed(request, f"part:{sha}:{part}", body)
     if route_of(request) == "tunnel" and not await db.setting("files_through_tunnel", False):

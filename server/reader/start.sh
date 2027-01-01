@@ -1,5 +1,6 @@
 #!/bin/sh
 # pcscd finds the reader, reader.py uses it. If either stops, the container stops and Docker starts it again.
+export REDIS_URL="${REDIS_URL:-redis://:$(cat /secrets/redis/redis)@redis:6379/0}"
 mkdir -p /run/pcscd
 pcscd --foreground --disable-polkit &
 pid=$!

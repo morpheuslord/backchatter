@@ -6,10 +6,16 @@ export PYTHON="$PWD/backend/.venv/bin/python" ORIGIN="https://$(sed -n 's/^DOMAI
 mkdir -p /tmp/e2e
 "$PYTHON" e2e/ollama_stand_in.py >/tmp/e2e/model.log 2>&1 &
 model=$!
-trap 'kill $model' EXIT
+domain=${ORIGIN#https://}
+trap 'kill $model; docker rm -f bc-cloudflare >/dev/null 2>&1' EXIT
+docker rm -f bc-cloudflare >/dev/null 2>&1 || true
 docker compose down -v --remove-orphans >/dev/null 2>&1
 docker compose up -d 2>&1 | tail -1
-docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt $BC_CA 2>/dev/null
+# Everything goes through the tunnel's entrance, as it does on a real server. Nothing of the server itself is published.
+docker run -d --name bc-cloudflare --network backchatter_edge -p 127.0.0.1:443:443 -e DOMAIN="$domain" -v "$PWD/e2e/cloudflare.caddy:/c:ro" \
+  ghcr.io/morpheuslord/backchatter-caddy:${VERSION:-latest} caddy run --config /c --adapter caddyfile >/dev/null
+for _ in $(seq 30); do docker cp bc-cloudflare:/data/caddy/pki/authorities/local/root.crt $BC_CA 2>/dev/null && break; sleep 1; done
+docker compose exec -T postgres psql -qU backchatter -c "INSERT INTO settings VALUES ('files_through_tunnel', 'true') ON CONFLICT (key) DO UPDATE SET value='true'"
 SETUP_CODE=$(docker compose logs api | sed -n 's/.*Setup code: //p' | tail -1)
 docker compose exec -T worker python - < e2e/orbits.py
 host=${ORIGIN#https://}

@@ -51,17 +51,18 @@ jobs:
       - name: Build and start
         working-directory: server
         run: |
-          scripts/setup.sh
-          sed -i 's/^DOMAIN=.*/DOMAIN=backchatter.test/; s/^CERTIFICATE=.*/CERTIFICATE=internal/' .env
-          docker compose --profile nfc build
+          sed 's/^DOMAIN=.*/DOMAIN=backchatter.test/; s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=ai,lab/' .env.example > .env
+          COMPOSE_PROFILES=ai,lab,nfc docker compose build
           docker compose up -d --wait --wait-timeout 180
-      - name: Ask it for the sign-in page
+      - name: Ask both ways in for the sign-in page
         working-directory: server
         run: |
-          for _ in $(seq 20); do docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/ca.crt" && break; sleep 1; done
-          ask() { curl -sSf --retry 5 --retry-all-errors --cacert "$RUNNER_TEMP/ca.crt" --resolve backchatter.test:443:127.0.0.1 "https://backchatter.test$1"; }
-          ask /signin | grep -qi '<title>'
-          ask /api/health; ask /ingest/v1/health
+          tunnel="http://$(docker inspect "$(docker compose ps -q caddy)" --format '{{(index .NetworkSettings.Networks "backchatter_edge").IPAddress}}'):8080"
+          ask() { curl -sSf --retry 5 --retry-all-errors "$@"; }
+          ask "$tunnel/signin" | grep -qi '<title>'
+          ask -H 'X-BC-Route: lab' "$tunnel/api/auth/state" | grep '"route":"tunnel"'
+          for _ in $(seq 20); do docker compose cp lab:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/ca.crt" && break; sleep 1; done
+          ask --cacert "$RUNNER_TEMP/ca.crt" --resolve backchatter.test:443:127.0.0.1 https://backchatter.test/api/auth/state | grep '"route":"lab"'
       - name: The USB reader helper starts
         working-directory: server
         run: |

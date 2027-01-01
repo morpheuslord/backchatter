@@ -17,7 +17,7 @@ from webauthn.helpers import structs as wa
 from webauthn.helpers.exceptions import WebAuthnException
 
 from . import config, crypto, db
-from .net import address_of, route_of
+from .net import address_of, limit, route_of, visitor
 
 router = APIRouter(prefix="/api/auth")
 COOKIE = "__Host-bc" if config.SECURE else "bc"
@@ -42,7 +42,7 @@ def through_tunnel(request: Request) -> None:
     """Cloudflare Access signs every request it lets through. No signature, no entry."""
     global _jwks
     if not (config.CF_TEAM and config.CF_AUD):
-        raise HTTPException(403, "The tunnel is closed until Cloudflare Access is set up")
+        raise HTTPException(403, "Cloudflare Access is only half set up: it needs CF_ACCESS_TEAM and CF_ACCESS_AUD")
     token = request.headers.get("cf-access-jwt-assertion", "")
     url = f"https://{config.CF_TEAM}.cloudflareaccess.com"
     _jwks = _jwks or jwt.PyJWKClient(f"{url}/cdn-cgi/access/certs", cache_keys=True)
@@ -55,7 +55,7 @@ def through_tunnel(request: Request) -> None:
 
 def gate(request: Request) -> None:
     """Everything under /api passes here, signed in or not."""
-    if route_of(request) == "tunnel":
+    if route_of(request) == "tunnel" and (config.CF_TEAM or config.CF_AUD):
         through_tunnel(request)
     if request.method not in ("GET", "HEAD") and request.headers.get("origin") != config.ORIGIN:
         raise HTTPException(403, "This request came from another site")
@@ -154,13 +154,10 @@ async def recall(ticket: str, purpose: str) -> dict:
     return t | {"challenge": crypto.unb64(t["challenge"])}
 
 
-async def slow_down(request: Request, what: str, most: int = 20) -> None:
-    key = f"limit:{what}:{address_of(request)}"
-    n = await db.redis.incr(key)
-    if n == 1:
-        await db.redis.expire(key, 300)
-    if n > most:
-        raise HTTPException(429, "Too many tries. Wait 5 minutes.")
+async def slow_down(request: Request, what: str, most: int = 20, everyone: int | None = None) -> None:
+    await limit(f"{what}:{visitor(request)}", most, 300)
+    if everyone:
+        await limit(f"{what}:all", everyone, 3600)
 
 
 async def creation(purpose: str) -> dict:
@@ -247,6 +244,8 @@ async def state(request: Request, response: Response):
     b = await browser_of(request, response)
     n = (await db.row("SELECT count(*) AS n FROM passkeys"))["n"]
     return {"setup": n == 0, "signed_in": bool(b), "route": route_of(request),
+            "codes_here": not config.SETUP_ON_LAB_ONLY or route_of(request) == "lab",
+            "contents_here": config.CONTENTS_THROUGH_TUNNEL or route_of(request) == "lab",
             "unlocked": bool(b and await db.redis.exists(f"unlock:{b['id']}")),
             "browser": b and {"id": b["id"], "name": b["name"]}}
 
@@ -255,9 +254,9 @@ class Code(BaseModel):
     code: str
 
 
-def lab_only(request: Request) -> None:
+def setup_gate(request: Request) -> None:
     gate(request)
-    if route_of(request) != "lab":
+    if config.SETUP_ON_LAB_ONLY and route_of(request) != "lab":
         raise HTTPException(403, "This works on the lab network only")
 
 
@@ -268,9 +267,9 @@ async def setup_code() -> str:
     return await db.setting("setup_code")
 
 
-@router.post("/setup/begin", dependencies=[Depends(lab_only)])
+@router.post("/setup/begin", dependencies=[Depends(setup_gate)])
 async def setup_begin(c: Code, request: Request):
-    await slow_down(request, "setup", 10)
+    await slow_down(request, "setup", 10, 100)
     if (await db.row("SELECT count(*) AS n FROM passkeys"))["n"]:
         raise HTTPException(409, "This server already has an owner")
     if not hmac.compare_digest(c.code.strip().encode(), (await setup_code()).encode()):
@@ -278,7 +277,7 @@ async def setup_begin(c: Code, request: Request):
     return await creation("setup")
 
 
-@router.post("/setup/finish", dependencies=[Depends(lab_only)])
+@router.post("/setup/finish", dependencies=[Depends(setup_gate)])
 async def setup_finish(f: Finish, request: Request, response: Response):
     """Makes the first passkey, the contents key and the recovery codes. The browser sees both secrets once."""
     async with db.pool.connection() as c:
@@ -338,9 +337,9 @@ async def approval(ident: str, request: Request, response: Response):
     return {"state": a["state"]}
 
 
-@router.post("/recover", dependencies=[Depends(lab_only)])
+@router.post("/recover", dependencies=[Depends(setup_gate)])
 async def recover(c: Code, request: Request, response: Response):
-    await slow_down(request, "recover", 6)
+    await slow_down(request, "recover", 6, 100)
     if not await db.run("UPDATE recovery_codes SET used=now() WHERE hash=%s AND used IS NULL", sha(c.code.strip().lower())):
         raise HTTPException(403, "That code is wrong or already used")
     await start(request, response, None, None)
@@ -381,7 +380,7 @@ async def access(b: dict = Depends(signed_in)):
             "codes_left": (await db.row("SELECT count(*) AS n FROM recovery_codes WHERE used IS NULL"))["n"],
             "log": await db.rows("SELECT at,who,what,detail FROM audit ORDER BY id DESC LIMIT 200"),
             "tunnel": {"ready": bool(config.CF_TEAM and config.CF_AUD), "address": config.ORIGIN,
-                       "contents": config.CONTENTS_THROUGH_TUNNEL}}
+                       "contents": config.CONTENTS_THROUGH_TUNNEL, "codes": not config.SETUP_ON_LAB_ONLY}}
 
 
 @router.post("/passkeys/begin")
@@ -448,7 +447,7 @@ async def save_wrap(w: Wrap, b: dict = Depends(proved)):
 @router.post("/unlock")
 async def unlock(k: Key, request: Request, b: dict = Depends(proved)):
     if route_of(request) == "tunnel" and not config.CONTENTS_THROUGH_TUNNEL:
-        raise HTTPException(403, "Contents open on the lab network only")
+        raise HTTPException(403, "Contents open on the lab network only. CONTENTS_THROUGH_TUNNEL=true changes that.")
     try:
         raw = crypto.unb64(k.key)
         public = crypto.b64(crypto.public_raw(crypto.x25519.X25519PrivateKey.from_private_bytes(raw)))

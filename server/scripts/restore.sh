@@ -16,7 +16,7 @@ docker compose run --rm --no-deps -T --user root --cap-add DAC_OVERRIDE --cap-ad
   -e BACKUP="$backup" worker sh -euc '
     work=/to/data/.restore; rm -rf $work; mkdir -m 700 $work; trap "rm -rf $work" EXIT
     age -d -i /key "/from/$BACKUP" | tar -x -C $work
-    pg_restore --clean --if-exists --no-owner --exit-on-error --single-transaction -d "$DATABASE_URL" $work/database.dump
+    PGPASSWORD=$(cat /secrets/postgres/postgres) pg_restore --clean --if-exists --no-owner --exit-on-error --single-transaction -h postgres -U backchatter -d backchatter $work/database.dump
     for k in $work/keys/*; do case $k in */ai.key) cp "$k" /to/ai-keys/;; *) cp "$k" /to/keys/;; esac; done
     n=0
     for f in /from/files/*.age; do

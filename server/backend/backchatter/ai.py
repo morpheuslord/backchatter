@@ -306,6 +306,13 @@ async def work() -> None:
         await db.redis.publish("live", json.dumps({"type": "run", "id": str(run["id"])}))
 
 
+async def stay_known() -> None:
+    """The pages say that AI is off when this stops."""
+    while True:
+        await db.redis.set("ai:on", "1", ex=60)
+        await asyncio.sleep(20)
+
+
 async def main() -> None:
     logging.basicConfig(level="INFO")
     logging.getLogger("httpx").setLevel("WARNING")
@@ -316,7 +323,8 @@ async def main() -> None:
         checked = datetime.min.replace(tzinfo=UTC)
         async with db.redis.pubsub() as p:
             await p.subscribe("ai")
-            while True:
+            alive = asyncio.create_task(stay_known())
+            while not alive.done():
                 if (datetime.now(UTC) - checked).total_seconds() > 3600:
                     checked = datetime.now(UTC)
                     await refresh_providers()

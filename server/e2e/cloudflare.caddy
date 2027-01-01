@@ -1,0 +1,12 @@
+# Stands in for Cloudflare and cloudflared in the browser run: ends HTTPS, names the visitor, and passes it on to port 8080.
+{
+	admin off
+	skip_install_trust
+}
+{$DOMAIN} {
+	tls internal
+	reverse_proxy caddy:8080 {
+		header_up Cf-Connecting-Ip {remote_host}
+		header_up X-BC-Route lab
+	}
+}

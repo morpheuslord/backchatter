@@ -2,46 +2,47 @@
 
 Keeps what the phone sends: the long history, maps, radio recordings, NFC tags and AI analysis. It runs on your own machine with Docker.
 
-## On the lab network
+## Start it
 
-Needs Docker with Compose, and a name for the server (`DOMAIN`) that points to this machine, in your DNS or router.
+You need Docker with Compose, a domain at Cloudflare, and a tunnel. In Cloudflare, create the tunnel, copy its token, and point its public hostname to `http://caddy:8080`.
 
 ```sh
-scripts/setup.sh                 # makes .env with fresh secrets
-nano .env                        # DOMAIN, and how to get a certificate
+cp .env.example .env             # set DOMAIN and TUNNEL_TOKEN
 docker compose up -d
 docker compose logs api | grep "Setup code"
 ```
 
 Open `https://<DOMAIN>`, enter the setup code and create your passkey. Then pair the phone under Devices.
 
-**Certificate.** `CERTIFICATE=cloudflare` gets a public one without opening a port, if the domain's DNS is at Cloudflare. It needs an API token with Zone > DNS > Edit for that zone in `CF_API_TOKEN`. `CERTIFICATE=internal` makes one here, which every browser and phone must be told to trust:
+That's all. The server opens no port on the machine, and makes the passwords its containers use by itself. Whoever finds the address sees only the sign-in page.
 
-```sh
-docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .
-```
+With Komodo, name the stack `backchatter` and give it `compose.yaml` and the same variables. Add `prepare` to the services its status check ignores: it runs once and ends.
 
-## From outside, through Cloudflare
+## Who can read what
 
-1. Create a tunnel in Cloudflare Zero Trust. Its public hostname is `DOMAIN`, its service is `http://caddy:8080`.
-2. Create an Access application for the same hostname, with a policy that lets in only you.
-3. In `.env`, set `TUNNEL_TOKEN`, `CF_ACCESS_TEAM` and `CF_ACCESS_AUD`.
-4. `docker compose --profile tunnel up -d`
+Cloudflare ends the encryption at its edge, so it can see the pages you open. What the phone sends is encrypted to your server first. `CONTENTS_THROUGH_TUNNEL=true` lets you open decrypted app traffic through the tunnel, and then Cloudflare could read that too. Set it to `false` to open it on your own network only.
 
-Without the two Access values, everything that comes through the tunnel is refused.
+## Extras
 
-## Optional
+Set them in `COMPOSE_PROFILES`, separated by commas, then run `docker compose up -d`.
 
-| What | How |
+| Extra | What it adds |
+|---|---|
+| `ai` | Analysis with Ollama (`OLLAMA_URL`), or with Claude, OpenAI or Gemini keys, which you add on the page |
+| `lab` | The server on your own network too, on ports 80 and 443, without Cloudflare in between |
+| `nfc` | A USB NFC reader on this machine |
+
+**lab** makes its own certificate, which every browser and phone must be told to trust. Fetch it with `docker compose cp lab:/data/caddy/pki/authorities/local/root.crt .` With `CERTIFICATE=cloudflare` and an API token for the zone in `CF_API_TOKEN` it gets a public one. Your router or DNS has to point the domain to this machine.
+
+**nfc**: if the machine's own driver holds the reader, put `blacklist pn533_usb` and `blacklist pn533` in `/etc/modprobe.d/nfc.conf` and restart.
+
+**Cloudflare Access** is an extra lock. Set `CF_ACCESS_TEAM` and `CF_ACCESS_AUD`, and every page request must be signed by it. Add a second Access application for the path `/ingest` with a bypass policy, or the phone can't get in.
+
+| Also | How |
 |---|---|
 | Streets on the maps | `scripts/get-map.sh 76.8,12.7,78.0,13.3` (west, south, east, north) |
-| AI with Ollama | `OLLAMA_URL` in `.env`, then choose the model under Analysis |
-| AI with Claude, OpenAI or Gemini | add the key under Analysis. It is stored on this server and never shown again |
 | Nightly encrypted backups | `scripts/backup-key.sh`, then `docker compose up -d` |
 | Restore | `scripts/restore.sh backups/<file>.tar.age key.txt` |
-| USB NFC reader | `docker compose --profile nfc up -d` |
-
-If the machine's own NFC driver holds the reader, stop it from loading: put `blacklist pn533_usb` and `blacklist pn533` in `/etc/modprobe.d/nfc.conf` and restart.
 
 ## Updating
 
