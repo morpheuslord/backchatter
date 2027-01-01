@@ -335,6 +335,13 @@ def main() -> int:
     # Random taps, always the same ones, so that a crash can be repeated.
     sh(f"monkey -p {APP} -s 7 --pct-syskeys 0 --pct-appswitch 0 --pct-majornav 0 --throttle 60 --kill-process-after-error -v 4000", t=420)
     check("4,000 random taps don't crash it", not crashes(), crashes())
+    log = adb("logcat", "-d", "-v", "brief", t=90)
+    if "ANR in " + APP in log:
+        # Where the main thread stood when Android lost patience.
+        print("\n".join(x[:240] for x in re.findall(r"(?:ANR in app|Reason:|Load:).*", log)[:6]))
+        adb("root")
+        time.sleep(4)
+        print(sh("""cd /data/anr && for f in $(ls -t | head -2); do grep -m1 '^Cmd line' $f; grep -A45 '^"main"' $f | cut -c1-200; done"""), flush=True)
     (OUT / "log.txt").write_text(adb("logcat", "-d", t=90))
     print(f"\n{len(done)} ok, {len(failed)} failed")
     return bool(failed)
