@@ -31,3 +31,7 @@ export const keep = (d: number | null) => (d == null ? 'Always' : d % 365 === 0 
 export const plural = (n: number, one: string, many = one + 's') => `${num(n)} ${n === 1 ? one : many}`;
 export const truthy = (v: any) => v != null && v !== '' && v !== false && v !== 'false';
 export const dir = (a: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(a / 45) % 8];
+
+/** App names by package, filled in once the page has them. */
+export const apps: {names: Record<string, string>} = {names: {}};
+export const appName = (pkg?: string | null) => apps.names[pkg ?? ''] ?? pkg ?? '';

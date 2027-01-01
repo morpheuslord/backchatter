@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import {useEffect, useState} from 'react';
 import {api, download, useData} from '@/lib/api';
-import {date, num, when} from '@/lib/format';
+import {date, num, plural, when} from '@/lib/format';
 import {attempt, Dialog, Empty, go, Head, Icon, KV, SEV, State, Tabs, To} from '@/components/ui';
 import {AREAS, kindOf} from '@/components/record';
 import {useRef_, useShell} from '@/components/shell';
@@ -35,7 +35,7 @@ function One({id, changed, gone}: {id: string; changed: () => void; gone: () => 
 }
 export default function Collections() {
   const q = useData<any[]>('/collections'), ref = useRef_(), [sel, setSel] = useState<string | null>(ref), [name, setName] = useState(''), cur = q.data?.find(c => c.id === sel) ?? q.data?.[0];
-  return <><Head title="Collections" sub={q.data && `${num(q.data.length)} investigations`} /><State of={q} /><div className="split cols"><div className="pan" style={{borderLeft: 0, borderRight: '1px solid var(--line)'}}>{q.data?.map(c => <button key={c.id} className="li" aria-pressed={c === cur} onClick={() => setSel(c.id)}><Icon n="folder" /><span><b>{c.name}</b><small>{c.items} items, {date(c.at)}</small></span></button>)}
+  return <><Head title="Collections" sub={q.data && plural(q.data.length, 'investigation')} /><State of={q} /><div className="split cols"><div className="pan" style={{borderLeft: 0, borderRight: '1px solid var(--line)'}}>{q.data?.map(c => <button key={c.id} className="li" aria-pressed={c === cur} onClick={() => setSel(c.id)}><Icon n="folder" /><span><b>{c.name}</b><small>{plural(c.items, 'item')}, {date(c.at)}</small></span></button>)}
     <form className="pad row n" onSubmit={async e => { e.preventDefault(); if (!name.trim()) return; const r = await attempt(() => api('/collections', {method: 'POST', body: {name: name.trim()}})); if (r) { setName(''); setSel(r.id); q.reload(); } }}><input className="fd" placeholder="New collection" aria-label="New collection name" value={name} onChange={e => setName(e.target.value)} /><button className="btn o">Make</button></form></div>
     <div className="fill">{cur ? <One key={cur.id} id={cur.id} changed={q.reload} gone={() => { setSel(null); q.reload(); }} /> : q.data && <Empty title="No collections yet">A collection holds one investigation: its question, evidence, findings and report.</Empty>}</div></div></>;
 }

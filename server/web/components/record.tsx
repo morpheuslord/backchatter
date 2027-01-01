@@ -1,7 +1,7 @@
 'use client';
 import {useEffect, useState} from 'react';
 import {api, download, useData} from '@/lib/api';
-import {size, time, truthy, when} from '@/lib/format';
+import {appName, size, time, truthy, when} from '@/lib/format';
 import {AddTo, attempt, Dialog, Empty, Icon, KV, SEV, State, To} from './ui';
 import {useShell} from './shell';
 
@@ -16,8 +16,8 @@ export const KIND: Record<string, [string, string, string]> = {
 export const kindOf = (k: string) => KIND[k] ?? [k, 'circle', 'timeline'];
 export const titleOf = (r: any): string => {
   const b = r.body ?? {};
-  return r.kind === 'flow' ? r.host ?? b.ip ?? 'Unnamed server' : r.kind === 'http' ? `${b.method} ${r.host}${b.path ?? ''}` : r.kind === 'app.use' ? `${r.app ?? 'Screen'} ${String(b.action).replace('_', ' ')}`
-    : r.kind === 'app.change' ? `${r.app} ${b.what ?? 'changed'}` : r.kind === 'tool.run' ? b.title ?? b.tool ?? 'Tool run' : b.title ?? b.name ?? b.ssid ?? b.operator ?? (r.host || r.app) ?? kindOf(r.kind)[0];
+  return r.kind === 'flow' ? r.host ?? b.ip ?? 'Unnamed server' : r.kind === 'http' ? `${b.method} ${r.host}${b.path ?? ''}` : r.kind === 'app.use' ? `${appName(r.app) || 'Screen'} ${String(b.action).replace('_', ' ')}`
+    : r.kind === 'app.change' ? `${appName(r.app)} ${b.what ?? 'changed'}` : r.kind === 'tool.run' ? b.title ?? b.tool ?? 'Tool run' : b.title ?? b.name ?? b.ssid ?? b.operator ?? (r.host || r.app) ?? kindOf(r.kind)[0];
 };
 const WORDS: Record<string, string> = {app: 'App', version: 'Version', ip: 'Address', port: 'Port', proto: 'Protocol', tls: 'Encryption', status: 'Answer', type: 'Content type', category: 'Kind of app', mcc: 'Country code', mnc: 'Network code',
   tac: 'Area code', cid: 'Cell', dbm: 'Signal', radio: 'Radio', operator: 'Operator', ssid: 'Name', bssid: 'Hardware', channel: 'Channel', security: 'Security', uid: 'Number', chip: 'Chip', signer: 'Signer', installer: 'Installed from', freq: 'Frequency', rate: 'Samples a second'};
@@ -49,7 +49,7 @@ export function RecordPanel({id, back}: {id: string; back?: () => void}) {
   if (!r || r.id !== id) return <State of={q} what="Not stored any more" />;
   const t = titleOf(r), K = kindOf(r.kind);
   return <div className="pad">{back && <button className="link" style={{margin: '-4px 0 4px -4px'}} onClick={back}><Icon n="arrow-left" /> Back</button>}
-    <h2 className="brk">{t}</h2><p className="dim">{r.app && r.kind !== 'app.use' && <><To page="apps" r={r.app}>{r.app}</To>{' '}</>}{s.name(r.device)}, {when(r.at)}</p>{r.body.detail && <p style={{marginTop: 8}}>{r.body.detail}</p>}
+    <h2 className="brk">{t}</h2><p className="dim">{r.app && r.kind !== 'app.use' && <><To page="apps" r={r.app}>{appName(r.app)}</To>{' '}</>}{s.name(r.device)}, {when(r.at)}</p>{r.body.detail && <p style={{marginTop: 8}}>{r.body.detail}</p>}
     <h3>{K[0]}</h3><Facts r={r} />
     {r.sealed && <>{r.locked ? <><h3>Contents</h3><div className="warn" style={{margin: 0}}><b><Icon n="lock" /> Locked</b>Encrypted on the phone. The server can’t read it until you use a passkey.<div style={{marginTop: 10}}><button className="btn" onClick={s.unlock}><Icon n="fingerprint" /> Unlock</button></div></div></>
       : r.contents?.error ? <><h3>Contents</h3><p className="c-stop">{r.contents.error}.</p></> : <><Part name="Request" v={r.contents?.req} /><Part name="Answer" v={r.contents?.res} /><p className="dim" style={{marginTop: 8, fontSize: 13}}>Locks again at {time(s.unlocked || Date.now() + 9e5)}.</p></>}</>}
