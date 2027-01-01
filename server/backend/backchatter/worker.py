@@ -1,0 +1,180 @@
+"""Jobs that run by the clock: cleaning, backups, satellite orbits, and packs for sequences the phone wants analysed."""
+
+import asyncio
+import csv
+import io
+import logging
+import os
+import shutil
+import tarfile
+import time
+from datetime import datetime, timedelta
+
+import httpx
+from psycopg.types.json import Jsonb
+
+from . import config, db
+from .ai_api import build
+from .cleaning import DEFAULT_RULES, KEEP_GROUPS, periods
+
+log = logging.getLogger("backchatter.worker")
+CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?GROUP={}&FORMAT=csv"
+SYSTEMS = {"GPS": "gps-ops", "GLONASS": "glo-ops", "Galileo": "galileo", "BeiDou": "beidou"}
+
+
+async def clean() -> str:
+    """Delete what is past its period, round old places if asked, and drop files nobody points to. Evidence is never touched."""
+    t0, deleted = time.monotonic(), {}
+    for name, days in (await periods()).items():
+        if days:
+            n = await db.run("DELETE FROM records WHERE kind=ANY(%s) AND at < now()-make_interval(days=>%s) AND NOT evidence", KEEP_GROUPS[name][0], days)
+            if n:
+                deleted[name] = n
+    rounded = 0
+    if (DEFAULT_RULES | await db.setting("rules", {}))["round"]:
+        rounded = await db.run("UPDATE records SET lat=round(lat::numeric,3), lon=round(lon::numeric,3), rounded_m=100 WHERE lat IS NOT NULL "
+                               "AND coalesce(rounded_m,0)<100 AND at<now()-interval '30 days' AND NOT evidence")
+    # A file's own edited copies go with it. Unfinished uploads get a week.
+    gone = await db.rows("DELETE FROM files f WHERE f.at < now()-CASE WHEN f.complete THEN interval '1 day' ELSE interval '7 days' END "
+                         "AND NOT EXISTS (SELECT 1 FROM record_files x WHERE x.sha=coalesce(f.parent,f.sha)) RETURNING sha")
+    for f in gone:
+        path = config.FILES / f["sha"][:2] / f["sha"]
+        path.unlink(missing_ok=True)
+        path.with_suffix(".part").unlink(missing_ok=True)
+    await db.run("DELETE FROM ai_runs WHERE at < now()-interval '1 year'")
+    await db.run("DELETE FROM batches WHERE received < now()-interval '90 days'")
+    await db.run("DELETE FROM browsers WHERE ended < now()-interval '90 days'")
+    await db.run("INSERT INTO cleanings (deleted,rounded,files,seconds) VALUES (%s,%s,%s,%s)", Jsonb(deleted), rounded, len(gone), time.monotonic() - t0)
+    return f"{sum(deleted.values())} records deleted"
+
+
+async def orbits() -> str:
+    """CelesTrak asks for at most one download of the same data per 2 hours."""
+    n = 0
+    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as h:
+        for system, group in SYSTEMS.items():
+            r = await h.get(CELESTRAK.format(group))
+            r.raise_for_status()
+            n += await store_orbits(system, r.text)
+    await db.run("DELETE FROM orbits WHERE epoch < now()-interval '400 days'")
+    return f"{n} satellites"
+
+
+async def store_orbits(system: str, text: str) -> int:
+    n = 0
+    for row in csv.DictReader(io.StringIO(text)):
+        if not row.get("NORAD_CAT_ID"):
+            raise ValueError("CelesTrak sent something that is not orbit data")
+        name = row["OBJECT_NAME"].strip()
+        inside = name[name.rfind("(") + 1:name.rfind(")")] if "(" in name else ""
+        prn = {"GPS": inside.removeprefix("PRN ").strip(), "BeiDou": inside.removeprefix("C")}.get(system, "")
+        row |= {"SYSTEM": system, "PRN": int(prn) if prn.isdigit() else None}
+        await db.run("INSERT INTO orbits (norad,epoch,name,omm) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING", int(row["NORAD_CAT_ID"]),
+                     row["EPOCH"] + "+00", name, Jsonb(row))
+        n += 1
+    return n
+
+
+async def sh(*args, stdin=None, stdout=None) -> None:
+    p = await asyncio.create_subprocess_exec(*args, stdin=stdin, stdout=stdout, stderr=asyncio.subprocess.PIPE)
+    _, err = await p.communicate()
+    if p.returncode:
+        raise RuntimeError(f"{args[0]} failed: {err.decode()[-300:]}")
+
+
+async def backup() -> str:
+    """A database dump and the server's keys, encrypted to a key you keep elsewhere. Files are added once, each on its own."""
+    to = os.environ.get("BACKUP_RECIPIENT", "")
+    if not to:
+        raise RuntimeError("Set BACKUP_RECIPIENT in the .env file to turn on backups")
+    stamp, work = datetime.now().strftime("%Y-%m-%d_%H%M"), config.BACKUPS / ".work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, mode=0o700)
+    try:
+        await sh("pg_dump", "--format=custom", f"--file={work}/database.dump", config.DATABASE_URL)
+        await sh("pg_restore", "--list", f"{work}/database.dump", stdout=asyncio.subprocess.DEVNULL)  # the dump can be read back
+
+        def pack():
+            with tarfile.open(work / "all.tar", "w") as t:
+                t.add(work / "database.dump", "database.dump")
+                if config.KEYS.exists():
+                    t.add(config.KEYS, "keys")
+
+        await asyncio.to_thread(pack)
+        await sh("age", "-r", to, "-o", f"{work}/out.age", f"{work}/all.tar")
+        (work / "out.age").rename(config.BACKUPS / f"backchatter-{stamp}.tar.age")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    (config.BACKUPS / "files").mkdir(exist_ok=True)
+    have = {f["sha"] for f in await db.rows("SELECT sha FROM files WHERE complete")}
+    for sha in have:
+        out = config.BACKUPS / "files" / f"{sha}.age"
+        if not out.exists():
+            await sh("age", "-r", to, "-o", f"{out}.part", str(config.FILES / sha[:2] / sha))
+            os.replace(f"{out}.part", out)
+    old = time.time() - 30 * 86400
+    for f in config.BACKUPS.glob("backchatter-*.tar.age"):
+        if f.stat().st_mtime < old:
+            f.unlink()
+    for f in (config.BACKUPS / "files").glob("*.age"):
+        if f.stem not in have and f.stat().st_mtime < old:
+            f.unlink()
+    return f"backchatter-{stamp}.tar.age"
+
+
+async def sequences() -> None:
+    """A finished capture sequence with `analyse` gets a pack. With Ollama it starts by itself, a cloud model waits for the owner."""
+    for s in await db.rows(
+            "SELECT id, body FROM records r WHERE kind='session' AND body->>'analyse'='true' AND body->>'end' IS NOT NULL "
+            "AND received < now()-interval '1 minute' AND NOT EXISTS (SELECT 1 FROM ai_runs a WHERE a.source->>'session'=r.id::text)"):
+        p = await db.row("SELECT * FROM ai_providers WHERE enabled AND model IS NOT NULL ORDER BY id<>'ollama' LIMIT 1")
+        if not p:
+            return
+        q = s["body"].get("intent") or "What did the apps do, and is anything in it a security or privacy problem?"
+        run = await db.row("INSERT INTO ai_runs (question,source,provider,model) VALUES (%s,%s,%s,%s) RETURNING id", str(q)[:2000],
+                           Jsonb({"session": str(s["id"]), "contents": False}), p["id"], p["model"])
+        n, _ = await build(run["id"], {"session": str(s["id"])})
+        if n and p["id"] == "ollama":
+            await db.run("UPDATE ai_runs SET state='queued' WHERE id=%s", run["id"])
+            await db.redis.publish("ai", "run")
+
+
+async def job(name: str, fn) -> None:
+    try:
+        note, ok = await fn(), True
+    except Exception as e:  # noqa: BLE001
+        log.warning("%s: %s", name, e)
+        note, ok = (str(e) if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}")[:300], False
+    await db.run("INSERT INTO jobs VALUES (%s,now(),%s,%s) ON CONFLICT (name) DO UPDATE SET last=now(), ok=excluded.ok, note=excluded.note", name, ok, note)
+
+
+def due(last: datetime | None, hour: int, minute: int) -> bool:
+    """Once a day, at or after the given local time."""
+    now = datetime.now().astimezone()
+    today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    when = today if now >= today else today - timedelta(days=1)
+    return last is None or last < when
+
+
+async def main() -> None:
+    logging.basicConfig(level="INFO")
+    logging.getLogger("httpx").setLevel("WARNING")
+    async with db.lifespan():
+        while True:
+            last = {j["name"]: j["last"] for j in await db.rows("SELECT * FROM jobs")}
+            asked = {n for n in ("cleaning", "backup", "orbits") if await db.redis.delete(f"run:{n}")}
+            if "cleaning" in asked or due(last.get("cleaning"), 2, 30):
+                await job("cleaning", clean)
+            if "backup" in asked or due(last.get("backup"), 3, 0):
+                await job("backup", backup)
+            if "orbits" in asked or "orbits" not in last or datetime.now().astimezone() - last["orbits"] > timedelta(hours=6):
+                await job("orbits", orbits)
+            try:
+                await sequences()
+            except Exception:  # noqa: BLE001
+                log.exception("sequences")
+            await asyncio.sleep(10)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

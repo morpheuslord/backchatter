@@ -1,0 +1,137 @@
+# What the phone and the server say to each other, version 1
+
+Source of truth for the app and for `backend/backchatter/ingest.py`. `backend/tests/phone.py` is a working sender in
+Python. `vectors/envelope.json` has fixed keys and exact bytes to check an implementation against.
+
+Base64 is urlsafe without padding, unless a field says "standard". Times are UTC in milliseconds.
+
+## The envelope
+
+1. Gzip the contents.
+2. Encrypt with HPKE (RFC 9180), base mode: DHKEM(X25519, HKDF-SHA256) `0x0020`, HKDF-SHA256 `0x0001`,
+   ChaCha20-Poly1305 `0x0003`. The AAD is empty. The result is `enc` (32 bytes) followed by the ciphertext.
+3. The HPKE `info` is the text `backchatter/1 {purpose} {device} {id} {time}`, in UTF-8.
+4. Sign the text `backchatter/1 {purpose} {device} {id} {time} {sha256 of the body, lowercase hex}` with the phone's P-256 key
+   (ECDSA, SHA-256, DER). With no body, use the SHA-256 of nothing.
+
+Every request except pairing has these headers:
+
+| Header | Value |
+|---|---|
+| `X-BC-Device` | The id from pairing |
+| `X-BC-Id` | The batch's id for a batch (a UUID), otherwise any new id |
+| `X-BC-Time` | The time |
+| `X-BC-Signature` | The signature |
+
+Batches and file parts may be sent late, so their time is not checked. For the other requests it must be within 10 minutes of the server's clock.
+
+## Pairing
+
+The QR code holds `{"backchatter":1,"url":"https://...","key":"<server public key>","code":"<one-time code>"}`. The code works once, for 5 minutes.
+
+`POST /ingest/v1/pair`, JSON, not encrypted:
+
+    {"code":"...","sign_key":"<P-256 public key, SubjectPublicKeyInfo DER>","seal_key":"<X25519 public key, 32 bytes>",
+     "name":"Pixel 9","kind":"phone","model":"Pixel 9","approves":true}
+
+`approves` says whether this phone may approve new browsers. The answer:
+
+    {"device":"ph_...","digits":"482913","server_key":"...","contents_key":"..."}
+
+Check that `server_key` equals the key in the QR code, and stop if it doesn't. Both screens then show six digits. Work them out on the phone,
+don't show the ones in the answer: SHA-256 over five parts, each with its length in front (4 bytes, big-endian): the text
+`backchatter/1 pair`, the server key, the code, the signing key, the seal key. Read the first 8 bytes as a big-endian number, modulo 1,000,000, and
+pad to six digits.
+
+Until the owner confirms on the server, every request gets 409.
+
+## Batches
+
+`POST /ingest/v1/batches`, purpose `batch`. The contents are one JSON object per line, at most 5,000 lines and 8 MB encrypted. The answer is plain JSON:
+
+    {"batch":"...","stored":2,"duplicate":1,"refused":1,"records":[{"id":"...","is":"stored"},{"id":"...","is":"refused","why":"..."}]}
+
+Sending the same batch again gives the same answer. Don't send a refused record again unless it changed.
+
+| Status | Meaning |
+|---|---|
+| 400 | The batch can't be read. Sending it again won't help |
+| 401 | Wrong signature, or the device was removed. Pair again |
+| 409 | Waiting for the owner to confirm the digits |
+| 413 | Too large. Split it |
+| 429, 5xx | Try again later, with growing pauses |
+
+## A record
+
+    {"id":"<UUIDv7>","kind":"flow","v":1,"rev":0,"at":1798781095646,"session":"<uuid>","labels":["location"],
+     "place":{"lat":52.52,"lon":13.40,"rounded_m":1000},"body":{...},"files":["sha256:<hex>"],"sealed":"<standard base64>"}
+
+Only `id`, `kind`, `at` and `body` are required. A body is at most 256 KB. `session`, `finding`, `app` and `nfc.tag` may change: send the same `id` with a
+higher `rev`, and the newer one replaces the older.
+
+| Kind | Fields of `body` (bold: required) |
+|---|---|
+| `flow` | **app**, version, host, ip, port, proto, tls, out, in (bytes), ms, screen (true when on), tracker (its name), browser (true for a browser) |
+| `http` | **app**, **host**, **method**, version, path, status, type, out, in, ms, browser, tracker, category |
+| `app` | **pkg**, name, version, signer, installer, permissions, trackers, category |
+| `app.change` | pkg, what, from, to, version |
+| `app.use` | **action** (`opened`, `closed`, `screen_on`, `screen_off`), app |
+| `cert` | host, app, subject, issuer, from, to, sha256, pinned |
+| `server` | host, ip, country, owner, tls |
+| `tower.seen` | radio, mcc, mnc, tac, cid, dbm, operator, cell_lat, cell_lon (only when the cell sends its position) |
+| `wifi.seen` | ssid, bssid, channel, dbm, security |
+| `sat.seen` | sats: a list of {system, svid, cn0, az, el, used}. `system` is `GPS`, `GLONASS`, `Galileo`, `BeiDou`, `QZSS` or `SBAS` |
+| `sat.fix` | accuracy_m, ttff_ms, satellites |
+| `tower.alert`, `sat.alert`, `wifi.alert`, `alert` | title, detail, app |
+| `nfc.read` | type, chip, uid, ndef (standard base64), locked |
+| `nfc.reader` | title, detail |
+| `nfc.tag` | **name**, **ndef** (standard base64), type, lock, written |
+| `capture` | name, source, format (`pcap`, `ndef`, `cu8`, `cf32`, `sigmf`), freq, channel, start, ms, frames, rate (samples per second) |
+| `board.job` | name, title, detail |
+| `event` | title, detail, app |
+| `tool.run` | tool, title, detail, app, new, gone |
+| `session` | **name**, intent, analyse, apps, steps, start, end, ended, quality |
+| `finding` | **title**, detail, severity (`stop`, `leak`, `wait`, `ok`), area, app, target, state, by, model, tool, facts, next, evidence |
+
+Send a boolean as a boolean and a number as a number. Extra fields are kept and shown.
+
+### Contents of decrypted requests
+
+Headers and bodies never go in `body`. Gzip this JSON, encrypt it to the **contents key** from pairing, and put it in `sealed`:
+
+    {"req":{"headers":{"Accept":"*/*"},"body":"..."},"res":{"headers":{},"body":"..."}}
+
+The `info` is `backchatter/1 contents {device} {record id} {the record's at}`. The server can't open it. The owner's passkey can. Requests from bank,
+payment, password, authenticator and health apps are refused.
+
+## Files
+
+A file is named by its SHA-256 and goes in parts of 8 MB (8,388,608 bytes, the last one shorter). Parts are encrypted but not gzipped.
+
+- `GET /ingest/v1/files/{sha}`, purpose `file:{sha}`: `{"known":true,"complete":false,"missing":[3,4]}`. When `known` is false, send every part.
+- `PUT /ingest/v1/files/{sha}/{part}?size={bytes}&parts={count}`, purpose `part:{sha}:{part}`: `{"complete":false,"missing":[4]}`
+
+403 means files are only accepted on the lab network. 422 means the finished file doesn't match its name, so start again.
+
+## The live copy
+
+`WS /ingest/v1/live`, opened with the same headers, purpose `live`, and no body. Each binary message is:
+
+    2 bytes: length of the header, big-endian
+    header:  {"id":"<uuid>","time":1798781095646,"sig":"..."}
+    body:    an envelope like a batch's, with the purpose `live`
+
+The server answers each one with `{"id":"...","stored":12,"duplicate":0,"refused":[...]}`. Keep a batch until its answer arrives. Send an empty batch
+(no lines) every 60 seconds when there is nothing else, because the server hangs up after 120 seconds.
+
+## Answers only this phone can read
+
+`GET /ingest/v1/sessions`, `/tags` and `/approvals`, with the purposes `sessions`, `tags` and `approvals`. The answer is an envelope for the phone's seal key. Its
+`info` is `backchatter/1 re:{purpose} {device} {id} {time}` with the id and time of the request. Inside is gzipped JSON:
+
+- sessions: `[{"session":"...","state":"received|waiting_for_you|analysing|finished|failed|stopped","findings":3}]`
+- tags: `[{"id":"...","name":"...","type":"...","rev":1,"lock":false,"written":0,"ndef":"<standard base64>","changed":...}]`
+- approvals: `[{"id":"...","browser":"Firefox on Windows","address":"...","route":"lab|tunnel","at":...,"numbers":[17,42,88]}]`
+
+To approve, the owner picks the number their browser shows. `POST /ingest/v1/approvals/{id}`, purpose `approve:{id}`, body `{"number":42}` as plain JSON, or
+`{"number":null}` to refuse. There is one try.
