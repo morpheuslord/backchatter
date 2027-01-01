@@ -57,6 +57,14 @@ class Queue(private val db: Db) {
 
     fun index() = db.run("CREATE INDEX IF NOT EXISTS outbox_at ON outbox(at)")
 
+    /**
+     * Puts a ready-made record line straight in the outbox under [group], so it is sent like everything else: live if
+     * the server can be reached, else stored and sent when it can, and removed once the server confirms. [id] is the
+     * record's own id; sending the same id again replaces the one still waiting, so a higher rev wins. See [Emit].
+     */
+    fun hold(group: String, id: String, at: Long, line: String) =
+        db.run("INSERT OR REPLACE INTO outbox(id, kind, at, json, state) VALUES(?, ?, ?, ?, abs(random() / 2))", "line:$id", group, at, line)
+
     /** Everything about one capture, whatever the switches say. Contents only when [contents] is allowed. */
     fun capture(id: Long, contents: Boolean, ask: String?): Int {
         val c = db.all("SELECT * FROM capture WHERE id = ?", id).firstOrNull() ?: return 0
@@ -186,6 +194,8 @@ class Queue(private val db: Db) {
                 "finding" -> one("SELECT * FROM finding WHERE key = ?", key)?.let(::finding).orEmpty()
                 "tag" -> one("SELECT * FROM tag WHERE id = ?", key)?.let { listOf(tag(it)) }.orEmpty()
                 "own" -> json?.let { listOf(rec(key.substringBefore(':'), id, at, body(it))) }.orEmpty()
+                // A whole record line built elsewhere (see Emit), sent as it is under its own id.
+                "line" -> json?.let { listOf(key to it) }.orEmpty()
                 else -> emptyList()
             }
         }
@@ -318,7 +328,7 @@ class Queue(private val db: Db) {
         const val MOST = 200_000
         const val LINES = 4500
         private const val TEXT = 1_000_000
-        val GROUPS = listOf("apps", "net", "raw", "caps", "cell", "sat", "wifi", "nfc", "board", "radio", "packets", "runs", "alerts")
+        val GROUPS = listOf("apps", "net", "raw", "caps", "cell", "sat", "wifi", "nfc", "ble", "board", "radio", "packets", "runs", "alerts")
         /** These rows are files, which don't fit in a batch. */
         private const val CLIP = "(id GLOB 'file:*' OR id GLOB 'tape:*')"
         private val ACTIONS = mapOf("open" to "opened", "close" to "closed", "off" to "screen_off", "on" to "screen_on")

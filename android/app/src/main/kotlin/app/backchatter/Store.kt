@@ -75,6 +75,14 @@ class Store private constructor(private val context: Context) :
         run("DELETE FROM seen WHERE kind = 'ble' AND last < ?", now - 86_400_000L)
         run("DELETE FROM place WHERE at < ?", now - 90 * 86_400_000L)
         run("DELETE FROM place WHERE kind = 'ble' AND at < ?", now - 86_400_000L)
+        // Bluetooth readings sent over time are other people's devices too, so one day like the rest of Bluetooth.
+        run("DELETE FROM ble_seen WHERE at < ?", now - 86_400_000L)
+        // Networks you joined are connection history, like flows.
+        run("DELETE FROM wifi_link WHERE left > 0 AND left < ?", now - 90 * 86_400_000L)
+        // Offline packets live at most seven days, whether or not the server ever took them.
+        run("DELETE FROM packet WHERE us < ?", (now - KEEP_DAYS * 86_400_000L) * 1000)
+        run("DELETE FROM pflow WHERE run NOT IN (SELECT DISTINCT run FROM packet)")
+        run("DELETE FROM pseq WHERE run NOT IN (SELECT DISTINCT run FROM packet)")
         for (t in listOf("run", "visit", "notice", "nfcitem")) run("DELETE FROM $t WHERE at < ?", now - 90 * 86_400_000L)
         run("DELETE FROM nfcrec WHERE ended > 0 AND ended < ? AND id NOT IN (SELECT rec FROM nfcitem)", now - 90 * 86_400_000L)
         // A Bluetooth run holds the devices it saw, so it goes with them.
@@ -115,14 +123,38 @@ class Store private constructor(private val context: Context) :
 
     companion object {
         const val KEEP_DAYS = 7
-        /** Goes up whenever [TABLES] changes. Raised 8 -> 9 to add flow.state (the decrypt disposition of a connection). */
-        private const val VERSION = 9
+        /**
+         * Goes up whenever [TABLES] changes. Raised 8 -> 9 to add flow.state (the decrypt disposition of a connection).
+         * Raised 9 -> 10 to add the packet offline store (packet, pflow), ble_seen, wifi_link, the nfc read columns
+         * (tag, fields, unknown, steps on nfcitem) and flow.link.
+         */
+        private const val VERSION = 10
+        /**
+         * Every table Backchatter keeps. The ones the live-server work added, for feature code to write:
+         *  - ble_seen: one row each time a Bluetooth device is noticed. address, name, dbm (signal), tx (advertised
+         *    power), company (the 16-bit maker id), type (what it looks like), own (1 when it is the owner's), tag
+         *    (what kind of tracker, or null), raw (the whole advert as standard base64), fields (parsed advert as
+         *    json), unknown (advert parts not understood, json or text), place (json {lat,lon} or null), at (ms). Kept
+         *    one day from `at`, on the phone and on the server.
+         *  - wifi_link: one row per spell joined to a network. id, rev (bumped when `left`/`signal` change so the server
+         *    replaces it), ssid, bssid, security, channel, joined (ms), left (ms, 0 while still joined), why (how it
+         *    ended), signal (json list of [ms, dbm] over time), place (json {lat,lon} or null).
+         *  - flow.link: the wifi_link id a connection ran over, or the text "mobile".
+         *  - nfcitem extra columns for a read: tag (the stable tag id), fields (parsed json), unknown (text), steps
+         *    (json list of what the read did).
+         *  - packet / pflow: the offline store for captured network packets, see [Packets]. packet holds one captured
+         *    packet: run (the uuid of the VPN spell), seq (the message number it was batched into), flow (the flow
+         *    uuid), us (microsecond time), len (real length), kept (bytes actually kept), bytes (from the IP header
+         *    on), ok (1 once the server confirmed it). pflow holds a run's flows: run, n (the number used in the binary
+         *    layout), id (flow uuid), app, host, announced (1 once listed to the server with its host). pseq keeps the
+         *    last message number handed out for a run, so numbers keep rising even after confirmed packets are deleted.
+         */
         internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
         CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
         CREATE INDEX change_pkg ON change(pkg, at);
         CREATE TABLE server(pkg TEXT, host TEXT, first INTEGER, last INTEGER, n INTEGER, up INTEGER, down INTEGER, PRIMARY KEY(pkg, host));
-        CREATE TABLE flow(id INTEGER PRIMARY KEY, at INTEGER, ended INTEGER, pkg TEXT, proto INTEGER, ip TEXT, port INTEGER, host TEXT, up INTEGER, down INTEGER, failed INTEGER, blocked INTEGER, state TEXT);
+        CREATE TABLE flow(id INTEGER PRIMARY KEY, at INTEGER, ended INTEGER, pkg TEXT, proto INTEGER, ip TEXT, port INTEGER, host TEXT, up INTEGER, down INTEGER, failed INTEGER, blocked INTEGER, state TEXT, link TEXT);
         CREATE INDEX flow_at ON flow(at);
         CREATE INDEX flow_pkg ON flow(pkg, at);
         CREATE TABLE capture(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER, pkgs TEXT, minutes INTEGER, steps TEXT, step INTEGER, step_at INTEGER, alive INTEGER, how TEXT, packets INTEGER);
@@ -142,7 +174,7 @@ class Store private constructor(private val context: Context) :
         CREATE INDEX place_key ON place(kind, key, at);
         CREATE TABLE tag(id TEXT PRIMARY KEY, name TEXT, type TEXT, ndef BLOB, uid TEXT, made INTEGER, changed INTEGER, rev INTEGER, lock INTEGER, written INTEGER);
         CREATE TABLE nfcrec(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER);
-        CREATE TABLE nfcitem(id INTEGER PRIMARY KEY, rec INTEGER, key TEXT, first INTEGER, at INTEGER, n INTEGER, how TEXT, title TEXT, sub TEXT, run INTEGER, data TEXT);
+        CREATE TABLE nfcitem(id INTEGER PRIMARY KEY, rec INTEGER, key TEXT, first INTEGER, at INTEGER, n INTEGER, how TEXT, title TEXT, sub TEXT, run INTEGER, data TEXT, tag TEXT, fields TEXT, unknown TEXT, steps TEXT);
         CREATE INDEX nfcitem_key ON nfcitem(rec, key);
         CREATE TABLE outbox(id TEXT PRIMARY KEY, kind TEXT, at INTEGER, json TEXT, state INTEGER);
         CREATE TABLE visit(at INTEGER, tool TEXT, who TEXT, what TEXT, said TEXT);
@@ -154,6 +186,14 @@ class Store private constructor(private val context: Context) :
         CREATE TABLE usage(capture INTEGER, at INTEGER, pkg TEXT, what TEXT);
         CREATE TABLE step(id INTEGER PRIMARY KEY, flow TEXT, pkg TEXT, at INTEGER, run INTEGER, job TEXT, word TEXT, detail TEXT);
         CREATE INDEX step_flow ON step(flow, pkg, id);
+        CREATE TABLE ble_seen(id INTEGER PRIMARY KEY, address TEXT, name TEXT, dbm INTEGER, tx INTEGER, company INTEGER, type TEXT, own INTEGER, tag TEXT, raw TEXT, fields TEXT, unknown TEXT, place TEXT, at INTEGER);
+        CREATE INDEX ble_seen_at ON ble_seen(at);
+        CREATE TABLE wifi_link(id INTEGER PRIMARY KEY, rev INTEGER, ssid TEXT, bssid TEXT, security TEXT, channel INTEGER, joined INTEGER, left INTEGER, why TEXT, signal TEXT, place TEXT);
+        CREATE INDEX wifi_link_joined ON wifi_link(joined);
+        CREATE TABLE packet(id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, seq INTEGER, flow TEXT, us INTEGER, len INTEGER, kept INTEGER, bytes BLOB, ok INTEGER);
+        CREATE INDEX packet_run ON packet(run, seq);
+        CREATE TABLE pflow(run TEXT, n INTEGER, id TEXT, app TEXT, host TEXT, announced INTEGER, PRIMARY KEY(run, n));
+        CREATE TABLE pseq(run TEXT PRIMARY KEY, seq INTEGER);
         """.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         @Volatile private var it: Store? = null
 

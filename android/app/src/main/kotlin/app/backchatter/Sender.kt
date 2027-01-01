@@ -30,7 +30,10 @@ object Sender {
     @Volatile private var idle: String? = null
     @Volatile private var run = 0
     @Volatile private var recording = false
+    /** Whether the network sending right now is mobile data, so its use can be counted apart. */
+    @Volatile private var onMobile = false
     private var liver: Thread? = null
+    private var packeter: Thread? = null
     private var beat = 0
     private var told = 0L
 
@@ -39,8 +42,25 @@ object Sender {
     /** Once a second while Backchatter watches. */
     fun tick(c: Context, capture: Boolean) {
         recording = capture
-        if (capture && beat % 3 == 0 && liver?.isAlive != true && active(c) && Link.option(c, "live")) liver = thread(name = "link-live", isDaemon = true) { live(c.applicationContext, Store.of(c)) }
+        if (beat % 3 == 0) { if (capture || Scans.active()) startLive(c); startPackets(c) }
         if (beat++ % 60 == 30) wake(c)
+    }
+
+    private fun startLive(c: Context) {
+        val a = c.applicationContext
+        if (!active(a) || !Link.option(a, "live")) return
+        synchronized(this) { if (liver?.isAlive != true) liver = thread(name = "link-live", isDaemon = true) { live(a, Store.of(a)) } }
+    }
+
+    /** A scan that can be watched live starts the live copy, even when no capture is running. */
+    fun liveScan(c: Context) { startLive(c) }
+
+    private fun startPackets(c: Context) {
+        val a = c.applicationContext
+        if (!active(a) || !Link.takes(a, "packets")) return
+        val pk = Link.packets(Store.of(a))
+        if (pk.runs().isEmpty()) return
+        synchronized(this) { if (packeter?.isAlive != true) packeter = thread(name = "link-packets", isDaemon = true) { pushPackets(a, pk) } }
     }
 
     fun wake(c: Context) { val a = c.applicationContext; pool.execute { runCatching { pass(a, Store.of(a)) } } }
@@ -72,10 +92,12 @@ object Sender {
             if (Link.stage(c) == Link.WAITING) Link.check(c)
             if (!active(c)) return
             idle = null
+            if (t - p.getLong("caps", 0) > 3_600_000 && Link.capabilities(c, store)) p.edit().putLong("caps", t).apply()
             val q = Link.queue(store)
             lost(c, prune(c, q))
             if (Link.option(c, "charging") && !c.getSystemService(BatteryManager::class.java).isCharging) { idle = "charging"; return }
             val network = Net.pick(c, !Link.option(c, "wifi")) ?: run { idle = if (Link.option(c, "wifi")) "wifi" else "offline"; return }
+            onMobile = Net.mobile(c, network)
             lost(c, q.trim())
             if (q.count() == 0) return
             busy = true; tell(true)
@@ -177,7 +199,8 @@ object Sender {
         synchronized(log) { log.addFirst(Sent(t, n, size, refs.groupingBy { it.group }.eachCount())); while (log.size > 200) log.removeLast() }
         val p = Link.prefs(c); val today = LocalDate.now(); val key = "day:$today"
         val e = p.edit().putLong("last", t).remove("trouble").putLong(key, p.getLong(key, 0) + size)
-        p.all.keys.filter { it.startsWith("day:") && it < "day:${today.minusDays(13)}" }.forEach(e::remove)
+        if (onMobile) e.putLong("mday:$today", p.getLong("mday:$today", 0) + size)
+        p.all.keys.filter { (it.startsWith("day:") || it.startsWith("mday:")) && it.substringAfter(':') < "${today.minusDays(13)}" }.forEach(e::remove)
         e.apply()
         tell(false)
     }
@@ -186,6 +209,9 @@ object Sender {
 
     /** Bytes sent on each of the last 14 days, oldest first. */
     fun days(c: Context): List<Long> = Link.prefs(c).let { p -> (13 downTo 0).map { p.getLong("day:${LocalDate.now().minusDays(it.toLong())}", 0) } }
+
+    /** Of those bytes, the ones sent over mobile data. Live sending roughly doubles the amount. */
+    fun mobile(c: Context): List<Long> = Link.prefs(c).let { p -> (13 downTo 0).map { p.getLong("mday:${LocalDate.now().minusDays(it.toLong())}", 0) } }
 
     fun state(): Map<String, Any?> = synchronized(log) {
         val t = System.currentTimeMillis()
@@ -198,13 +224,14 @@ object Sender {
 
     private fun live(c: Context, store: Store) {
         val mine = run
-        val wants = { mine == run && recording && CaptureService.on && active(c) && Link.option(c, "live") }
+        val wants = { mine == run && active(c) && Link.option(c, "live") && (recording && CaptureService.on || Scans.active()) }
         var pause = 2_000L
         while (wants()) {
             line = "trying"; tell(true)
             lock.lock()
             try {
                 val network = Net.pick(c, !Link.option(c, "wifi")) ?: throw IOException("offline")
+                onMobile = Net.mobile(c, network)
                 val q = Link.queue(store)
                 val a = around(c)
                 Link.peer(c, network)!!.live().use { ws ->
@@ -213,20 +240,24 @@ object Sender {
                     var spoke = System.currentTimeMillis()
                     var most = 400
                     while (wants()) {
-                        // The newest first, so the copy stays live while an older backlog follows.
+                        // A running scan's current view goes first, newest only, and is never kept in the queue.
+                        val scan = Scans.lines({ g -> Link.sends(c, g) }, Link.option(c, "round"))
+                        // The newest records first, so the copy stays live while an older backlog follows.
                         val refs = ready(c, q, maker(c, q, a).next(most, 1 shl 20, true))
-                        if (refs.isEmpty()) { if (System.currentTimeMillis() - spoke > 55_000) { ws.send(emptyList()); spoke = System.currentTimeMillis() }; Thread.sleep(1000); continue }
-                        val lines = refs.flatMap { it.lines }
-                        val (text, size) = try { ws.send(lines.map { it.second }) } catch (e: Turned) { if (e.status != 413) throw e; "{\"error\":\"Too large\"}" to 0 }
+                        if (refs.isEmpty() && scan.isEmpty()) { if (System.currentTimeMillis() - spoke > 55_000) { ws.send(emptyList()); spoke = System.currentTimeMillis() }; Thread.sleep(1000); continue }
+                        val recs = refs.flatMap { it.lines }
+                        val (text, size) = try { ws.send(scan + recs.map { it.second }) } catch (e: Turned) { if (e.status != 413) throw e; "{\"error\":\"Too large\"}" to 0 }
                         spoke = System.currentTimeMillis()
                         val o = JSONObject(text)
                         if (o.has("error")) {
                             if (o.optString("error") != "Too large") throw IOException("The server closed the live copy")
-                            if (refs.size == 1) q.settle(refs, lines.associate { it.first to "It is too large" }) else most = maxOf(1, refs.size / 4)
+                            // Scan lines are small and capped, so a too-large message is the records.
+                            if (refs.size == 1) q.settle(refs, recs.associate { it.first to "It is too large" }) else most = maxOf(1, refs.size / 4)
                             continue
                         }
+                        // Scan lines have no id; any refusal of them (from an older server) falls away here.
                         val refused = o.getJSONArray("refused").let { l -> (0 until l.length()).associate { i -> l.getJSONObject(i).let { x -> x.optString("id") to x.optString("why", "Refused").ifEmpty { "Refused" } } } }
-                        q.settle(refs, lines.associate { it.first to refused[it.first] })
+                        q.settle(refs, recs.associate { it.first to refused[it.first] })
                         stored(c, refs, size)
                         Thread.sleep(1000)
                     }
@@ -241,6 +272,29 @@ object Sender {
         line = "off"
         tell(true)
         wake(c)
+    }
+
+    // ---- the packets channel ----
+
+    /** Sends the captured packets that wait, over their own socket, and keeps the offline store under its size limit. */
+    private fun pushPackets(c: Context, pk: Packets) {
+        val mine = run
+        var pause = 2_000L
+        pk.trim(Link.packetLimit(c))
+        while (mine == run && active(c) && Link.takes(c, "packets") && pk.runs().isNotEmpty()) {
+            try {
+                val network = Net.pick(c, !Link.option(c, "wifi")) ?: throw IOException("offline")
+                val peer = Link.peer(c, network) ?: return
+                peer.openPackets().use { wire ->
+                    for (r in pk.runs()) { if (mine != run) return; pk.pump(r, wire) { mine == run && active(c) && Net.pick(c, !Link.option(c, "wifi")) == network } }
+                }
+                pause = 2_000
+            } catch (_: Exception) { pk.trim(Link.packetLimit(c)) }
+            if (mine != run || pk.runs().isEmpty()) break
+            val until = System.currentTimeMillis() + pause
+            while (mine == run && System.currentTimeMillis() < until) Thread.sleep(250)
+            pause = minOf(pause * 2, 60_000)
+        }
     }
 }
 
