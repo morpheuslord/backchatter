@@ -56,8 +56,6 @@ object Sender {
             { p -> apps.permissions(p).filter { it["granted"] == true }.map { (it["name"] as String).removePrefix("android.permission.") } },
             { h -> var x = h.lowercase(); while (x.isNotEmpty() && x !in trackers) x = x.substringAfter('.', ""); x.ifEmpty { null } },
             { it in browsers },
-            // An app that is gone can't be judged any more, except by its name, which is what this does.
-            { p -> Readable.isPrivate(c, p) },
         )
     }
 
