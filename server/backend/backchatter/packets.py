@@ -45,7 +45,7 @@ METHODS = (b"GET ", b"POST ", b"PUT ", b"HEAD ", b"DELETE ", b"PATCH ", b"OPTION
 def tls(p: bytes) -> list[tuple[int, int, str]]:
     """The TLS records that start in these bytes: position, length with its header, name. The last may go on in the next packet."""
     out, at = [], 0
-    while at + 5 <= len(p) and p[at] in TLS and p[at + 1] == 3 and p[at + 2] <= 4:
+    while len(out) < 100 and at + 5 <= len(p) and p[at] in TLS and p[at + 1] == 3 and p[at + 2] <= 4:
         n = 5 + int.from_bytes(p[at + 3:at + 5], "big")
         # Behind the first change of ciphers even a handshake is encrypted, and its first byte means nothing.
         name = TLS[p[at]]
@@ -63,7 +63,7 @@ def dns(p: bytes) -> str | None:
             return None
         at, labels = 12, []
         while p[at]:
-            if p[at] > 63:
+            if p[at] > 63 or at > 12 + 255:
                 return None
             labels.append(p[at + 1:at + 1 + p[at]].decode("ascii"))
             at += 1 + p[at]
@@ -140,7 +140,7 @@ def parse(b: bytes, full: bool = False) -> dict:
         elif proto == 17 and quic(p):
             r["summary"] = quic(p)
         elif p.startswith(METHODS):
-            r["summary"] = p.split(b"\r\n")[0][:120].decode("latin1")
+            r["summary"] = p[:120].split(b"\r\n")[0].decode("latin1")
         elif size:
             r["summary"] = f"{size:,} bytes"
         elif proto == 6:
