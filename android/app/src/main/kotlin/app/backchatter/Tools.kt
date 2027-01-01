@@ -108,10 +108,10 @@ class Job(val tool: String, val args: Map<*, *>, val by: Context? = null) {
 
     private fun send() {
         val m = synchronized(pending) { due = false; sent = SystemClock.elapsedRealtime(); HashMap(pending).also { pending.clear() } }
-        if (!over) Live.tell("run", m + ("tool" to tool))
+        if (!over) { Live.tell("run", m + ("tool" to tool)); Scans.saw(tool, m) }
     }
 
-    fun done() { over = true }
+    fun done() { over = true; Scans.ended(tool) }
 
     /** Keeps a finding at once, so that it's there even if the scan never ends properly. */
     fun find(store: Store, f: Finding) { if (findings.put(f.key, f) == null) { store.transact { Tools.find(store, tool, f, System.currentTimeMillis()) }; Live.tell("runs") } }
@@ -156,6 +156,8 @@ object Tools {
         jobs[tool]?.takeIf { it.by !== c }?.let { it.stopped = true; for (i in 1..40) if (jobs[tool] === it) Thread.sleep(100) }
         if (jobs.putIfAbsent(tool, job) != null) throw Cant("It’s already running")
         awake(c)
+        // A scan can be watched live on the server, so wake the live copy even when no capture is running.
+        if (Scans.group(tool) != null) Sender.liveScan(c)
         try {
             val out = when (tool) {
                 "wifi" -> Radio.wifi(c, store, job)

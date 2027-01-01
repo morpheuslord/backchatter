@@ -71,6 +71,12 @@ object Net {
         throw last ?: java.net.UnknownHostException(at.host)
     }
 
+    /** Whether a network is mobile data, so its use can be counted apart from Wi-Fi. */
+    fun mobile(c: Context, n: Network?): Boolean {
+        n ?: return false
+        return c.getSystemService(ConnectivityManager::class.java).getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+    }
+
     /** What went wrong, in words the owner can act on. */
     fun why(e: Throwable): String = when {
         e is Cant -> e.message!!
