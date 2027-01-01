@@ -15,10 +15,10 @@ Some things can't be done on a phone without root. Others can, and were left out
 
 - Ask for accessibility access. It could read and tap every screen, and so could anyone who found a bug.
 - Use ADB, Shizuku or root. Developer options can stay off.
-- Decrypt bank, payment, password, authenticator or health apps.
+- Decrypt more than one app at a time, or for longer than 15 minutes.
 - Jam, disconnect or imitate other people's devices.
 - Track other people's phones.
 
 ## Before you capture
 
-Record your own devices and networks, or ones you have permission to test. Intercepting other people's traffic is a crime in many countries. In India, the Telecommunications Act sets up to three years in prison, a fine of up to ₹2 crore, or both.
+Record your own devices and networks, or ones you have permission to test. An app on your own phone still talks to someone else's servers: changing and resending requests there needs the company's permission, or a disclosure policy that covers it. Intercepting other people's traffic is a crime in many countries. In India, the Telecommunications Act sets up to three years in prison, a fine of up to ₹2 crore, or both.

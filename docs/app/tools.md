@@ -9,7 +9,7 @@ Wi-Fi, Bluetooth, cell towers and satellites scan live until you tap **Stop**.
 | Tool | What it tells you |
 |---|---|
 | [NFC tags and cards](nfc.md) | What a tag says, and how to make your own |
-| [RFID and radio](nfc.md#rfid-cards) | The radio bands around you, and which ones a phone can hear. Reads cards through a USB reader that types |
+| [RFID and radio](nfc.md#rfid-cards) | Scans and records key fobs and cards, and shows which radio bands need extra hardware |
 | Wi-Fi | Networks nearby, and any unprotected network that uses the name of a protected one |
 | Bluetooth | Devices nearby, and whether a tracking tag was near you in several places |
 | Cell towers | The tower you use, and signs that it isn't a normal one |
@@ -47,6 +47,8 @@ Calls and SIM sends four codes to your operator, such as `*#21#`. They ask for t
 Android doesn't say which app opened a planted file. Your file manager or a backup app can set it off too.
 
 ## An app
+
+**Readable apps** shows which installed apps can be [decrypted](decryption.md#which-apps-can-be-read), which need a test copy, and why the rest stay closed.
 
 **Package** looks inside an installed app or an APK file, without running it. It lists trackers, permissions, the signer and parts that other apps can open.
 

@@ -36,7 +36,7 @@ Open an app's record and choose under **Network access**:
 
 A new rule goes back by itself after 5 minutes unless you tap **Keep**. If it breaks something, just wait. Rules work only while **Watch connections** is on.
 
-Some apps can't be blocked, because it could lock you out of your phone: parts of Android, Google Play, your home screen, keyboard, phone and messages apps. Bank, password and health apps are left alone too.
+Some apps can't be blocked, because it could lock you out of your phone: parts of Android, Google Play, your home screen, keyboard, phone and messages apps. Banking, payment, password and health apps can't be blocked either.
 
 ## Traffic
 
