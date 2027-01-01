@@ -1,13 +1,14 @@
 'use client';
 import {useEffect, useMemo, useState} from 'react';
 import {qs, useData, useScan} from '@/lib/api';
-import {DAY, date, num, when} from '@/lib/format';
+import {DAY, num, period, stamp, when} from '@/lib/format';
 import {basis, far} from '@/lib/lay';
 import {add, css, fc, font, ln, pt, ring, src, type Map_} from '@/lib/map';
 import {drawSpots, useSpots} from '@/lib/spots';
 import {AddTo, Chips, Empty, Head, Icon, KV, State, To} from '@/components/ui';
 import {Dot, MapView} from '@/components/map';
 import {RecordPanel} from '@/components/record';
+import {Track} from '@/components/track';
 import {useRef_, useShell} from '@/components/shell';
 
 const B = 12;
@@ -48,10 +49,11 @@ export default function Towers() {
       <div className="hud tl"><Chips items={[['towers', 'Towers'], ['signal', 'Signal where you were']]} on={L} set={k => { const n = new Set(L); n.has(k) ? n.delete(k) : n.add(k); setL(n); }} /></div><div className="hud bl"><div className="key"><span><Dot open /> tower, worked out from readings</span>{said.length > 0 && <span><Dot /> tower, from another source</span>}<span><Dot c="var(--dim)" /> reading, bigger is stronger</span>{t && <span><Dot c="var(--ok)" /> where this one was heard</span>}<span><Dot c="var(--stop)" /> alert</span></div></div></MapView></div>
       <div className="pan">{rec ? <RecordPanel id={rec} back={() => setRec(null)} /> : t ? <div className="pad"><button className="link" style={{margin: '-4px 0 4px -4px'}} onClick={() => setSel(null)}><Icon n="arrow-left" /> All towers</button><h2>Cell {t.cid}</h2><p className="dim">{t.operator ?? 'Operator not sent'}, heard {num(t.n)} times</p>
         <h3>Identity</h3><KV of={{Type: t.radio, 'Network code': <span className="mono">{t.mcc}-{t.mnc}</span>, 'Area code': <span className="mono">{t.tac}</span>, 'Worked out': <>{basis(t.place) ?? (t.rec ? 'No reading had a place' : 'Known once the scan is stored')}{t.lat != null && <><br /><span className="mono">{t.lat.toFixed(4)}, {t.lon.toFixed(4)}</span></>}</>,
-          [t.known ? by(t) : '']: t.known && <><span className="mono">{t.known.lat.toFixed(4)}, {t.known.lon.toFixed(4)}</span>{t.known.off > 0 && `, within about ${far(t.known.off)}`}</>, Distance: ta && `About ${far(ta.metres + ta.within / 2)} on ${when(ta.at)}, measured by timing advance. Direction not known`, 'Right now': t.now && `${t.now} dBm`, 'Best signal': `${t.best} dBm`, 'Usual signal': `${t.mean} dBm`, 'First heard': when(t.first), 'Last heard': when(t.last)}} />
+          [t.known ? by(t) : '']: t.known && <><span className="mono">{t.known.lat.toFixed(4)}, {t.known.lon.toFixed(4)}</span>{t.known.off > 0 && `, within about ${far(t.known.off)}`}</>, Distance: ta && `About ${far(ta.metres + ta.within / 2)} on ${when(ta.at)}, measured by timing advance. Direction not known`, 'Right now': t.now && `${t.now} dBm`, 'Best signal': `${t.best} dBm`, 'Usual signal': `${t.mean} dBm`}} />
+        <Track what="cell" id={t.cell} />
         {mine.length > 0 && <><h3>Signal where you heard it <span>{mine.length} readings</span></h3><Hist v={mine.map(r => r.dbm)} /></>}</div>
         : <><div className="pad" style={{paddingBottom: 8}}><input className="fd" placeholder="Cell, area or operator" aria-label="Find a tower" value={find} onChange={e => setFind(e.target.value)} /></div>
           {al.map(a => <button key={a.id} className="li" onClick={() => pick(a.id)}><Icon n="triangle-alert" c="c-stop" /><span><b>{a.body.title}</b><small>{when(a.at)}</small></span></button>)}
-          {list.slice(0, 300).map(c => <button key={c.cell} className="li" onClick={() => pick(c.cell)}><Icon n="radio-tower" /><span><b>Cell {c.cid}</b><small>{[c.radio, c.operator, `area ${c.tac}`].filter(Boolean).join(', ')}</small></span><span className="mono dim" style={{textAlign: 'right'}}>{c.now ? `${c.now} dBm` : num(c.n)}<small>{c.now ? 'now' : date(c.last)}</small></span></button>)}
+          {list.slice(0, 300).map(c => <button key={c.cell} className="li" onClick={() => pick(c.cell)}><Icon n="radio-tower" /><span><b>Cell {c.cid}</b><small>{[c.radio, c.operator, `area ${c.tac}`].filter(Boolean).join(', ')}</small><small>{c.now ? `${stamp(c.first)} to now` : period(c.first, c.last)}</small></span><span className="mono dim" style={{textAlign: 'right'}}>{c.now ? `${c.now} dBm` : num(c.n)}<small>{c.now ? 'now' : 'readings'}</small></span></button>)}
           {d && !cells.length && <Empty title="No towers in this period">Turn on towers in the app, or choose a longer period.</Empty>}</>}</div></div></>;
 }

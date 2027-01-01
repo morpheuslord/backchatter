@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from . import (
     ai_api, auth, ble, cleaning, config, crypto, db, export, keylog, links, packet_store, packets, places, radio, sites, sky, street, taps,
+    track,
 )
 from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
@@ -47,6 +48,7 @@ app.include_router(ble.router, dependencies=[Depends(signed_in)])
 app.include_router(taps.router, dependencies=[Depends(signed_in)])
 app.include_router(places.router, dependencies=[Depends(signed_in)])
 app.include_router(links.router, dependencies=[Depends(signed_in)])
+app.include_router(track.router, dependencies=[Depends(signed_in)])
 In = Depends(signed_in)
 KIND_OF = {k: name for name, (kinds, _) in cleaning.KEEP_GROUPS.items() for k in kinds}
 

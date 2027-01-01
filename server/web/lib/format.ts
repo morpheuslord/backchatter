@@ -8,6 +8,10 @@ export const when = (t: any) => {
   const y = D(t).getFullYear() !== new Date().getFullYear();
   return `${date(t, {day: 'numeric', month: 'short', ...(y ? {year: 'numeric'} : {})})} ${time(t)}`;
 };
+/** The day and the time to the second */
+export const stamp = (t: any) => `${when(t)}:${String(D(t).getSeconds()).padStart(2, '0')}`;
+/** From one moment to another. The day is there twice only when it changes. */
+export const period = (a: any, b: any) => `${stamp(a)} to ${date(a) === date(b) && D(b).getTime() - D(a).getTime() < DAY ? time(b, true) : stamp(b)}`;
 export const size = (b: any) => {
   const n = Number(b ?? 0);
   return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} B`;
