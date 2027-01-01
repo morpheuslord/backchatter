@@ -194,24 +194,31 @@ class DecryptPage extends StatefulWidget {
 
 class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
   String? file;
-  bool busy = false;
+  bool busy = false, pulling = false, pull = false;
+  Timer? soon;
   Rec? can;
   List<Rec> seen = const [];
 
   @override
-  void initState() { super.initState(); Running.page(DecryptPage, true); WidgetsBinding.instance.addObserver(this); check(); news(); Phone.it.about('http').addListener(news); }
+  void initState() { super.initState(); Running.page(DecryptPage, true); WidgetsBinding.instance.addObserver(this); check(); news(); Phone.it.about('http').addListener(later); }
   @override
-  void dispose() { Running.page(DecryptPage, false); Phone.it.about('http').removeListener(news); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  void dispose() { Running.page(DecryptPage, false); Phone.it.about('http').removeListener(later); soon?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.glance(); }
 
   Future<void> check() async { final p = Phone.it.prefs['target']; if (mounted) setState(() => can = null); final v = p == null ? null : await Phone.row('readable', p); if (mounted) setState(() => can = v); }
   Future<void> pick() async { if (await pickTarget(context)) check(); }
-  /// What this session has read so far.
+  /// Fast updates are batched, so a burst becomes one read.
+  void later() => soon ??= Timer(const Duration(milliseconds: 400), () { soon = null; news(); });
+  /// What this session has read so far. One read at a time, with at most one waiting, so reads can’t pile up.
   Future<void> news() async {
-    final r = Phone.it.reading;
-    final l = r == null ? const <Rec>[] : [for (final x in await Phone.rows('http', {'pkg': r.pkg, 'limit': 500})) if ((x['at'] as int) > r.until - 15 * 60000) x];
-    if (mounted) setState(() => seen = l);
+    if (pulling) { pull = true; return; }
+    pulling = true;
+    try {
+      final r = Phone.it.reading;
+      final l = r == null ? const <Rec>[] : [for (final x in await Phone.rows('http', {'pkg': r.pkg, 'limit': 500})) if ((x['at'] as int) > r.until - 15 * 60000) x];
+      if (mounted) setState(() => seen = l);
+    } finally { pulling = false; if (pull) { pull = false; later(); } }
   }
 
   Future<void> start() async {

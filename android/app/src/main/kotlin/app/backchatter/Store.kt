@@ -113,7 +113,7 @@ class Store private constructor(private val context: Context) :
     companion object {
         const val KEEP_DAYS = 7
         /** Goes up whenever [TABLES] changes. */
-        private const val VERSION = 6
+        private const val VERSION = 7
         internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
         CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
@@ -128,6 +128,7 @@ class Store private constructor(private val context: Context) :
         CREATE TABLE http(id INTEGER PRIMARY KEY, at INTEGER, pkg TEXT, host TEXT, port INTEGER, secure INTEGER, method TEXT, path TEXT, status INTEGER, type TEXT, up INTEGER, down INTEGER, ms INTEGER, note TEXT, qh TEXT, qb BLOB, rh TEXT, rb BLOB);
         CREATE INDEX http_at ON http(at);
         CREATE TABLE personal(http INTEGER, at INTEGER, pkg TEXT, host TEXT, kind TEXT, value TEXT, place TEXT);
+        CREATE INDEX personal_http ON personal(http);
         CREATE TABLE rule(pkg TEXT PRIMARY KEY, mode TEXT, at INTEGER, until INTEGER);
         CREATE TABLE rulelog(at INTEGER, pkg TEXT, was TEXT, now TEXT);
         CREATE TABLE run(id INTEGER PRIMARY KEY, tool TEXT, at INTEGER, state TEXT, result TEXT, data TEXT);
