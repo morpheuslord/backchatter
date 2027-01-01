@@ -269,7 +269,12 @@ class MainActivity : FlutterActivity() {
             "editable" -> Decrypt.editable(store, (call.arguments as Number).toLong())
             "resend" -> Decrypt.resend(this, store, call.argument<Number>("id")!!.toLong(), call.argument<String>("text")!!)
             "personal" -> store.all("SELECT kind, value, pkg, host, place, COUNT(*) AS n, MAX(at) AS at, MAX(http) AS http FROM personal GROUP BY kind, value, pkg, host ORDER BY at DESC LIMIT 500")
-            "endpoints" -> store.all("SELECT host, method, CASE WHEN INSTR(path, '?') > 0 THEN SUBSTR(path, 1, INSTR(path, '?') - 1) ELSE path END AS p, MAX(path) AS q, COUNT(*) AS n, MAX(at) AS at, GROUP_CONCAT(DISTINCT status) AS status, GROUP_CONCAT(DISTINCT type) AS type FROM http WHERE method != '' GROUP BY host, method, p ORDER BY host, p LIMIT 2000")
+            "endpoints" -> {
+                val pkg = call.argument<String>("pkg")
+                val where = if (pkg == null) "method != ''" else "method != '' AND pkg = ?"
+                val a = if (pkg == null) arrayOf<Any?>() else arrayOf<Any?>(pkg)
+                store.all("SELECT host, method, CASE WHEN INSTR(path, '?') > 0 THEN SUBSTR(path, 1, INSTR(path, '?') - 1) ELSE path END AS p, MAX(path) AS q, COUNT(*) AS n, MAX(at) AS at, GROUP_CONCAT(DISTINCT status) AS status, GROUP_CONCAT(DISTINCT type) AS type FROM http WHERE $where GROUP BY host, method, p ORDER BY host, p LIMIT 2000", *a)
+            }
             "held" -> Decrypt.waiting()
             "release" -> { Decrypt.release(call.argument<Number>("id")!!.toLong(), call.argument("text"), call.argument<Boolean>("drop") == true); null }
             "hold" -> { Decrypt.session?.proxy?.let { it.hold = call.argument("host"); it.holdAnswers = call.argument<Boolean>("answers") == true; if (it.hold == null) it.held.keys.toList().forEach { h -> Decrypt.release(h, null, false) } }; null }
