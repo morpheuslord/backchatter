@@ -69,11 +69,32 @@ object Link {
     fun sends(c: Context, group: String) = prefs(c).getBoolean("kind:$group", group != "raw" && group != "packets")
     fun option(c: Context, key: String) = prefs(c).getBoolean(key, key in setOf("wifi", "mask"))
 
-    fun queue(store: Store) = Queue(object : Db {
+    fun dbOf(store: Store) = object : Db {
         override fun all(sql: String, vararg args: Any?) = store.all(sql, *args)
         override fun run(sql: String, vararg args: Any?) = store.run(sql, *args)
         override fun transact(work: () -> Unit) = store.transact(work)
-    })
+    }
+
+    fun queue(store: Store) = Queue(dbOf(store))
+    fun packets(store: Store) = Packets(dbOf(store))
+
+    /**
+     * What the server says it takes, fetched from GET /ingest/v1/server. The packets channel (and, for other code,
+     * ble) only run when the server advertises them. A server too old to answer takes neither, so both stay off. The
+     * home address the server gives is kept readable for the LAN task that will come later, but not used yet.
+     */
+    fun takes(c: Context, kind: String) = kind in prefs(c).getStringSet("takes", emptySet())!!
+    fun lan(c: Context): String? = prefs(c).getString("lan", null)
+
+    /** Reads GET /ingest/v1/server and remembers it. Returns false on any trouble, leaving the last answer in place. */
+    fun capabilities(c: Context, store: Store): Boolean = runCatching {
+        val o = JSONObject(ask(c, "server") { it })
+        val l = o.optJSONArray("takes"); val takes = (0 until (l?.length() ?: 0)).mapNotNull { l!!.optString(it).takeIf(String::isNotEmpty) }.toSet()
+        prefs(c).edit().putStringSet("takes", takes).putString("lan", o.optString("lan").ifEmpty { null }).apply()
+    }.isSuccess
+
+    /** The offline packet store's size limit in bytes, which the owner can change. */
+    fun packetLimit(c: Context) = prefs(c).getLong("packetLimit", 256L shl 20)
 
     /** Null while nothing is paired. */
     fun peer(c: Context, network: android.net.Network?): Peer? {
@@ -94,6 +115,7 @@ object Link {
             "link.off" -> { off(c, store); null }
             "link.kind" -> { kind(c, store, call.argument<String>("kind")!!, call.argument<Boolean>("on") == true); state(c, store) }
             "link.option" -> { option(c, call.argument<String>("key")!!, call.argument<Boolean>("on") == true); state(c, store) }
+            "link.packetLimit" -> { prefs(c).edit().putLong("packetLimit", (call.arguments as Number).toLong().coerceIn(16L shl 20, 16L shl 30)).apply(); state(c, store) }
             "link.now" -> { need(c); Sender.now(c, store); state(c, store) }
             "link.refused" -> queue(store).refused()
             "link.again" -> { queue(store).again(); Sender.wake(c); null }
@@ -114,7 +136,8 @@ object Link {
             "stage" to p.getInt("stage", NONE), "started" to p.getBoolean("started", false), "host" to p.getString("url", null)?.substringAfter("://"), "digits" to p.getString("digits", null), "lab" to p.getBoolean("own", false),
             "kinds" to Queue.GROUPS.associateWith { sends(c, it) }, "options" to listOf("wifi", "charging", "mask", "round", "live").associateWith { option(c, it) },
             "waiting" to counts.filterKeys { !it.startsWith("refused:") }, "refused" to counts.filterKeys { it.startsWith("refused:") }.values.sum(), "dropped" to p.getInt("dropped", 0),
-            "last" to p.getLong("last", 0), "trouble" to p.getString("trouble", null), "next" to p.getLong("next", 0), "days" to Sender.days(c), "recording" to (store.running() != null && CaptureService.on),
+            "last" to p.getLong("last", 0), "trouble" to p.getString("trouble", null), "next" to p.getLong("next", 0), "days" to Sender.days(c), "mobile" to Sender.mobile(c), "recording" to (store.running() != null && CaptureService.on),
+            "takes" to p.getStringSet("takes", emptySet())!!.toList(), "packetLimit" to packetLimit(c), "packetBytes" to packets(store).let { pk -> pk.runs().sumOf { pk.bytes(it) } },
         ) + Sender.state()
     }
 
@@ -157,6 +180,7 @@ object Link {
     /** From here on the chosen kinds are queued, first of all what is on the phone already. */
     private fun start(c: Context, store: Store) {
         need(c)
+        capabilities(c, store)
         runCatching { Apps(c, store).refresh() }
         val q = queue(store)
         q.index()

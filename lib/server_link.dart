@@ -16,6 +16,7 @@ const _kinds = <String, (IconData, String, String)>{
   'sat': (LucideIcons.satellite, 'Satellites', 'Which satellites were heard, how well, and where you were'),
   'wifi': (LucideIcons.wifi, 'Wi-Fi networks', 'Name, channel, security and place'),
   'nfc': (LucideIcons.nfc, 'NFC tags', 'Tags you read, and tags you made'),
+  'ble': (LucideIcons.bluetooth, 'Bluetooth devices', 'Devices noticed near you, kept one day. Goes only when your server takes it.'),
   'board': (LucideIcons.circuitBoard, 'Board jobs', 'What the aux board was asked to do, and what came back'),
   'radio': (LucideIcons.audioWaveform, 'Radio recordings', 'The files the aux board recorded, as Wireshark reads them'),
   'packets': (LucideIcons.package, 'Packet files', 'Every packet of a capture, as it is. Off unless you need it.'),
@@ -89,6 +90,17 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
 
   Future<void> scan() async { final code = await _ask<String>(context, 'link.scan'); if (code != null && mounted) await pair(code); }
   Future<void> option(String key, bool on) async => _take(await _ask<Map>(context, 'link.option', {'key': key, 'on': on}));
+
+  /// How much of the captured packets to keep here while the server is off.
+  Future<void> packetSize(int cur) async {
+    final opts = [64 << 20, 256 << 20, 1 << 30, 4 << 30];
+    final pick = await sheet<int>(context, 'Keep up to how much?', (c) => [
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('While your server can’t be reached, captured packets wait here. Past this the oldest go first.', style: sans(14, c: c.t.dim))),
+      const SizedBox(height: 6),
+      for (final v in opts) Line(title: size(v), onTap: () => Navigator.pop(c, v), end: v == cur ? Icon(LucideIcons.check, size: 18, color: c.t.ok) : null),
+    ]);
+    if (pick != null && mounted) _take(await _ask<Map>(context, 'link.packetLimit', pick));
+  }
   Future<void> kind(String k, bool on) async {
     if (k == 'raw' && on && !await sheet<bool>(context, 'Send decrypted traffic?', (c) => [
       Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('It holds what you read and typed in apps, in full. Passwords and session tokens are removed first. It’s locked to your passkey, so the server itself can’t read it.', style: sans(14, c: c.t.dim))),
@@ -202,7 +214,6 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
       Line(icon: LucideIcons.mapPin, title: 'Exact places', sub: o['round'] == true ? 'Rounded to about 1 km' : 'Sent as they are. Turn on to round them to about 1 km.', lines: 2, end: Toggle(o['round'] == true, (v) => option('round', v), name: 'Round places')),
       const Head('Never sent'),
       Line(icon: LucideIcons.keyRound, title: 'Passwords and session tokens', sub: on['packets'] == true ? 'Except in packet files, which go as they are' : null, lines: 2),
-      const Line(icon: LucideIcons.bluetooth, title: 'Anything about Bluetooth devices'),
       const Line(icon: LucideIcons.landmark, title: 'Contents of bank, payment and health apps', sub: 'Only the fact that they connected', lines: 2, rule: false),
     ];
   }
@@ -210,6 +221,7 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
   List<Widget> _status(Tones t) {
     final r = s!, o = Map<String, dynamic>.from(r['options'] as Map), n = (r['waiting'] as Map).values.fold<int>(0, (a, b) => a + (b as int)), now = DateTime.now().millisecondsSinceEpoch;
     final trouble = r['trouble'] as String?, idle = r['idle'] as String?, last = r['last'] as int, next = r['next'] as int, refused = r['refused'] as int, dropped = r['dropped'] as int, live = r['line'] as String, days = (r['days'] as List).cast<int>();
+    final mobile = (r['mobile'] as List).cast<int>(), packetBytes = r['packetBytes'] as int, packetLimit = r['packetLimit'] as int, takes = (r['takes'] as List).cast<String>();
     final (title, color, sub) = trouble != null && live != 'on' ? ('Can’t send right now', t.stop, trouble)
         : live == 'on' ? ('Live', t.read, 'Your server gets new entries as they happen')
         : n == 0 ? ('Up to date', t.ok, last == 0 ? 'Nothing to send yet' : 'Last sent ${_at(last)}')
@@ -231,6 +243,11 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
         Head('Sent per day', note: 'Today, ${size(days.last)}'),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Semantics(label: 'Today ${size(days.last)}, most in a day ${size(days.reduce((a, b) => a > b ? a : b))}', child: SizedBox(height: 84, width: double.infinity, child: CustomPaint(painter: _Bars(days, t, 4))))),
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(day(now - 13 * 86400000), style: sans(12.5, c: t.dim)), Text('Today', style: sans(12.5, c: t.dim))])),
+        if (mobile.any((d) => d > 0)) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text('Of today, ${size(mobile.last)} on mobile data. Live forwarding sends a second copy, so it about doubles the data used.', style: sans(13, c: t.dim))),
+      ],
+      if (takes.contains('packets') || packetBytes > 0) ...[
+        const Head('Network packets'),
+        Line(icon: LucideIcons.package, title: 'Kept here while the server is off', sub: packetBytes > 0 ? '${size(packetBytes)} waiting, up to ${size(packetLimit)}' : 'Up to ${size(packetLimit)}, then the oldest go first', lines: 2, onTap: () => packetSize(packetLimit)),
       ],
       const Head('When to send'),
       Line(icon: LucideIcons.wifi, title: 'Only on Wi-Fi', sub: o['wifi'] == true ? null : 'Also uses mobile data', end: Toggle(o['wifi'] == true, (v) => option('wifi', v), name: 'Only on Wi-Fi')),
