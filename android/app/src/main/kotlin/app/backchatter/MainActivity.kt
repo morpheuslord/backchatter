@@ -47,6 +47,8 @@ class MainActivity : FlutterActivity() {
                 in Regex("usb\\..+") -> own(result) { Usb.answer(this, store, call) }
                 in Regex("shell\\..+") -> own(result) { Shell.answer(this, store, call) }
                 in Regex("link\\..+") -> own(result) { Link.answer(this, store, call) }
+                in Regex("certs\\..+") -> own(result) { Certs.answer(this, store, call) }
+                in Regex("copy\\..+") -> own(result) { TestCopy.answer(this, store, call) }
                 "lab" -> if (lab > 0 && call.arguments != "close") result.success(lab) else if (call.arguments == "open") {
                     if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) result.error("cant", "Set a screen lock in Android first", null)
                     else prove("Open the Lab for 15 minutes") { ok -> if (ok) labUntil = android.os.SystemClock.elapsedRealtime() + 15 * 60_000; result.success(lab) }
@@ -186,7 +188,7 @@ class MainActivity : FlutterActivity() {
                 val changed = store.all("SELECT pkg, kind, MAX(at) AS at FROM change WHERE kind IN ('signer','installer') GROUP BY pkg").associateBy { it["pkg"] }
                 store.all("SELECT * FROM app").map { a ->
                     val p = a["pkg"]
-                    a + mapOf("n" to (n[p]?.get("n") ?: 0L), "up" to (n[p]?.get("up") ?: 0L), "down" to (n[p]?.get("down") ?: 0L), "hosts" to n[p]?.get("hosts"), "hours" to hours[p], "used" to last[p], "changed" to changed[p]?.get("kind"))
+                    a + mapOf("n" to (n[p]?.get("n") ?: 0L), "up" to (n[p]?.get("up") ?: 0L), "down" to (n[p]?.get("down") ?: 0L), "hosts" to n[p]?.get("hosts"), "hours" to hours[p], "used" to last[p], "changed" to changed[p]?.get("kind"), "copy" to (a["signer"] != null && a["signer"] == TestCopy.signer()))
                 } + listOf(Apps.ANDROID, Apps.UNKNOWN).mapNotNull { p -> n[p]?.let { it + mapOf("label" to if (p == "") "Unknown app" else "Android itself", "system" to 1L, "hours" to hours[p], "removed" to 0L) } }
             }
             "icon" -> apps.icon(call.arguments as String)

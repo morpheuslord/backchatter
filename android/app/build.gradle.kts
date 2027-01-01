@@ -57,10 +57,13 @@ dependencies {
     implementation("androidx.sqlite:sqlite:2.6.2")
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
+    // Signs test copies. Apache 2.0.
+    implementation("com.android.tools.build:apksig:9.5.3")
     implementation("com.google.zxing:core:3.5.3")
     implementation("net.zetetic:sqlcipher-android:4.22.0@aar")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
     // Android's own JSON classes are empty shells in tests on a computer.
     testImplementation("org.json:json:20250517")
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
 }

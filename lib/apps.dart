@@ -1,5 +1,6 @@
 import 'access.dart';
 import 'captures.dart';
+import 'certs.dart';
 import 'figures.dart';
 import 'intercept.dart';
 import 'phone.dart';
@@ -144,6 +145,7 @@ class _AppPageState extends State<AppPage> {
   void more(App a) => sheet(context, a.label, (c) {
     void go(VoidCallback f) { Navigator.pop(c); f(); }
     return [
+      Line(icon: LucideIcons.fileBadge, title: 'Certificates', sub: 'In its files, of its servers, and what it accepts', onTap: () => go(() => context.go(CertsPage(a.pkg)))),
       Line(icon: LucideIcons.packageOpen, title: 'Look inside', sub: 'Trackers, permissions, signer and open doors', onTap: () => go(() => context.go(InspectPage(pkg: a.pkg)))),
       Line(icon: LucideIcons.circleDot, title: 'Record a test of it', sub: 'Use it, wait, lock', onTap: () => go(() => context.go(NewCapturePage(name: '${a.label} test', minutes: 15, pkgs: [a.pkg], steps: [Step('open', arg: a.pkg, seconds: 60), const Step('wait', seconds: 30), const Step('lock', seconds: 120)])))),
       Line(icon: LucideIcons.squareArrowOutUpRight, title: 'Open the app', onTap: () => go(() => Phone.ask('launch', a.pkg))),
@@ -237,7 +239,8 @@ class _AppPageState extends State<AppPage> {
       ),
       if (here) ...[
         const Head('Inside'),
-        Line(icon: LucideIcons.packageOpen, title: 'Look inside the package', sub: 'Libraries, trackers, and what it opens to other apps', rule: false, onTap: () => context.go(InspectPage(pkg: a.pkg))),
+        Line(icon: LucideIcons.packageOpen, title: 'Look inside the package', sub: 'Libraries, trackers, and what it opens to other apps', onTap: () => context.go(InspectPage(pkg: a.pkg))),
+        Line(icon: LucideIcons.fileBadge, title: 'Certificates', sub: 'In its files, of its servers, and what it accepts', rule: false, onTap: () => context.go(CertsPage(a.pkg))),
       ],
     ];
   }

@@ -112,7 +112,7 @@ class Store private constructor(private val context: Context) :
     companion object {
         const val KEEP_DAYS = 7
         /** Goes up whenever [TABLES] changes. */
-        private const val VERSION = 4
+        private const val VERSION = 5
         internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
         CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
@@ -140,6 +140,8 @@ class Store private constructor(private val context: Context) :
         CREATE TABLE visit(at INTEGER, tool TEXT, who TEXT, what TEXT, said TEXT);
         CREATE TABLE notice(at INTEGER, pkg TEXT, loud INTEGER);
         CREATE INDEX notice_at ON notice(at);
+        CREATE TABLE cert(host TEXT PRIMARY KEY, port INTEGER, first INTEGER, at INTEGER, sent INTEGER, chain TEXT, trusted INTEGER, why TEXT, was TEXT, changed INTEGER);
+        CREATE TABLE testcopy(pkg TEXT PRIMARY KEY, label TEXT, at INTEGER, version TEXT, signer TEXT, used INTEGER);
         CREATE TABLE usage(capture INTEGER, at INTEGER, pkg TEXT, what TEXT);
         """.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         @Volatile private var it: Store? = null
