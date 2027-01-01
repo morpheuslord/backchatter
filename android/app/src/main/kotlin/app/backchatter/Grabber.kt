@@ -9,6 +9,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
@@ -17,7 +18,9 @@ import kotlin.concurrent.thread
  * the server and to [Recent] for the raw view. Each packet is tied to its flow through the forwarder, so it carries
  * the flow's number, uuid, app and host. It parses on the VPN's own threads, which is cheap, and does the database
  * writes on a thread of its own, so a slow disk never stalls the tunnel. When that thread falls behind, the packet is
- * dropped and [Packets.dropped] records the gap rather than losing it in silence.
+ * dropped and the drop is counted in an [AtomicInteger] on the VPN threads, never a database write there: packets are
+ * dropped exactly when the database is the bottleneck. The worker folds that count into the persistent lost store on
+ * its own thread, once per drain pass, so the gap still reaches the server and is never lost in silence.
  *
  * Backchatter's own talk to its server is never captured: the VPN already leaves this app out, and [mine] guards it
  * again by uid and by the server's address.
@@ -47,6 +50,8 @@ class Grabber(
     private val queue = ArrayBlockingQueue<Shot>(4096)
     private val names = ConcurrentHashMap<Int, String>()
     private val clock = AtomicLong(0)
+    // Drops counted on the VPN threads, folded into pseq.lost by the worker. No DB or lock on the hot path.
+    private val drops = AtomicInteger(0)
     private var worker: Thread? = null
 
     fun start() {
@@ -62,7 +67,7 @@ class Grabber(
         if (!on) return
         val m = try { read(b, length, sent) } catch (_: Exception) { null } ?: return
         val keep = length.coerceIn(0, b.size)
-        if (!queue.offer(Shot(m, tick(), b.copyOf(keep)))) packets.dropped(run, 1)
+        if (!queue.offer(Shot(m, tick(), b.copyOf(keep)))) drops.incrementAndGet()
     }
 
     /** Reads a whole TCP or UDP packet into its flow's fields, or null when it is neither or has no flow. Pure. */
@@ -88,6 +93,7 @@ class Grabber(
 
     private fun drain() {
         while (running || queue.isNotEmpty()) {
+            foldDrops()
             val s = try { queue.poll(250, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { break } ?: continue
             try {
                 val app = names.getOrPut(s.m.uid) { runCatching { ownerOf(s.m.uid) }.getOrDefault("") }
@@ -95,6 +101,14 @@ class Grabber(
                 Recent.add(s.m.id, s.us, s.m.len, s.bytes, s.m.sent)
             } catch (e: Exception) { Log.e("Backchatter", "packet not kept", e) }
         }
+        foldDrops()
+    }
+
+    /** Folds the drops the VPN threads counted into the persistent lost store. On the worker thread, so it may touch the
+     *  database; on failure the count is put back to try again, so a gap is never lost in silence. */
+    private fun foldDrops() {
+        val n = drops.getAndSet(0)
+        if (n > 0) try { packets.dropped(run, n) } catch (e: Exception) { drops.addAndGet(n); Log.e("Backchatter", "drop count not kept", e) }
     }
 
     /** A microsecond clock that never repeats, so two packets of one flow always have a time to tell them apart. */

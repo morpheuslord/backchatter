@@ -3,8 +3,10 @@ package app.backchatter
 import app.backchatter.engine.Forwarder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -66,6 +68,33 @@ class GrabberTest {
         val icmp = v4tcp().also { it[9] = 1 }
         assertNull("not TCP or UDP", grabber(flow = Forwarder.Tapped(1, 10234, null, start)).read(icmp, 40, true))
         assertNull("too short", grabber(flow = Forwarder.Tapped(1, 10234, null, start)).read(ByteArray(8), 8, true))
+    }
+
+    @Test fun `a dropped packet never touches the database on the capture thread, and the worker folds the gap into lost`() {
+        val captureThread = Thread.currentThread()
+        val foldedLost = AtomicInteger(0)
+        val recordingDb = object : Db {
+            override fun all(sql: String, vararg args: Any?) = emptyList<Map<String, Any?>>()
+            override fun run(sql: String, vararg args: Any?) {
+                // Every database write must happen off the VPN/capture thread.
+                assertNotSame("a database write ran on the capture thread", captureThread, Thread.currentThread())
+                if (sql.contains("pseq")) foldedLost.addAndGet((args[1] as Number).toInt())
+            }
+            override fun transact(work: () -> Unit) = work()
+        }
+        val g = Grabber("run-1", base, Packets(recordingDb), 10000, null, salt,
+            { _, _, _ -> Forwarder.Tapped(1, 10234, "h", start) }, { "" })
+        g.on = true
+        // Worker not started yet: offer past the 4096 queue so the extra packets are dropped on this (capture) thread.
+        // None of these may write to the database; if one did, assertNotSame above would fail.
+        repeat(4096 + 25) { g.packet(v4tcp(), 40, sent = true) }
+        assertEquals("the hot path wrote nothing to the database", 0, foldedLost.get())
+        // Now the worker drains and folds the 25 drops into pseq.lost, on its own thread.
+        g.start()
+        val deadline = System.currentTimeMillis() + 5000
+        while (foldedLost.get() < 25 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        g.stop()
+        assertEquals("the gap reached pseq.lost, never silently lost", 25, foldedLost.get())
     }
 
     @Test fun `direction is read back from a stored packet's own bytes`() {
