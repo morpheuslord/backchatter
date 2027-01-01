@@ -9,7 +9,7 @@ import {attempt, Dialog, go, Icon, snack} from './ui';
 
 const NAV: ([string, string, string] | null)[] = [
   ['overview', 'Overview', 'house'], ['live', 'Live', 'activity'], ['findings', 'Findings', 'list-checks'], ['collections', 'Collections', 'folder'], ['analysis', 'Analysis', 'bot'], null,
-  ['history', 'History', 'history'], ['traffic', 'Traffic', 'arrow-left-right'], ['apps', 'Apps', 'package'], ['timeline', 'Timeline', 'calendar'], null,
+  ['history', 'History', 'history'], ['traffic', 'Traffic', 'arrow-left-right'], ['keylog', 'TLS keys', 'unlock'], ['apps', 'Apps', 'package'], ['timeline', 'Timeline', 'calendar'], null,
   ['wifi', 'Wi-Fi', 'wifi'], ['towers', 'Towers', 'radio-tower'], ['satellites', 'Satellites', 'satellite'], ['radio', 'Radio', 'audio-lines'], ['nfc', 'NFC', 'nfc'], null,
   ['cleaning', 'Cleaning', 'eraser'], ['devices', 'Devices', 'smartphone'], ['access', 'Access', 'key-round']];
 

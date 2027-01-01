@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import ai_api, auth, cleaning, config, crypto, db, export, radio, sites, sky, street
+from . import ai_api, auth, cleaning, config, crypto, db, export, keylog, radio, sites, sky, street
 from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
 
@@ -452,6 +452,66 @@ async def change_finding(ident: uuid.UUID, s: FindingState, b=In):
         raise HTTPException(404, "No such finding")
     await db.audit(b["name"], f"Finding set to {s.state}", title=f["title"])
     return {"ok": True}
+
+
+# TLS key log ------------------------------------------------------------------------------------------
+#
+# A key log decrypts real captured traffic, so it is kept encrypted at rest (crypto.box, the server's own store key),
+# scoped to the signed-in user, and never logged or returned: callers see only counts and, per connection, whether it
+# opened and why not. The packets to open are a pcap the browser uploads, since the server does not yet store the
+# phone's captured packets.
+
+MOST_KEYLOG = 8 << 20
+MOST_PCAP = 64 << 20
+
+
+def _keylog_key(b) -> str:
+    return f"keylog:{b['name']}"
+
+
+async def _stored_keylog(b) -> str:
+    packed = await db.setting(_keylog_key(b))
+    if not packed:
+        return ""
+    try:
+        return crypto.unbox(crypto.unb64(packed)).decode("ascii", "replace")
+    except Exception:
+        return ""
+
+
+class KeyLogIn(BaseModel):
+    text: str = Field(max_length=MOST_KEYLOG)
+
+
+@app.get("/api/keylog")
+async def keylog_state(b=In):
+    return keylog.keylog_summary(await _stored_keylog(b))
+
+
+@app.post("/api/keylog")
+async def keylog_import(k: KeyLogIn, b=In):
+    if keylog.keylog_summary(k.text)["total"] == 0:
+        raise HTTPException(400, "That text has no TLS keys (SSLKEYLOGFILE format expected)")
+    merged = (await _stored_keylog(b) + "\n" + k.text).strip()[-MOST_KEYLOG:]
+    await db.set_setting(_keylog_key(b), crypto.b64(crypto.box(merged.encode())))
+    return keylog.keylog_summary(merged)
+
+
+@app.delete("/api/keylog")
+async def keylog_clear(b=In):
+    await db.run("DELETE FROM settings WHERE key=%s", _keylog_key(b))
+    return {"ok": True}
+
+
+@app.post("/api/keylog/decrypt")
+async def keylog_decrypt(request: Request, b=In):
+    text = await _stored_keylog(b)
+    if not text:
+        raise HTTPException(400, "Import a key log first")
+    pcap = await request.body()
+    if len(pcap) > MOST_PCAP:
+        raise HTTPException(413, "That capture is too large")
+    return keylog.decrypt_pcap(pcap, text)
 
 
 # Collections -------------------------------------------------------------------------------------------

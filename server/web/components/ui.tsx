@@ -14,7 +14,7 @@ const ICONS: Record<string, any> = {
   globe: L.Globe, cloud: L.Cloud, server: L.Server, loader: L.LoaderCircle, download: L.Download, send: L.Send, pencil: L.Pencil, type: L.Type, 'layout-grid': L.LayoutGrid,
   contact: L.Contact, usb: L.Usb, monitor: L.Monitor, 'house-wifi': L.HouseWifi, minus: L.Minus, bookmark: L.Bookmark, clapperboard: L.Clapperboard, printer: L.Printer,
   'file-text': L.FileText, 'file-archive': L.FileArchive, braces: L.Braces, database: L.Database, radio: L.Radio, trash: L.Trash2, 'square-arrow-out-up-right': L.SquareArrowOutUpRight,
-  cpu: L.Cpu, 'circle-check': L.CircleCheck, unplug: L.Unplug,
+  cpu: L.Cpu, 'circle-check': L.CircleCheck, unplug: L.Unplug, unlock: L.LockOpen, 'file-up': L.FileUp, 'trash-2': L.Trash2,
 };
 export const Icon = ({n, c = ''}: {n: string; c?: string}) => <span className={`i ${c}`} aria-hidden="true">{createElement(ICONS[n] ?? L.Circle)}</span>;
 

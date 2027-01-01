@@ -48,6 +48,7 @@ class MainActivity : FlutterActivity() {
                 in Regex("shell\\..+") -> own(result) { Shell.answer(this, store, call) }
                 in Regex("link\\..+") -> own(result) { Link.answer(this, store, call) }
                 in Regex("certs\\..+") -> own(result) { Certs.answer(this, store, call) }
+                in Regex("keylog\\..+") -> own(result) { KeyLogs.answer(this, store, call) }
                 in Regex("copy\\..+") -> own(result) { TestCopy.answer(this, store, call) }
                 in Regex("clone\\..+") -> own(result) { Clone.answer(this, store, call) }
                 in Regex("map\\..+") -> own(result) { Street.answer(this, store, call) }

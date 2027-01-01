@@ -1,7 +1,7 @@
 import {notFound} from 'next/navigation';
 import {Screen, type Name} from '@/screens';
 
-const NAMES = ['overview', 'live', 'findings', 'collections', 'analysis', 'history', 'traffic', 'apps', 'timeline', 'wifi', 'towers', 'satellites', 'radio', 'nfc', 'cleaning', 'devices', 'access'];
+const NAMES = ['overview', 'live', 'findings', 'collections', 'analysis', 'history', 'traffic', 'apps', 'timeline', 'wifi', 'towers', 'satellites', 'radio', 'nfc', 'cleaning', 'devices', 'access', 'keylog'];
 
 export default async function Page({params}: {params: Promise<{screen: string}>}) {
   const {screen} = await params;
