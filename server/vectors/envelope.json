@@ -1,0 +1,32 @@
+{
+  "note": "Keys are fixed for checking only. Base64 is urlsafe without padding. Signatures differ on every run on a phone, so check yours with the public key.",
+  "keys": {
+    "server_private": "ERERERERERERERERERERERERERERERERERERERERERE",
+    "server_public": "e06Qm75__kTEZaIgA31gjuNYl9Me-XLwf3SJLLD3PxM",
+    "ephemeral_private": "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM",
+    "phone_sign_private_scalar_hex": "4444444444444444444444444444444444444444444444444444444444444444",
+    "phone_sign_public_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWzaJDay9fJqWu3Sh7iiz0tdbcuCaIO8lz45v2KnwNQ0OFL7Y1GgqNNg1OL3_W5bommZm7A21dF0C-hIQBy33Wg",
+    "phone_seal_private": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+    "phone_seal_public": "D6poTtKIZ7l_Smot7l34zpdOdrcBjj8iocTPJnhXDyA"
+  },
+  "pairing": {
+    "code": "pairing-code-0001",
+    "digits": "391278"
+  },
+  "batch": {
+    "device": "ph_0123456789ab",
+    "id": "0193f0c2-0000-7000-8000-000000000001",
+    "time": 1798781095646,
+    "info": "backchatter/1 batch ph_0123456789ab 0193f0c2-0000-7000-8000-000000000001 1798781095646",
+    "line": "{\"id\":\"0193f0c2-0000-7000-8000-000000000002\",\"kind\":\"flow\",\"v\":1,\"at\":1798781095000,\"body\":{\"app\":\"com.example.idle\",\"host\":\"x.tracker.io\"}}",
+    "gzip": "H4sIAAAAAAAE_wGMAHP_eyJpZCI6IjAxOTNmMGMyLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMiIsImtpbmQiOiJmbG93IiwidiI6MSwiYXQiOjE3OTg3ODEwOTUwMDAsImJvZHkiOnsiYXBwIjoiY29tLmV4YW1wbGUuaWRsZSIsImhvc3QiOiJ4LnRyYWNrZXIuaW8ifX07L9hEjAAAAA",
+    "enc": "ew1H2TQn-DERYHgcfHM_2J-IlwrvSQ2KoO4ZpMuKGxQ",
+    "shared_secret": "MVPYjCqZEdLONLlIbGweWd08WIvrhpfQzpLlze84aYE",
+    "key": "q8V6Z7-s5Fdd2RKolOfSSwCx1nTaXUd7oZ2ZWN0DYRk",
+    "base_nonce": "zWBE_grTpy6prBAZ",
+    "envelope": "ew1H2TQn-DERYHgcfHM_2J-IlwrvSQ2KoO4ZpMuKGxQEDwBxwBd4oB2Fsy2ZtFOxcKF7efyKSD7JUX7317_7fnT_ML4x2G80h7TmgQnGfmLyHlwnnhgOAeK8JL9zQbbJ4C79kY7U-8-LXGsHpENis6Oz6yDtWBSZD-ASqW-XCpAa15milqYeFNV_NzBKjO3_3ZoJ-vWlaDYlUsdkDGGTOO22UBSw4SE_Gm_y4PZbAcLVx6gyUJBv9ZG3O6EFC3OkPOIAwr4qDm1ze6zs48W1ZTT1OA",
+    "body_sha256_hex": "9c53614222bdd3d08ae30700c07118fffd6e12ff00495adb025a1717af9b6563",
+    "signed_text": "backchatter/1 batch ph_0123456789ab 0193f0c2-0000-7000-8000-000000000001 1798781095646 9c53614222bdd3d08ae30700c07118fffd6e12ff00495adb025a1717af9b6563",
+    "signature": "MEYCIQC0iQUgRa6GjtNvSv9UgpLKATD91IqPaQ6igM0JKxXCZQIhAOcCcZnG2smfuBMg9YmKPKkQlvpoJ9aavsiWeUo_Vk30"
+  }
+}

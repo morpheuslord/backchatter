@@ -1,0 +1,34 @@
+"""Settings, all from the environment."""
+
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    return os.environ.get(name, str(default)).lower() in ("1", "true", "yes", "on")
+
+
+ORIGIN = os.environ.get("ORIGIN", "http://localhost:3000").rstrip("/")
+RP_ID = urlparse(ORIGIN).hostname or "localhost"
+SECURE = ORIGIN.startswith("https://")
+DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://backchatter:backchatter@localhost/backchatter")
+REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+
+# keys/ holds the server's private keys, files/ holds recordings and bodies.
+DATA = Path(os.environ.get("DATA_DIR", "/data"))
+KEYS = Path(os.environ.get("KEYS_DIR", DATA / "keys"))
+FILES = Path(os.environ.get("FILES_DIR", DATA / "files"))
+BACKUPS = Path(os.environ.get("BACKUPS_DIR", DATA / "backups"))
+
+# Cloudflare Access. Without both, requests through the tunnel are refused.
+CF_TEAM = os.environ.get("CF_ACCESS_TEAM", "")
+CF_AUD = os.environ.get("CF_ACCESS_AUD", "")
+
+# Caddy marks each request with the way it came in, and this secret proves the mark is Caddy's.
+PROXY_SECRET = os.environ.get("PROXY_SECRET", "")
+
+LAN_ADDRESS = os.environ.get("LAN_ADDRESS", "")
+CONTENTS_THROUGH_TUNNEL = _bool("CONTENTS_THROUGH_TUNNEL")
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
+TRACKERS = os.environ.get("TRACKERS_FILE", "")
