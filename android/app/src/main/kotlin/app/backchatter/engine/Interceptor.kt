@@ -66,6 +66,8 @@ class Interceptor(
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "intercept").apply { isDaemon = true } }
     private val open = ConcurrentHashMap.newKeySet<Socket>()
     private val skip = ConcurrentHashMap.newKeySet<String>()
+    /** "uid host" (and "uid ip") of apps that refused the certificate. Their later connections pass through unread. */
+    private val refusedCerts = ConcurrentHashMap.newKeySet<String>()
     val held = ConcurrentHashMap<Long, Held>()
     /** Hosts whose messages wait for the owner. Empty text means every host, null means none. */
     @Volatile var hold: String? = null
@@ -74,6 +76,8 @@ class Interceptor(
     init { thread(name = "interceptor", isDaemon = true) { while (!listener.isClosed) { val s = try { listener.accept() } catch (_: IOException) { break }; pool.execute { serve(s) } } } }
 
     fun wants(uid: Int, port: Int, host: String?, ip: String) = may(uid) && (host == null || !never(host)) && (port in TLS || port in PLAIN) && "$uid ${host ?: ip}" !in skip && "$uid $ip" !in skip
+    /** True when this app already refused the certificate for this server, so its later connections pass through unread. */
+    fun refusedCert(uid: Int, host: String?, ip: String?) = (host != null && "$uid $host" in refusedCerts) || (ip != null && "$uid $ip" in refusedCerts)
     /** Says where the connection that will come from [localPort] was really going. */
     fun expect(localPort: Int, uid: Int, to: InetSocketAddress, host: String?) { origins[localPort] = Origin(uid, to, host) }
 
@@ -101,7 +105,8 @@ class Interceptor(
                 s.sslParameters = s.sslParameters.apply { applicationProtocols = arrayOf("http/1.1") }
                 try { s.startHandshake() } catch (e: IOException) {
                     skip += "${o.uid} $host"
-                    if (o.host == null) skip += "${o.uid} ${o.address.address.hostAddress}"
+                    refusedCerts += "${o.uid} $host"
+                    if (o.host == null) { skip += "${o.uid} ${o.address.address.hostAddress}"; refusedCerts += "${o.uid} ${o.address.address.hostAddress}" }
                     sink.refused(o.uid, host, "The app doesn’t accept the certificate")
                     return
                 }

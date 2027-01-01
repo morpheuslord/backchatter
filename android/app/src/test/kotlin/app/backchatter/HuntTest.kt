@@ -56,10 +56,10 @@ class HuntTest {
     }
 
     @Test fun verdictSeparatesTheThreeCases() {
-        assertEquals("read", Decrypt.verdictOf(3, 1, 0, 0, flutter = false, copy = true)["job"])
-        Decrypt.verdictOf(0, 0, 0, 0, flutter = false, copy = false).let { assertEquals("wait", it["job"]); assertTrue((it["detail"] as String).contains("Install")) }
-        assertEquals("The app kept its traffic closed.", Decrypt.verdictOf(0, 0, 5, 0, flutter = true, copy = true)["title"])
-        Decrypt.verdictOf(0, 0, 5, 0, flutter = false, copy = true).let { assertEquals("wait", it["job"]); assertTrue((it["detail"] as String).contains("not a fault")) }
-        assertEquals("stop", Decrypt.verdictOf(0, 0, 0, 2, flutter = false, copy = true)["job"])
+        assertEquals("read", Decrypt.verdictOf(3, 1, 0, 0, flutter = false, native = false, copy = true)["job"])
+        Decrypt.verdictOf(0, 0, 0, 0, flutter = false, native = false, copy = false).let { assertEquals("wait", it["job"]); assertTrue((it["detail"] as String).contains("Install")) }
+        assertEquals("The app kept its traffic closed.", Decrypt.verdictOf(0, 0, 5, 0, flutter = true, native = true, copy = true)["title"])
+        Decrypt.verdictOf(0, 0, 5, 0, flutter = false, native = false, copy = true).let { assertEquals("wait", it["job"]); assertTrue((it["detail"] as String).contains("not a fault")) }
+        assertEquals("stop", Decrypt.verdictOf(0, 0, 0, 2, flutter = false, native = false, copy = true)["job"])
     }
 }

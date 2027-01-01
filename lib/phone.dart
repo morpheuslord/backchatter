@@ -237,6 +237,8 @@ class Conn {
   int get down => r['down'] as int? ?? 0;
   bool get failed => r['failed'] == 1;
   bool get blocked => r['blocked'] == 1;
+  /// While its app was being decrypted: 'reading', 'refused' (the certificate), 'through' (passed unread), or 'http3'. Null otherwise.
+  String? get state => r['state'] as String?;
   late final String? track = tracker(host);
 
   /// A guess from the port, which is all an encrypted connection shows.
