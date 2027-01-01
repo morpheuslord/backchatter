@@ -35,11 +35,11 @@ object Secrets {
     /** Puts the secrets back before the text is sent. */
     fun restore(text: String, kept: List<String>) = HIDDEN.replace(text) { m -> kept.getOrNull(m.groupValues[1].toInt() - 1) ?: m.value }
 
-    private val MAIL = Regex("(?<![A-Za-z0-9._+-])[A-Za-z0-9._+-]{1,64}(?:@|%40)[A-Za-z0-9-]{1,60}(?:\\.[A-Za-z0-9-]{2,24}){1,4}")
+    internal val MAIL = Regex("(?<![A-Za-z0-9._+-])[A-Za-z0-9._+-]{1,64}(?:@|%40)[A-Za-z0-9-]{1,60}(?:\\.[A-Za-z0-9-]{2,24}){1,4}")
     private val PLACE = Regex("(?i)\"?(?:lat|latitude|geo_lat)\"?\\s*[=:]\\s*\"?(-?\\d{1,2}\\.\\d{3,})\"?[^0-9-]{1,40}?(?:lon|lng|long|longitude|geo_lon)\"?\\s*[=:]\\s*\"?(-?\\d{1,3}\\.\\d{3,})")
     private val ADS = Regex("(?i)\"?(?:gaid|aaid|adid|ad_id|advertising_id|advertisingid|idfa|rdid|google_aid|gps_adid|ifa)\"?\\s*[=:]\\s*\"?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})")
     private val DEVICE = Regex("(?i)\"?(?:android_id|device_id|deviceid|udid|imei|serial|install_id|installation_id)\"?\\s*[=:]\\s*\"?([0-9a-zA-Z-]{8,64})")
-    private val PHONE = Regex("(?i)\"?(?:phone|mobile|msisdn|phone_number|phonenumber|tel)\"?\\s*[=:]\\s*\"?((?:\\+|%2B)?\\d[\\d -]{7,15}\\d)")
+    internal val PHONE = Regex("(?i)\"?(?:phone|mobile|msisdn|phone_number|phonenumber|tel)\"?\\s*[=:]\\s*\"?((?:\\+|%2B)?\\d[\\d -]{7,15}\\d)")
     private val WIFI = Regex("(?i)\"?(?:ssid|bssid|wifi_name)\"?\\s*[=:]\\s*\"?([^\"&,}]{2,40})")
     private val MODEL = Regex("(?i)\"?(?:device_model|devicemodel|hw_model|model_name)\"?\\s*[=:]\\s*\"?([^\"&,}]{2,40})")
 

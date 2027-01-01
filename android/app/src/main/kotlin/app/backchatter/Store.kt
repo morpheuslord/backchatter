@@ -106,7 +106,7 @@ class Store private constructor(context: Context) :
         const val KEEP_DAYS = 7
         /** Goes up whenever [TABLES] changes. */
         private const val VERSION = 3
-        private val TABLES = """
+        internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
         CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
         CREATE INDEX change_pkg ON change(pkg, at);

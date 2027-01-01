@@ -1,4 +1,5 @@
 import 'phone.dart';
+import 'server_link.dart';
 import 'ui.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -26,6 +27,7 @@ class SettingsPage extends StatelessWidget {
         if (!await sure(context, 'Delete all logs and captures?', 'Every connection and every capture goes. App records stay.', 'Delete')) return;
         await Phone.ask('wipe'); await p.refresh(); if (context.mounted) context.say('Logs deleted');
       }),
+      Line(icon: LucideIcons.server, title: 'Your server', sub: 'Keeps a copy of what you choose, encrypted to your own server', lines: 2, onTap: () => context.go(const ServerLinkPage())),
       const Head('About'),
       Line(title: 'Licences', onTap: () => showLicensePage(context: context, applicationName: 'Backchatter', applicationVersion: p.prefs['version'])),
       Facts([('Version', p.prefs['version'])]),

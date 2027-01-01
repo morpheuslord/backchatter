@@ -190,6 +190,7 @@ class CaptureService : VpnService() {
             if (ticks % 5 == 0 && rules.undoLate(t)) Live.changed()
             if (ticks % 3600 == 0) store.clean(t)
             if (ticks % 600 == 599) { m.forgetOwners(); apps.refresh() }
+            Sender.tick(this@CaptureService, capture != null)
             ticks++
             worker.postDelayed(this, 1000)
         }
