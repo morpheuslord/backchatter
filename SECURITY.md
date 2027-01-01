@@ -14,9 +14,9 @@ only asks for a private contact.
 |---|---|
 | Our own Semgrep rules, `security/semgrep` | Dart and Kotlin: 12 and 10 kinds of mistake |
 | Semgrep's published security rules | Python, JavaScript, TypeScript, Kotlin, C, Dockerfiles, Compose |
-| CodeQL | Python, JavaScript, TypeScript, C and workflows when they change. Kotlin every Monday |
+| CodeQL | Python, JavaScript, TypeScript, C, Kotlin and workflows |
 | Gitleaks | Passwords and keys in every file and the whole history |
-| Trivy | Known vulnerabilities in Dart, Python, npm, Java and Kotlin packages, and every Monday in the container images |
+| Trivy | Known vulnerabilities in Dart, Python, npm, Java and Kotlin packages, and in the finished container images |
 | actionlint and zizmor | The GitHub workflows |
 | `security/device/test.py` | Started by hand on a machine of your own, never on GitHub. The running app in Android 12 and 15 emulators: encryption, lock, open ports, closed parts |
 | `security/guardrails.py` | The app's permissions, open components, backups and cleartext settings |
