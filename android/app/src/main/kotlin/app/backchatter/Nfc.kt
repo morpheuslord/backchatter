@@ -156,18 +156,25 @@ object Nfc {
 
     /** Reads a tag and keeps it: in the history, for the server, and in the recording [into] names, if any. */
     fun keepRead(c: Context, store: Store, t: Tag, into: (Store, Long) -> Long?): Triple<Long, Map<String, Any?>, Recorder.Row?> {
-        val d = TagReader.read(t); val b = (d["ndef"] as String).unhex(); val now = System.currentTimeMillis()
+        val now = System.currentTimeMillis(); val started = SystemClock.elapsedRealtime()
+        // How long the tag was held and talking, kept with the exact time of the tap.
+        val d = TagReader.read(t) + mapOf("at" to now, "dwell" to (SystemClock.elapsedRealtime() - started))
+        val b = (d["ndef"] as String).unhex()
         val signs = NdefCode.signs(b).takeIf { b.isNotEmpty() }.orEmpty(); val worst = listOf("stop", "wait").firstOrNull { s -> signs.any { it.first == s } }
         val what = "${d["chip"] ?: d["kind"]}"; val holds = if (d["blank"] == true) "empty" else if (b.isNotEmpty()) NdefCode.sum(b).second else if (d["save"] == true) "no message" else "nothing read"
         val seen = Recorder.seen(store, d)
+        // The same physical tag, across taps, and what it last held, to tell what changed.
+        val tag = Tap.id(d); val prev = tag?.let { store.one("SELECT data FROM nfcitem WHERE tag = ? ORDER BY at DESC LIMIT 1", it)?.let { r -> Recorder.map(r["data"] as String) } }
         // A card that is already in this recording only counts up there.
         val id = seen ?: log(store, worst ?: "none", if (signs.isNotEmpty()) signs.first { it.first == worst }.second else "$what, $holds", d, now).also {
             if (worst == "stop") Tools.find(store, "nfc", Finding("nfc:${b.contentHashCode()}", "stop", "A tag holds something odd", "${NdefCode.sum(b).second}. ${signs.filter { it.first == "stop" }.joinToString(". ") { it.second }}.", "Don’t open it. If the tag is in a public place, someone may have put it over the real one."), now)
-            Outbox.add(store, "nfc.read", now, mapOf("type" to d["type"], "chip" to d["chip"], "uid" to d["uid"], "ndef" to android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP), "locked" to d["locked"]))
+            emit(c, store, d, tag, prev, now)
             Live.tell("runs")
         }
         val sub = if (d["private"] == true) "${d["about"]}".substringBefore(".") else listOfNotNull((d["uid"] as String?)?.let { if (d["random"] == true) "A new ID every time" else it }, holds.replaceFirstChar { it.uppercase() }).joinToString(", ")
         val row = into(store, now)?.let { Recorder.add(store, it, "tag", if (d["kind"] == "Tag") what else "${d["kind"]}", sub, d, id, now) }
+        // The new columns: the stable tag id, the parts understood and not, and the exchange. Never for a payment card.
+        if (row != null) store.run("UPDATE nfcitem SET tag = ?, fields = ?, unknown = ?, steps = ? WHERE id = ?", tag, Tap.fields(d, prev), Tap.unknown(d), steps(d), row.id)
         if (row != null) Recorder.signal(c)
         return Triple(id, d, row)
     }
@@ -184,6 +191,27 @@ object Nfc {
     }
 
     private fun log(store: Store, state: String, line: String, d: Map<String, Any?>, now: Long) = store.put("run", "tool" to "nfc", "at" to now, "state" to state, "result" to line, "data" to Tools.json(d).toString())
+
+    /** The exchange as json, kept with the read. A payment card has none. */
+    private fun steps(d: Map<String, Any?>): String? =
+        (d["steps"] as? List<*>)?.takeIf { it.isNotEmpty() && d["private"] != true }?.let { Tools.json(it).toString() }
+
+    /** Sends the read to the owner's server at the tap. A payment card sends only its kind, never its exchange. */
+    private fun emit(c: Context, store: Store, d: Map<String, Any?>, tag: String?, prev: Map<String, Any?>?, now: Long) {
+        val body = Cards.out(d).toMutableMap()
+        val labels = ArrayList<String>()
+        if (d["locked"] == true) labels += "locked"
+        if (d["private"] != true) {
+            tag?.let { body["tag"] = it }
+            d["dwell"]?.let { body["dwell"] = it }
+            val steps = d["steps"] as? List<*>
+            steps?.takeIf { it.isNotEmpty() }?.let { body["steps"] = it }
+            if (steps?.any { (it as? Map<*, *>)?.get("ok") == false } == true) labels += "refused"
+            Tap.changed(prev, d)?.let { body["changed"] = it }
+            Tap.unknown(d)?.let { body["unknown"] = it }
+        }
+        Emit.record(c, store, "nfc", "nfc.read", uuid(now), now, body, labels = labels.ifEmpty { null })
+    }
 
     // ---- the phone as a tag ----
 
