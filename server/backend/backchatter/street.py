@@ -25,31 +25,34 @@ def reason(e: Exception) -> str:
     return re.sub(r"^\d{3} ", "", str(e)) or type(e).__name__
 
 
-async def template() -> str:
-    """OpenFreeMap puts each week's map under a new address and names the current one here."""
-    if have := await db.redis.get("map:at"):
+async def week() -> str:
+    """OpenFreeMap puts each week's map under a new name and says here which one is current. Only that name is kept."""
+    if (have := await db.redis.get("map:week")) and re.fullmatch(r"[0-9A-Za-z_]{1,40}", have.decode()):
         return have.decode()
     r = await client.get(f"{SOURCE}/planet")
     r.raise_for_status()
-    at = r.json()["tiles"][0]
-    if not at.startswith(f"{SOURCE}/"):
-        raise httpx.RequestError("OpenFreeMap named another address")
-    await db.redis.set("map:at", at, ex=86400)
-    return at
+    at = re.fullmatch(re.escape(SOURCE) + r"/planet/([0-9A-Za-z_]{1,40})/\{z\}/\{x\}/\{y\}\.pbf", r.json()["tiles"][0])
+    if not at:
+        raise httpx.RequestError("OpenFreeMap named an address we don't know")
+    await db.redis.set("map:week", at[1], ex=86400)
+    return at[1]
 
 
 async def fetch(z: int, x: int, y: int) -> bytes:
     if down := await db.redis.get("map:down"):
         raise HTTPException(503, down.decode())
+    col, row, zoom = str(x), str(y), str(z)
+    if not (col.isdecimal() and row.isdecimal() and zoom.isdecimal()):
+        raise HTTPException(404, "There is no such square")
     try:
         async with few:
-            r = await client.get((await template()).replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y)))
+            r = await client.get(f"{SOURCE}/planet/{await week()}/{zoom}/{col}/{row}.pbf")
         if r.status_code not in (204, 404):  # both mean an empty square
             r.raise_for_status()
             return r.content
         return b""
-    except (httpx.HTTPError, KeyError, IndexError, json.JSONDecodeError) as e:
-        await db.redis.delete("map:at")
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
+        await db.redis.delete("map:week")
         await db.redis.set("map:down", reason(e), ex=60)
         raise HTTPException(503, reason(e)) from e
 

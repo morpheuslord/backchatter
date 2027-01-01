@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -23,6 +24,24 @@ MAX_SEALED = 8 * 1024 * 1024
 
 class Refused(Exception):
     pass
+
+
+def _whole(text: str) -> int:
+    if len(text) > 19:
+        raise ValueError("a number is too large")
+    return int(text)
+
+
+def _finite(text: str) -> float:
+    n = float(text)
+    if not math.isfinite(n):  # NaN, Infinity and 1e999 aren't JSON, and would break every page that reads them
+        raise ValueError("a number isn't finite")
+    return n
+
+
+def read(line: bytes):
+    """JSON from a phone, with only numbers that every later reader can hold."""
+    return json.loads(line, parse_int=_whole, parse_float=_finite, parse_constant=_finite)
 
 
 def _text(v, limit=300) -> str | None:
@@ -82,7 +101,7 @@ def check(raw: dict, device: str) -> dict:
             rounded = int(place["rounded_m"]) if place.get("rounded_m") else None
         except (KeyError, TypeError, ValueError) as e:
             raise Refused("the place is wrong") from e
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not 0 <= (rounded or 0) < 2**31:
             raise Refused("the place is wrong")
     session = None
     if raw.get("session"):
@@ -100,6 +119,8 @@ def check(raw: dict, device: str) -> dict:
         v, rev = int(raw.get("v") or 1), int(raw.get("rev") or 0)
     except (TypeError, ValueError) as e:
         raise Refused("v or rev is not a number") from e
+    if not (0 <= v < 2**31 and 0 <= rev < 2**31):
+        raise Refused("v or rev is out of range")
     return {
         "id": ident, "device": device, "kind": kind, "v": v, "rev": rev, "at": when, "session": session,
         "labels": [x for x in raw.get("labels") or [] if x in LABELS], "lat": lat, "lon": lon, "rounded_m": rounded,

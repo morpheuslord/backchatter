@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import webauthn
+from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from webauthn.helpers import structs as wa
@@ -78,16 +79,18 @@ def cookie_name(request: Request) -> str:
 
 
 def set_cookie(request: Request, response: Response, browser, secret: str, days: int | None) -> None:
-    response.set_cookie(cookie_name(request), f"{browser}.{secret}", httponly=True, secure=config.SECURE,
+    # Encrypted under a key that never leaves this server, so writing to the database alone can't make a session that works.
+    value = crypto.b64(crypto.box(f"{browser}.{secret}".encode()))
+    response.set_cookie(cookie_name(request), value, httponly=True, secure=config.SECURE,
                         samesite="strict", path="/", max_age=days * 86400 if days else None)
 
 
 async def browser_of(request: Request, response: Response | None = None) -> dict | None:
     """The signed-in browser behind this request, if any. Changes its secret every 10 minutes."""
-    ident, _, secret = request.cookies.get(cookie_name(request), "").partition(".")
     try:
+        ident, _, secret = crypto.unbox(crypto.unb64(request.cookies.get(cookie_name(request), ""))).decode().partition(".")
         uuid.UUID(ident)
-    except ValueError:
+    except (ValueError, InvalidTag):
         return None
     b = await db.row("SELECT b.*, p.name AS passkey_name FROM browsers b LEFT JOIN passkeys p ON p.id=b.passkey "
                      "WHERE b.id=%s AND b.ended IS NULL", ident)
