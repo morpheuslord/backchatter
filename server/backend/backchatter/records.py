@@ -2,10 +2,13 @@
 
 import base64
 import json
+import logging
 import math
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from . import ble, crypto, db, taps
@@ -20,6 +23,9 @@ CHANGING = {"session", "finding", "app", "nfc.tag"}
 LABELS = {"location", "personal", "contents", "stranger"}
 MAX_BODY = 256 * 1024
 MAX_SEALED = 8 * 1024 * 1024
+
+
+log = logging.getLogger("records")
 
 
 class Refused(Exception):
@@ -43,9 +49,26 @@ def _finite(text: str) -> float:
     return n
 
 
+BAD = re.compile("[\x00\ud800-\udfff]")
+
+
+def _clean(v, depth=0):
+    """Anyone nearby can choose a Wi-Fi name, and the database takes neither NUL nor half a character. So the record stays, without them."""
+    if isinstance(v, str):
+        return BAD.sub("\ufffd", v) if BAD.search(v) else v
+    if depth > 40:
+        raise ValueError("it is nested too deeply")
+    if isinstance(v, dict):
+        return {_clean(k): _clean(x, depth + 1) for k, x in v.items()}
+    return [_clean(x, depth + 1) for x in v] if isinstance(v, list) else v
+
+
 def read(line: bytes):
     """JSON from a phone, with only numbers that every later reader can hold."""
-    return json.loads(line, parse_int=_whole, parse_float=_finite, parse_constant=_finite)
+    try:
+        return _clean(json.loads(line.decode("utf-8", "replace"), parse_int=_whole, parse_float=_finite, parse_constant=_finite))
+    except RecursionError as e:
+        raise ValueError("it is nested too deeply") from e
 
 
 def _text(v, limit=300) -> str | None:
@@ -68,7 +91,7 @@ def check(raw: dict, device: str) -> dict:
         kind, at, body = raw["kind"], raw["at"], raw["body"]
     except (KeyError, ValueError) as e:
         raise Refused("id, kind, at or body is missing or wrong") from e
-    if kind not in KINDS:
+    if not isinstance(kind, str) or kind not in KINDS:
         raise Refused("this server does not know this kind")
     if not isinstance(body, dict) or not isinstance(at, (int, float)) or isinstance(at, bool):
         raise Refused("body or time has the wrong type")
@@ -179,7 +202,28 @@ FIELDS = ("id", "device", "kind", "v", "rev", "at", "session", "labels", "lat", 
 
 
 async def store(lines: list, device: str) -> tuple[list[dict], list[dict]]:
-    """Store what can be stored. Returns one receipt per line, and the rows that were new."""
+    """Store what can be stored. Returns one receipt per line, and the rows that were new. Whatever one record does, the others go in."""
+    try:
+        return await _store(lines, device)
+    except (psycopg.OperationalError, psycopg.InterfaceError):
+        raise  # the database is away, which is no record's fault
+    except (psycopg.Error, KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError) as e:
+        if len(lines) != 1:
+            receipts, new = [], []
+            for x in lines:
+                a, b = await store([x], device)
+                receipts += a
+                new += b
+            return receipts, new
+        log.error("one record could not be stored: %s", type(e).__name__)  # without its contents
+        x = lines[0] if isinstance(lines[0], dict) else {}
+        why = "this server could not store it"
+        ident = str(x.get("id", ""))[:64]
+        await db.run("INSERT INTO refusals (device,record,kind,reason) VALUES (%s,%s,%s,%s)", device, ident, str(x.get("kind"))[:40], why)
+        return [{"id": ident, "is": "refused", "why": why}], []
+
+
+async def _store(lines: list, device: str) -> tuple[list[dict], list[dict]]:
     cleaner = await Cleaner.load()
     good, receipts = [], []
     for raw in lines:
@@ -197,7 +241,8 @@ async def store(lines: list, device: str) -> tuple[list[dict], list[dict]]:
             receipts[-1]["quiet"] = isinstance(e, Late)
     for r in good:
         if r["kind"] == "nfc.read":  # bytes, which the cleaner would read as text
-            r["steps"] = r["body"].pop("steps", None)
+            r["steps"] = r["body"].get("steps")
+            r["body"] = {k: v for k, v in r["body"].items() if k != "steps"}
     await cleaner.prepare(*(r["body"] for r in good if r["kind"] != ble.KIND))
     new = []
     async with db.pool.connection() as c:
@@ -208,8 +253,8 @@ async def store(lines: list, device: str) -> tuple[list[dict], list[dict]]:
                 else:
                     r["receipt"]["is"] = "duplicate"
                 continue
-            ndef = r["body"].pop("ndef", None) if r["kind"] == "nfc.tag" else None
-            r["body"] = cleaner.value(r["body"])
+            ndef = r["body"].get("ndef") if r["kind"] == "nfc.tag" else None
+            r["body"] = cleaner.value({k: v for k, v in r["body"].items() if k != "ndef" or r["kind"] != "nfc.tag"})
             if r["kind"] in ("nfc.reader", "capture", "event", "board.job") or "stranger" in r["labels"]:
                 r["body"] = cleaner.macs(r["body"])
             r["words"] = words(r)

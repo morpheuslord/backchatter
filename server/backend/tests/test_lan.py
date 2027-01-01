@@ -212,6 +212,23 @@ def test_numbers_no_page_can_read_are_refused(phone):
     assert r.json()["refused"] == 1
 
 
+def test_one_odd_record_never_holds_up_the_others(phone, owner):
+    import base64
+    good = {"id": str(uuid.uuid4()), "kind": "wifi.seen", "at": now(), "body": {"ssid": "a\x00b\ud800", "bssid": "02:00:00:00:00:01", "dbm": -50}}
+    odd = [{"id": str(uuid.uuid4()), "kind": ["event"], "at": now(), "body": {}},
+           {"id": str(uuid.uuid4()), "kind": "event", "at": now(), "body": {"name": "x"}, "labels": [{}]},
+           {"id": str(uuid.uuid4()), "kind": "event", "at": now(), "body": {"name": "x"}, "files": 7},
+           {"id": str(uuid.uuid4()), "kind": "nfc.tag", "at": now(), "body": {"name": "x", "ndef": base64.b64encode(b"x").decode(), "written": [1]}}]
+    deep: dict = {}
+    for _ in range(300):
+        deep = {"a": deep}
+    odd.append({"id": str(uuid.uuid4()), "kind": "event", "at": now(), "body": deep})
+    r = phone.send([odd[0], good, *odd[1:]])
+    assert r.status_code == 200, r.text
+    assert [x["is"] for x in r.json()["records"]] == ["refused", "stored", *["refused"] * 4]
+    assert owner.get(f"/api/records/{good['id']}").json()["body"]["ssid"] == "a\ufffdb\ufffd"
+
+
 def test_streets(services, owner):
     assert httpx.get(services["api"] + "/api/map/0/0/0", headers=LAB).status_code == 401
     assert owner.get("/api/map/3/8/0").status_code == 404

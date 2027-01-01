@@ -74,7 +74,7 @@ def test_refused(owner, phone):
 def test_a_hostile_name_does_not_stop_the_batch(owner, phone):
     r = phone.send([heard("AA:00:00:00:00:04", name="a\0b\ud800", fields={"x\0": "\0"}), rec("nfc.read", {"type": "NTAG213", "uid": "04\0"})])
     assert r.json()["stored"] == 2
-    assert find(owner, "AA:00:00:00:00:04")["name"] == "ab?"
+    assert find(owner, "AA:00:00:00:00:04")["name"] == "a\ufffdb\ufffd"
 
 
 def test_no_path_keeps_it(owner, phone):
@@ -154,7 +154,7 @@ def test_backups_leave_it_out(owner, phone, monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="enough"):
         asyncio.run(worker.backup())
     flags = [x for x in asked[0][1:] if not x.startswith(("--file", "--format"))]
-    assert flags == ["--exclude-table-data=ble_rows"]
+    assert flags == ["--exclude-table-data=packet_*", "--exclude-table-data=ble_rows"]
     phone.send([heard("AA:00:00:00:00:07", name="quokka"), rec("event", {"title": "in the dump"})])
     dump = subprocess.run([*os.environ.get("TEST_PG_DUMP", "pg_dump").split(), *flags, os.environ.get("TEST_PG_DUMP_URL", os.environ["DATABASE_URL"]).replace("{db}", os.environ["DATABASE_URL"].rsplit("/", 1)[1])],
                           capture_output=True, text=True)

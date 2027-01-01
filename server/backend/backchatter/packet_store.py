@@ -24,8 +24,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from . import config, crypto, db
-from .records import read
+from . import config, crypto, db, records
 
 FOLDER = config.DATA / "packets"
 HEAD = struct.Struct("<IQII")  # connection, microseconds since 1970, real length, length kept
@@ -144,7 +143,7 @@ def unpack(plain: bytes, device: str) -> Message:
     """Read one message and encrypt its packets, connection by connection. Raises ValueError when anything doesn't fit."""
     line, _, _ = plain.partition(b"\n")
     try:
-        h = read(line)
+        h = records.read(line)
         m = Message(str(uuid.UUID(h["run"])), _number(h["seq"], 2**31 - 2), _number(h.get("lost") or 0, 2**53), [], skipped=_number(h.get("skipped") or 0, max(0, h["seq"] - 1)))
         if not m.seq:
             raise ValueError("seq starts at 1")

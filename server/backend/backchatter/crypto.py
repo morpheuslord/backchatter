@@ -70,14 +70,14 @@ def public_raw(key: x25519.X25519PrivateKey) -> bytes:
     return key.public_key().public_bytes(RAW, serialization.PublicFormat.Raw)
 
 
-def box(data: bytes) -> bytes:
-    """Encrypt something the server itself has to read later."""
+def box(data: bytes, purpose: bytes | None = None) -> bytes:
+    """Encrypt something the server itself has to read later. What was boxed for one purpose doesn't open for another."""
     nonce = os.urandom(12)
-    return nonce + ChaCha20Poly1305(_key_file("store.key")).encrypt(nonce, data, None)
+    return nonce + ChaCha20Poly1305(_key_file("store.key")).encrypt(nonce, data, purpose)
 
 
-def unbox(data: bytes) -> bytes:
-    return ChaCha20Poly1305(_key_file("store.key")).decrypt(data[:12], data[12:], None)
+def unbox(data: bytes, purpose: bytes | None = None) -> bytes:
+    return ChaCha20Poly1305(_key_file("store.key")).decrypt(data[:12], data[12:], purpose)
 
 
 # HPKE ----------------------------------------------------------------------

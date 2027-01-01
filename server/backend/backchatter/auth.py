@@ -80,7 +80,7 @@ def cookie_name(request: Request) -> str:
 
 def set_cookie(request: Request, response: Response, browser, secret: str, days: int | None) -> None:
     # Encrypted under a key that never leaves this server, so writing to the database alone can't make a session that works.
-    value = crypto.b64(crypto.box(f"{browser}.{secret}".encode()))
+    value = crypto.b64(crypto.box(f"{browser}.{secret}".encode(), b"cookie"))
     response.set_cookie(cookie_name(request), value, httponly=True, secure=config.SECURE,
                         samesite="strict", path="/", max_age=days * 86400 if days else None)
 
@@ -88,7 +88,7 @@ def set_cookie(request: Request, response: Response, browser, secret: str, days:
 async def browser_of(request: Request, response: Response | None = None) -> dict | None:
     """The signed-in browser behind this request, if any. Changes its secret every 10 minutes."""
     try:
-        ident, _, secret = crypto.unbox(crypto.unb64(request.cookies.get(cookie_name(request), ""))).decode().partition(".")
+        ident, _, secret = crypto.unbox(crypto.unb64(request.cookies.get(cookie_name(request), "")), b"cookie").decode().partition(".")
         uuid.UUID(ident)
     except (ValueError, InvalidTag):
         return None
