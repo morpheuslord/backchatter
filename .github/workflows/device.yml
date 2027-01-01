@@ -7,13 +7,18 @@ on:
     branches: [main]
     paths: [lib/**, android/**, pubspec.lock, security/device/**, .github/workflows/device.yml]
   workflow_dispatch:
+    inputs:
+      pictures:
+        description: Print the pictures into the log as base64 (made-up data only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: device-${{ github.ref }}
-  cancel-in-progress: true
+  group: device-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false # pushes come faster than a run ends, and the newest one waits
 
 jobs:
   emulator:
@@ -48,6 +53,9 @@ jobs:
             adb install -g build/app/outputs/flutter-apk/app-debug.apk
             adb install -g "$(find build android -name 'probe-debug.apk' | head -1)"
             python3 -I security/device/test.py "$RUNNER_TEMP/seen"
+      - if: always() && inputs.pictures && matrix.api == 35
+        run: |
+          for f in "$RUNNER_TEMP"/seen/*.png; do echo "PICTURE $(basename "$f") $(base64 -w0 "$f")"; done
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
