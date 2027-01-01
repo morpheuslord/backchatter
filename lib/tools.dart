@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 
 import 'figures.dart';
+import 'live.dart';
 import 'phone.dart';
 import 'previews.dart';
 import 'settings.dart';
@@ -12,7 +13,7 @@ import 'tool_pages.dart';
 import 'ui.dart';
 import 'words.dart';
 
-/// run: looks once. live: stays on until switched off. open: has a page of its own.
+/// run: looks once, or scans until stopped. live: can also keep watching until switched off. open: has a page of its own.
 enum Mode { run, live, open }
 
 class Tool {
@@ -26,15 +27,15 @@ class Tool {
 const groups = <(String, List<Tool>)>[
   ('Around you', [
     Tool('nfc', LucideIcons.nfc, 'NFC tags and cards', 'Hold one to the phone to read and keep it', mode: Mode.open),
-    Tool('wifi', LucideIcons.wifi, 'Wi-Fi', 'Which networks are near, and which ones copy another’s name', time: '10 s'),
-    Tool('ble', LucideIcons.bluetooth, 'Bluetooth', 'Which devices are near, and whether a tag follows you', time: '12 s'),
-    Tool('cell', LucideIcons.radioTower, 'Cell towers', 'Which tower you use, and whether it behaves oddly', mode: Mode.live, time: '5 s'),
-    Tool('sat', LucideIcons.satellite, 'Satellites', 'What the phone hears, and whether your position is faked', time: '1 min, best outdoors'),
-    Tool('sound', LucideIcons.ear, 'Sound beacons', 'Sounds above your hearing that shops and ads use to spot phones', time: '15 s'),
-    Tool('magnet', LucideIcons.magnet, 'Magnets', 'Finds magnets and wiring behind a wall or under a table', time: 'until you stop'),
+    Tool('wifi', LucideIcons.wifi, 'Wi-Fi', 'Which networks are near, and which ones copy another’s name'),
+    Tool('ble', LucideIcons.bluetooth, 'Bluetooth', 'Which devices are near, and whether a tag follows you'),
+    Tool('cell', LucideIcons.radioTower, 'Cell towers', 'Which tower you use, and whether it behaves oddly', mode: Mode.live),
+    Tool('sat', LucideIcons.satellite, 'Satellites', 'What the phone hears, and whether your position is faked'),
+    Tool('sound', LucideIcons.ear, 'Sound beacons', 'Sounds above your hearing that shops and ads use to spot phones'),
+    Tool('magnet', LucideIcons.magnet, 'Magnets', 'Finds magnets and wiring behind a wall or under a table'),
   ]),
   ('Your networks', [
-    Tool('home', LucideIcons.houseWifi, 'Home network', 'What is on your Wi-Fi, and which doors are open', time: '1 min'),
+    Tool('home', LucideIcons.houseWifi, 'Home network', 'What is on your Wi-Fi, and which doors are open'),
     Tool('honey', LucideIcons.doorOpen, 'Honeypot', 'Pretends to be a router and a camera, so a scanner shows itself', mode: Mode.live),
     Tool('link', LucideIcons.link, 'Links and QR', 'Where a link ends up, before you open it', mode: Mode.open),
     Tool('console', LucideIcons.squareTerminal, 'Console', 'Type a question instead of tapping for it', mode: Mode.open),
@@ -58,10 +59,12 @@ Tool toolOf(String id) => every.firstWhere((t) => t.id == id, orElse: () => Tool
 class Kit extends ChangeNotifier {
   Kit._() {
     Phone.it.about('runs').addListener(load);
-    Phone.it.said.stream.listen((m) { if (m['new'] == 'run' && busy.containsKey(m['tool'])) { busy[m['tool'] as String] = {...busy[m['tool']]!, ...m}; notifyListeners(); } });
+    Phone.it.said.stream.listen((m) { if (m['new'] == 'run' && busy.containsKey(m['tool'])) { beat++; busy[m['tool'] as String] = {...busy[m['tool']]!, ...m}; notifyListeners(); } });
   }
   static final it = Kit._();
   Map<String, Rec> last = {};
+  /// Counts what running tools said, so a screen knows a repeated number from an old one.
+  int beat = 0;
   final busy = <String, Rec>{};
   List<Rec> findings = [];
   Set<String> guards = {};
@@ -76,13 +79,28 @@ class Kit extends ChangeNotifier {
 
   Rec data(String id) => Rec.from(last[id]?['data'] as Map? ?? const {});
 
+  Future<void> stop(String id) => Phone.ask('stop', id);
+
+  /// A scan whose page is closed goes on for 3 minutes, in case the owner only looks something up.
+  final _left = <String, Timer>{};
+  final _open = <String, int>{};
+  void _stay(String id) => _left.remove(id)?.cancel();
+  void enter(String id) { _open[id] = (_open[id] ?? 0) + 1; _stay(id); }
+  void leave(String id) { if ((_open[id] = (_open[id] ?? 1) - 1) < 1 && busy.containsKey(id)) _left[id] = Timer(const Duration(minutes: 3), () => Phone.ask('stop', '$id left')); }
+
+  final _asking = <String>{};
   Future<Rec?> run(BuildContext context, String id, {Rec args = const {}}) async {
-    if (busy.containsKey(id)) { await Phone.ask('stop', id); return null; }
+    if (busy.containsKey(id)) { await stop(id); return null; }
+    if (!_asking.add(id)) return null;
+    try { return await _run(context, id, args); } finally { _asking.remove(id); }
+  }
+
+  Future<Rec?> _run(BuildContext context, String id, Rec args) async {
     if (await Phone.ask<bool>('allow', id) != true) {
       if (context.mounted) ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: const Text('It needs the permission Android asked for'), action: SnackBarAction(label: 'Settings', onPressed: () => Phone.ask('settings', 'app:app.backchatter'))));
       return null;
     }
-    busy[id] = {};
+    busy[id] = {'from': stamp(), 'for': ?args['for']};
     notifyListeners();
     try {
       final r = await Phone.row('tool', {'tool': id, 'args': args});
@@ -91,7 +109,7 @@ class Kit extends ChangeNotifier {
     } on PlatformException catch (e) {
       if (context.mounted) context.say(e.code == 'cant' ? e.message! : 'It didn’t work: ${e.message ?? 'no reason given'}');
       return null;
-    } finally { busy.remove(id); notifyListeners(); }
+    } finally { busy.remove(id); _stay(id); notifyListeners(); }
   }
 
   Future<void> guard(BuildContext context, String id, bool on) async {
@@ -198,7 +216,7 @@ class Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t, k = Kit.it, r = k.last[tool.id], busy = k.busy[tool.id], on = k.guards.contains(tool.id);
-    final words = busy != null ? 'Running' : r?['result'] as String? ?? (tool.mode == Mode.live ? (on ? 'On' : 'Off') : tool.lab ? labWord(tool.id) : tool.mode == Mode.open ? '' : 'Not run yet');
+    final words = busy != null ? [if (haul(tool.id, busy) case final n when n.isNotEmpty) n else 'Running', if (scans.contains(tool.id)) 'tap to watch'].join(', ') : r?['result'] as String? ?? (tool.mode == Mode.live ? (on ? 'On' : 'Off') : tool.lab ? labWord(tool.id) : tool.mode == Mode.open ? '' : 'Not run yet');
     return Semantics(
       button: true, label: '${tool.name}. $words',
       child: Material(
@@ -207,15 +225,15 @@ class Tile extends StatelessWidget {
           onTap: () => openTool(context, tool),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Container(height: 96, color: t.p1, child: Stack(children: [
-              Positioned.fill(child: r == null && tool.mode != Mode.open && !tool.lab ? Center(child: Icon(tool.icon, size: 30, color: t.faint)) : CustomPaint(painter: Preview(tool.id, k.data(tool.id), t, on))),
-              if (busy != null) Positioned(left: 0, right: 0, bottom: 0, child: LinearProgressIndicator(value: (busy['part'] as num?)?.toDouble(), minHeight: 3, color: t.ink, backgroundColor: t.p3)),
+              Positioned.fill(child: r == null && busy == null && tool.mode != Mode.open && !tool.lab ? Center(child: Icon(tool.icon, size: 30, color: t.faint)) : CustomPaint(painter: Preview(tool.id, busy != null && busy.keys.any(const {'nets', 'devices', 'towers', 'sats', 'bars', 'values', 'checks'}.contains) ? busy : k.data(tool.id), t, on))),
+              if (busy?['part'] != null) Positioned(left: 0, right: 0, bottom: 0, child: LinearProgressIndicator(value: (busy!['part'] as num).toDouble(), minHeight: 3, color: t.ink, backgroundColor: t.p3)),
             ])),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 2, 8),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SizedBox(height: 42, child: Row(children: [
                   Expanded(child: Text(tool.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14.5, w: 600, c: t.ink))),
-                  if (tool.mode == Mode.run) Tap(busy == null ? LucideIcons.play : LucideIcons.square, busy == null ? 'Run ${tool.name}' : 'Stop ${tool.name}', () => k.run(context, tool.id), size: 19)
+                  if (tool.mode == Mode.run) Tap(busy == null ? LucideIcons.play : LucideIcons.square, busy == null ? 'Run ${tool.name}' : 'Stop ${tool.name}', () => busy == null && scans.contains(tool.id) ? context.go(RunPage(tool, start: true)) : k.run(context, tool.id), size: 19)
                   else if (tool.mode == Mode.live) Tap(LucideIcons.power, on ? 'Turn ${tool.name} off' : 'Turn ${tool.name} on', () => k.guard(context, tool.id, !on), size: 19, color: on ? t.ok : t.dim),
                 ])),
                 Padding(padding: const EdgeInsets.only(right: 10), child: Text(words.isEmpty ? tool.tells : words, maxLines: 2, overflow: TextOverflow.ellipsis, style: sans(12.5, c: r == null || busy != null ? t.dim : t.state(r['state'] as String)))),
@@ -260,43 +278,59 @@ class SweepPage extends StatefulWidget {
   State<SweepPage> createState() => _SweepPageState();
 }
 
+/// How long a sweep gives each scan. On its own page a scan goes on until stopped.
+const _short = {'wifi': 12, 'ble': 15, 'sound': 15, 'cell': 10, 'sat': 45, 'home': 60};
+
 class _SweepPageState extends State<SweepPage> {
   final done = <String, Rec?>{};
   String? now;
+  bool ended = false;
   Future<void> go() async {
-    setState(done.clear);
+    setState(() { done.clear(); ended = false; });
     for (final t in widget.tools) {
-      if (!mounted) return;
+      if (!mounted || ended) break;
       setState(() => now = t);
-      final r = await Kit.it.run(context, t);
+      // One that's still going from its own page ends first, and keeps what it has.
+      if (Kit.it.busy.containsKey(t)) { await Kit.it.stop(t); for (var i = 0; i < 40 && Kit.it.busy.containsKey(t); i++) { await Future<void>.delayed(const Duration(milliseconds: 100)); } }
+      if (!mounted) return;
+      final r = await Kit.it.run(context, t, args: {'for': ?_short[t]});
       if (mounted) setState(() => done[t] = r);
     }
     if (mounted) setState(() => now = null);
   }
+  @override
+  void dispose() { ended = true; if (now != null) Kit.it.stop(now!); super.dispose(); }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: Kit.it, builder: (context, _) => Page(
-    title: widget.name, bottom: [Btn(done.isEmpty ? 'Start' : 'Run again', go, icon: LucideIcons.play, wide: true, busy: now != null)],
+    title: widget.name, bottom: [now == null ? Btn(done.isEmpty ? 'Start' : 'Run again', go, icon: LucideIcons.play, wide: true) : Btn('Stop', () { ended = true; Kit.it.stop(now!); }, icon: LucideIcons.square, kind: Kind.stop, wide: true)],
     children: [
-      Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(widget.why, style: sans(14, c: context.t.dim))),
-      for (final t in widget.tools) Line(
-        icon: toolOf(t).icon, title: toolOf(t).name, onTap: () => openTool(context, toolOf(t)),
-        sub: now == t ? 'Running' : done.containsKey(t) ? (done[t]?['result'] as String?) ?? 'Skipped' : toolOf(t).tells, subColor: done[t] == null ? null : context.t.state(done[t]!['state'] as String),
-        end: now == t ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, value: (Kit.it.busy[t]?['part'] as num?)?.toDouble())) : null,
-      ),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('${widget.why}. Each scan gets a few seconds here. Open a tool to let it go on.', style: sans(14, c: context.t.dim))),
+      for (final t in widget.tools) _row(context, t),
     ],
   ));
+
+  Widget _row(BuildContext context, String t) {
+    final d = Kit.it.busy[t], n = d == null ? '' : haul(t, d), part = (d?['part'] as num?)?.toDouble() ?? (_short[t] == null || d == null ? null : ((stamp() - (d['from'] as int)) / 1000 / _short[t]!).clamp(0, 1).toDouble());
+    return Line(
+      icon: toolOf(t).icon, title: toolOf(t).name, onTap: () => openTool(context, toolOf(t)),
+      sub: now == t ? [if (n.isNotEmpty) n, if (d != null) doing(t, d) else 'Starting'].join('. ') : done.containsKey(t) ? (done[t]?['result'] as String?) ?? 'Skipped' : toolOf(t).tells, subColor: done[t] == null || now == t ? null : context.t.state(done[t]!['state'] as String),
+      end: now == t ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, value: part)) : null,
+    );
+  }
 }
 
 // ---------- one tool ----------
 
 void openTool(BuildContext context, Tool t, {int? run}) => context.go(pageOf(t) ?? RunPage(t, run: run));
 
-/// A tool that looks once: its picture, what it found, and the button that runs it.
+/// A tool that looks once, or a scan that goes on until stopped: its picture, what it has found, and the button that runs it.
 class RunPage extends StatefulWidget {
-  const RunPage(this.tool, {super.key, this.run});
+  const RunPage(this.tool, {super.key, this.run, this.start = false});
   final Tool tool;
   final int? run;
+  /// Opened with the play button, so it starts by itself.
+  final bool start;
   @override
   State<RunPage> createState() => _RunPageState();
 }
@@ -306,37 +340,43 @@ class _RunPageState extends State<RunPage> {
   @override
   void initState() {
     super.initState();
+    Kit.it.enter(widget.tool.id);
     if (widget.run != null) { Phone.row('ran', widget.run).then((r) { if (mounted && r != null) setState(() => old = {...r, 'data': jsonDecode(r['data'] as String? ?? '{}')}); }); } else { Kit.it.load(); }
+    if (widget.start) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && !Kit.it.busy.containsKey(widget.tool.id)) Kit.it.run(context, widget.tool.id); });
   }
+  @override
+  void dispose() { Kit.it.leave(widget.tool.id); super.dispose(); }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: Kit.it, builder: (context, _) {
-    final k = Kit.it, tool = widget.tool, t = context.t, r = old ?? k.last[tool.id], busy = k.busy[tool.id], on = k.guards.contains(tool.id);
-    final data = Rec.from(r?['data'] as Map? ?? const {});
+    final k = Kit.it, tool = widget.tool, t = context.t, r = old ?? k.last[tool.id], busy = k.busy[tool.id], on = k.guards.contains(tool.id), scan = scans.contains(tool.id);
+    final data = Rec.from(r?['data'] as Map? ?? const {}), secs = data['secs'] as int? ?? 0, paused = tool.id == 'home' ? 0 : data['paused'] as int? ?? 0;
+    final go = Btn(busy != null ? 'Stop' : scan ? 'Start' : tool.time.isEmpty ? 'Run' : 'Run, ${tool.time}', () async { setState(() => old = null); await k.run(context, tool.id); }, icon: busy == null ? LucideIcons.play : LucideIcons.square, kind: busy == null ? Kind.solid : Kind.stop, wide: !scan);
     return Page(
-      title: tool.name,
-      bottom: [
-        Btn(busy == null ? (tool.time.isEmpty ? 'Run' : 'Run, ${tool.time}') : 'Stop', () async { setState(() => old = null); await k.run(context, tool.id); }, icon: busy == null ? LucideIcons.play : LucideIcons.square, kind: busy == null ? Kind.solid : Kind.stop, wide: true),
-      ],
+      title: tool.name, actions: [Tap(LucideIcons.history, 'Earlier runs', () => context.go(RunsPage(tool)))],
+      tabs: busy == null ? null : LiveBar(tool.id, busy),
+      bottom: scan ? dock(context, tool, busy != null ? 'Scanning' : r == null ? 'Not used yet' : ago(r['at'] as int), go) : [go],
       children: [
-        if (busy != null) LinearProgressIndicator(value: (busy['part'] as num?)?.toDouble(), minHeight: 3, color: t.ink, backgroundColor: t.p3),
-        if (tool.mode == Mode.live) Line(title: 'Keep watching', sub: on ? 'Looks every minute and warns you' : 'Looks every minute, also while you use other apps', end: Toggle(on, (v) => k.guard(context, tool.id, v), name: 'Keep watching')),
-        if (r == null && busy == null) Empty(tool.icon, tool.name, '${tool.tells}.')
-        else ...[
-          if (r != null && busy == null) Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(r['result'] as String, style: sans(21, w: 600, c: r['state'] == 'none' || r['state'] == 'ok' ? t.ink : t.state(r['state'] as String))), Text(ago(r['at'] as int), style: sans(13, c: t.dim))]),
-          ),
-          if (busy != null) Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: Text([(busy['now'] ?? 'Looking') as String, if (busy['n'] != null) '${busy['n']} found'].join(', '), style: sans(15, c: t.dim))),
-          ...bodyOf(context, tool.id, busy == null ? data : {...busy, 'live': true}),
-          for (final f in k.findings) if (busy == null && f['tool'] == tool.id && f['settled'] == null) Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Box(fill: true, onTap: () => finding(context, f), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(LucideIcons.circleAlert, size: 18, color: t.state(f['state'] as String)), const SizedBox(width: 10),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(f['title'] as String, style: sans(14.5, w: 600, c: t.ink)), const SizedBox(height: 2), Text(f['advice'] as String, style: sans(13.5, c: t.ink))])),
-            ])),
-          ),
-        ],
+        // Each keeps its place while a scan starts and ends, so that the parts below don't lose their tab.
+        tool.mode == Mode.live ? Line(title: 'Keep watching', sub: on ? 'Looks every minute and warns you' : 'Looks every minute, also while you use other apps', end: Toggle(on, (v) => k.guard(context, tool.id, v), name: 'Keep watching')) : const SizedBox(),
+        r == null || busy != null ? const SizedBox() : Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(r['result'] as String, style: sans(21, w: 600, c: r['state'] == 'none' || r['state'] == 'ok' ? t.ink : t.state(r['state'] as String))),
+            Text([ago(r['at'] as int), if (secs > 0) 'scanned for ${clock(secs * 1000)}', if (paused > 2) 'paused for ${span(paused)}'].join(', '), style: sans(13, c: t.dim)),
+            if (data['why'] != null) Text('${data['why']}.', style: sans(13, c: t.dim)),
+          ]),
+        ),
+        if (r == null && busy == null) Empty(tool.icon, tool.name, '${tool.tells}.'),
+        ...bodyOf(context, tool.id, busy == null ? data : {...busy, 'live': true}),
+        for (final f in k.findings) if (f['tool'] == tool.id && f['settled'] == null) Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Box(fill: true, onTap: () => finding(context, f), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(LucideIcons.circleAlert, size: 18, color: t.state(f['state'] as String)), const SizedBox(width: 10),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(f['title'] as String, style: sans(14.5, w: 600, c: t.ink)), const SizedBox(height: 2), Text(f['advice'] as String, style: sans(13.5, c: t.ink))])),
+          ])),
+        ),
+        if (scan && (busy != null || r == null)) say(context, ends(tool.id), top: 14),
       ],
     );
   });
