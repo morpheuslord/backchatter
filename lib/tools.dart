@@ -49,6 +49,7 @@ const groups = <(String, List<Tool>)>[
     Tool('files', LucideIcons.bird, 'Planted files', 'Files that tell you when something opens them', mode: Mode.open),
   ]),
   ('An app', [
+    Tool('accept', LucideIcons.lockOpen, 'Readable apps', 'Which apps would let Backchatter read their traffic, and which need a test copy'),
     Tool('inspect', LucideIcons.packageOpen, 'Package', 'Trackers, permissions, signer and open doors inside an app', mode: Mode.open),
     Tool('quarantine', LucideIcons.box, 'Quarantine', 'A separate space for an app you don’t trust', mode: Mode.open),
   ]),
