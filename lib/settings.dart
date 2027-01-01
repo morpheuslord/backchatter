@@ -21,11 +21,15 @@ class SettingsPage extends StatelessWidget {
       Line(title: 'Start with the phone', sub: 'In Android’s VPN settings, turn on Always-on for Backchatter', onTap: () => Phone.ask('settings', 'android.net.vpn.SETTINGS')),
       Line(title: 'Lock with your fingerprint', sub: p.secure ? 'Asks after the screen was off, or after 5 minutes away. Also blocks screenshots.' : 'Set a screen lock in Android first', lines: 2, end: Toggle(p.lock, p.secure ? (v) { p.set('lock', v ? null : 'off'); p.glance(); } : null, name: 'Lock with your fingerprint')),
       const Head('Kept on this phone'),
-      const Facts([('Network logs', '7 days'), ('Captures', '7 days'), ('App records', 'Until you delete them')]),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 8), child: Text('Everything is encrypted with a key in the phone’s secure hardware. It isn’t part of any backup.', style: sans(13, c: t.dim))),
+      const Facts([('Network logs', '7 days'), ('Captures', '7 days'), ('Towers, satellites, Wi-Fi and tags', '3 months'), ('Bluetooth', '1 day'), ('App records', 'Until you delete them')]),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 8), child: Text('The database is encrypted with a key in the phone’s secure hardware. Packet files are kept beside it, closed to other apps. None of it is part of a backup.', style: sans(13, c: t.dim))),
       Line(icon: LucideIcons.trash2, title: 'Delete network logs and captures', sub: 'App records stay', onTap: () async {
         if (!await sure(context, 'Delete all logs and captures?', 'Every connection and every capture goes. App records stay.', 'Delete')) return;
         await Phone.ask('wipe'); await p.refresh(); if (context.mounted) context.say('Logs deleted');
+      }),
+      Line(icon: LucideIcons.trash2, title: 'Delete tool results', sub: 'Your tags and app records stay', onTap: () async {
+        if (!await sure(context, 'Delete all tool results?', 'Every scan, finding, seen network, tower and place, and every honeypot visit goes. Your tags stay.', 'Delete')) return;
+        await Phone.ask('wipeTools'); await p.refresh(); if (context.mounted) context.say('Tool results deleted');
       }),
       Line(icon: LucideIcons.server, title: 'Your server', sub: 'Keeps a copy of what you choose, encrypted to your own server', lines: 2, onTap: () => context.go(const ServerLinkPage())),
       const Head('About'),

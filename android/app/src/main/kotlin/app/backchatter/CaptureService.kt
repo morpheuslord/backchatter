@@ -45,6 +45,7 @@ class CaptureService : VpnService() {
     private var lostAt = 0L
     private var ticks = 0
     private var capture: Map<String, Any?>? = null
+    @Volatile private var tape: Tape? = null
     private lateinit var rules: Rules
     private val dark = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { worker.post { rules.front = ""; Decrypt.stop(this@CaptureService, "the screen locked"); notices.notify(NOTICE, notice()) } }
@@ -89,7 +90,16 @@ class CaptureService : VpnService() {
         if (intent?.action == RULES && tunnel == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return }
         if (tunnel == null && !connect()) return
         if (intent?.action == RECORD) capture = store.running() else if (capture == null) resume()
+        keep()
         notices.notify(NOTICE, notice())
+    }
+
+    /** Keeps the packets too, if the owner asked for it. */
+    private fun keep() {
+        val c = capture ?: return
+        if (tape != null || c["packets"] != 1L) return
+        val only = Store.strings(c["pkgs"] as? String)?.mapNotNull { p -> runCatching { packageManager.getPackageUid(p, 0) }.getOrNull() }?.toSet()
+        tape = try { Tape(this, c["id"] as Long, only) { proto, local, remote -> cm.getConnectionOwnerUid(proto, local, remote) } } catch (e: java.io.IOException) { Log.e(TAG, "No packet file", e); null }
     }
 
     /** Picks up a capture that Android interrupted, and notes the time it missed. */
@@ -119,7 +129,7 @@ class CaptureService : VpnService() {
         tunnel = fd
         val m = Monitor(store, apps::owner, started).also { monitor = it }
         val f = Forwarder(
-            write = { p -> try { Os.write(fd.fileDescriptor, p, 0, p.size) } catch (_: ErrnoException) {} },
+            write = { p -> tape?.packet(p, p.size, false); try { Os.write(fd.fileDescriptor, p, 0, p.size) } catch (_: ErrnoException) {} },
             protect = { c -> when (c) { is SocketChannel -> protect(c.socket()); is DatagramChannel -> protect(c.socket()) } },
             ownerOf = { proto, local, remote -> cm.getConnectionOwnerUid(proto, local, remote) },
             sink = m, policy = rules, mtu = MTU,
@@ -140,7 +150,7 @@ class CaptureService : VpnService() {
         while (tunnel === fd) try {
             if (Os.poll(poll, 500) == 0) continue
             val n = Os.read(fd.fileDescriptor, buffer, 0, buffer.size)
-            if (n > 0) f.offer(buffer.copyOf(n), n)
+            if (n > 0) { tape?.packet(buffer, n, true); f.offer(buffer.copyOf(n), n) }
         } catch (e: ErrnoException) {
             if (e.errno != OsConstants.EAGAIN && e.errno != OsConstants.EINTR) { if (tunnel === fd) worker.post { shut("error") }; return }
         } catch (_: java.io.IOException) { return }
@@ -214,6 +224,7 @@ class CaptureService : VpnService() {
     private fun finish(how: String) {
         val c = capture ?: store.running() ?: return
         monitor?.flush()
+        tape?.close(); tape = null
         val t = now()
         if (lostAt > 0) store.put("gap", "capture" to c["id"], "at" to lostAt, "until" to t, "why" to "No network")
         store.transact {

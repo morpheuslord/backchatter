@@ -84,9 +84,10 @@ object Decrypt : Sink {
         val can = Readable.of(c, pkg)
         check(can.first != "never") { can.second }
         stop(c, "replaced")
+        Readable.forget()
         store = Store.of(c)
         val uid = c.packageManager.getPackageUid(pkg, 0)
-        session = Session(pkg, uid, System.currentTimeMillis() + MINUTES * 60_000L, Interceptor(Certificate.ca(c), this, { it == uid && Readable.may(c, uid) }))
+        session = Session(pkg, uid, System.currentTimeMillis() + MINUTES * 60_000L, Interceptor(Certificate.ca(c), this, { it == uid && Readable.may(c, uid) }, never = Readable::closed))
         store.running()?.let { store.put("mark", "capture" to it["id"], "at" to System.currentTimeMillis(), "label" to "Decryption on") }
     }
 

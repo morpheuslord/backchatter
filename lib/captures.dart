@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'figures.dart';
 import 'home.dart';
+import 'lab.dart';
 import 'phone.dart';
 import 'traffic.dart';
 import 'ui.dart';
@@ -133,7 +134,7 @@ class _NewCapturePageState extends State<NewCapturePage> {
   late int minutes = widget.minutes;
   late List<Step> steps = [...widget.steps];
   late List<String>? only = widget.pkgs;
-  bool busy = false;
+  bool busy = false, packets = false;
 
   @override
   void initState() {
@@ -153,7 +154,7 @@ class _NewCapturePageState extends State<NewCapturePage> {
     setState(() => busy = true);
     try {
       if (!await watch(context)) return;
-      await Phone.ask('record', {'name': name.text.trim().isEmpty ? 'Capture' : name.text.trim(), 'pkgs': only, 'minutes': minutes, 'steps': jsonEncode([for (final s in steps) s.json])});
+      await Phone.ask('record', {'name': name.text.trim().isEmpty ? 'Capture' : name.text.trim(), 'pkgs': only, 'minutes': minutes, 'packets': packets, 'steps': jsonEncode([for (final s in steps) s.json])});
       await Phone.it.order('RECORD');
       await Phone.it.glance();
       Phone.it.refresh();
@@ -190,6 +191,7 @@ class _NewCapturePageState extends State<NewCapturePage> {
         const Head('Record'),
         const Line(icon: LucideIcons.arrowRightLeft, title: 'Connections', sub: 'Server, time and size, from every app', end: Icon(LucideIcons.check, size: 20)),
         Line(icon: LucideIcons.smartphone, title: 'App activity', sub: p.usage ? 'Which app is open, and when the screen is off' : 'Needs usage access', subColor: p.usage ? null : t.wait, end: p.usage ? const Icon(LucideIcons.check, size: 20) : Btn('Allow', () => Phone.ask('settings', 'usage'), kind: Kind.outline)),
+        Line(icon: LucideIcons.package, title: 'Packets', sub: 'For Wireshark, up to 64 MB', end: Toggle(packets, (v) => setState(() => packets = v), name: 'Packets'), onTap: () => setState(() => packets = !packets)),
         const Head('From'),
         Chips({false: 'All apps', true: only == null ? 'Only these' : only!.length == 1 ? 'Only ${p.name(only!.first)}' : 'Only ${only!.length} apps'}, only != null, (v) async {
           if (!v) return setState(() => only = null);
@@ -352,9 +354,19 @@ class CapturePage extends StatefulWidget {
 
 class _CapturePageState extends State<CapturePage> {
   Capture? c;
-  int tab = 0;
+  int tab = 0, packets = 0;
+  void send(Capture c) => attempt(context, () async {
+    final n = (await Phone.ask<Map>('link.capture', {'id': c.id}))?['queued'] as int? ?? 0;
+    if (mounted) context.say('${many(n, 'record')} waiting for your server');
+  });
+
+  void keep(Capture c) => attempt(context, () async {
+    final n = await Phone.ask<String>('packetsSave', {'id': c.id, 'name': c.name});
+    if (mounted) context.say('Saved to Downloads as $n');
+  });
+
   @override
-  void initState() { super.initState(); Phone.row('capture', widget.id).then((r) { if (mounted && r != null) setState(() => c = Capture(r)); }); }
+  void initState() { super.initState(); Phone.ask<int>('packets', widget.id).then((n) { if (mounted) setState(() => packets = n ?? 0); }); Phone.row('capture', widget.id).then((r) { if (mounted && r != null) setState(() => c = Capture(r)); }); }
 
   @override
   Widget build(BuildContext context) {
@@ -367,7 +379,7 @@ class _CapturePageState extends State<CapturePage> {
     FlowsPage only(String title, {String? pkg, String? host}) => FlowsPage(title: title, pkg: pkg, host: host, from: c.start, to: c.ended);
     return Page(
       title: c.name,
-      actions: [Tap(LucideIcons.trash2, 'Delete this capture', () async {
+      actions: [Tap(LucideIcons.cloudUpload, 'Send to your server', () => send(c)), Tap(LucideIcons.trash2, 'Delete this capture', () async {
         if (!await sure(context, 'Delete ${c.name}?', 'Its marks, steps and app activity go. The connections stay in Traffic until they’re 7 days old.', 'Delete')) return;
         await Phone.ask('forget', c.id); await Phone.it.refresh(); if (context.mounted) Navigator.pop(context);
       })],
@@ -378,6 +390,7 @@ class _CapturePageState extends State<CapturePage> {
         Lanes(c, now: c.ended, onPick: (p, _) => context.go(only(Phone.it.name(p), pkg: p))), const LaneKey(),
         for (final g in c.gaps) Note('Not recorded from ${hms(g['at'] as int)} to ${hms(g['until'] as int)}. ${g['why']}.', state: 'wait', icon: LucideIcons.circleSlash),
         if (c.how != null && c.how != 'stopped' && c.how != 'time') Note('The recording ended early: ${c.how}.', state: 'stop'),
+        if (packets > 24) Line(icon: LucideIcons.package, title: 'Packets', sub: '${size(packets)}, opens in Wireshark', end: Btn('Save', () => keep(c), kind: Kind.outline)),
         if (c.usage.isEmpty && !Phone.it.usage) Note('Without usage access, this can’t tell which app was open.', action: 'Allow for next time', onAction: () => Phone.ask('settings', 'usage')),
         const SizedBox(height: 8),
         ...switch (tab) {

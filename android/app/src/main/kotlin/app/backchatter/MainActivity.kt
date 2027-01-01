@@ -214,7 +214,7 @@ class MainActivity : FlutterActivity() {
                 store.put(
                     "capture", "id" to now, "name" to call.argument<String>("name"), "start" to now, "ended" to 0,
                     "pkgs" to call.argument<List<String>>("pkgs")?.let { JSONArray(it) }, "minutes" to call.argument<Int>("minutes"),
-                    "steps" to steps, "step" to 0, "step_at" to now, "alive" to now, "how" to null,
+                    "steps" to steps, "step" to 0, "step_at" to now, "alive" to now, "how" to null, "packets" to (if (call.argument<Boolean>("packets") == true) 1 else 0),
                 )
                 store.running()
             }
@@ -282,6 +282,9 @@ class MainActivity : FlutterActivity() {
             "prefs" -> getSharedPreferences("app", MODE_PRIVATE).all.mapValues { it.value.toString() } + ("version" to packageManager.getPackageInfo(packageName, 0).versionName)
             "pref" -> { runOnUiThread { window.decorView.post { hide() } }; getSharedPreferences("app", MODE_PRIVATE).edit().putString(call.argument("key"), call.argument("value")).apply(); null }
             "wipe" -> { store.wipe(); null }
+            "wipeTools" -> { store.wipeTools(); Live.tell("runs"); null }
+            "packets" -> Tape.size(this, (call.arguments as Number).toLong())
+            "packetsSave" -> Tape.save(this, call.argument<Number>("id")!!.toLong(), call.argument<String>("name") ?: "")
             "forget" -> { store.transact { store.forget((call.arguments as Number).toLong()) }; null }
             "checkup" -> { apps.refresh(); Checkup(this, store).run() }
             else -> NOTHING

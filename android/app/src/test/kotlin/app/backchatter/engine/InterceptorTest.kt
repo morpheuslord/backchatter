@@ -52,7 +52,7 @@ class InterceptorTest {
             override fun started(e: Exchange) = Unit
             override fun finished(e: Exchange) { done += e }
             override fun refused(uid: Int, host: String, why: String) { refused += "$host $why" }
-        }, { it != 7777 }, trusting(world.certificate)) { Socket().apply { connect(InetSocketAddress(here, origin.localPort)) } }
+        }, { it != 7777 }, trusting(world.certificate), { "bank" in it }) { Socket().apply { connect(InetSocketAddress(here, origin.localPort)) } }
     }
     @After fun down() { proxy.close(); origin.close() }
 
@@ -145,6 +145,11 @@ class InterceptorTest {
     @Test fun `an app that may not be read is never taken`() {
         assertTrue(proxy.wants(1, 443, "shop.example", "1.2.3.4"))
         assertFalse(proxy.wants(7777, 443, "shop.example", "1.2.3.4"))
+        // A bank in a browser stays closed, also when its name turns up only in the handshake.
+        assertFalse(proxy.wants(1, 443, "my.bank.example", "1.2.3.4"))
+        connect("my.bank.example").use { s -> runCatching { s.ask("GET / HTTP/1.1\r\n\r\n") } }
+        assertTrue(refused.poll(3, TimeUnit.SECONDS)!!.contains("never read"))
+        assertEquals(0, seen.size); assertEquals(0, done.size)
     }
 
     @Test(timeout = 5000) fun `hostile contents can't hang or crash the search for secrets`() {

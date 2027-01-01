@@ -23,7 +23,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** The tools that stay on: tower watch, honeypot and planted files. One quiet notification says which. */
@@ -32,7 +34,7 @@ class GuardService : Service() {
     private lateinit var worker: Handler
     private var doors = emptyList<ServerSocket>()
     private val eyes = ArrayList<FileObserver>()
-    private val visitors = Executors.newFixedThreadPool(8)
+    private val visitors = ThreadPoolExecutor(8, 8, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32))
     private val quiet = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val logged = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -93,11 +95,12 @@ class GuardService : Service() {
     }
 
     // ---- honeypot ----
+    /** Opens the ports only while the owner has the honeypot switched on. Visitors from outside the local network get nothing. */
     private fun doors(on: Set<String>) {
         if ("honey" !in on) { doors.forEach { runCatching { it.close() } }; doors = emptyList(); listening = emptyList(); return }
         if (doors.isNotEmpty()) return
         doors = BAIT.mapNotNull { (port, hello) ->
-            runCatching { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port), 8) } }.getOrNull()?.also { s ->
+            runCatching { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port), 8) /* nosemgrep: kotlin-open-port */ } }.getOrNull()?.also { s ->
                 thread(name = "honey$port", isDaemon = true) { while (!s.isClosed) { val v = try { s.accept() } catch (_: Exception) { break }; runCatching { visitors.execute { visit(v, port, hello) } }.onFailure { v.close() } } }
             }
         }
@@ -122,6 +125,8 @@ class GuardService : Service() {
         val day = store.one("SELECT COUNT(*) AS n FROM visit WHERE tool = 'honey' AND at > ?", now - 86_400_000)?.get("n") as Long
         // A scanner in a loop must not fill the phone.
         if (day >= 2000) return@use
+        val lately = store.one("SELECT COUNT(*) AS n FROM visit WHERE tool = 'honey' AND who = ? AND at > ?", from.hostAddress, now - 60_000)?.get("n") as Long
+        if (lately >= 6) return@use
         store.put("visit", "at" to now, "tool" to "honey", "who" to from.hostAddress, "what" to port, "said" to said.filter { c -> c in ' '..'~' || c == '\n' }.take(600))
         val n = day + 1
         if (now - (logged.put("${from.hostAddress}", now) ?: 0) < 60_000) { Live.tell("runs"); return@use }

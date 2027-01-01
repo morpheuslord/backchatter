@@ -52,6 +52,8 @@ class Interceptor(
     /** Asked for every connection, so no caller can send a bank or health app through here. */
     private val may: (uid: Int) -> Boolean,
     private val trust: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
+    /** Sites that stay closed in any app, such as a bank opened in a browser. */
+    private val never: (host: String) -> Boolean = { false },
     private val dial: (InetSocketAddress) -> Socket = { Socket().apply { connect(it, 15_000) } },
 ) {
     private class Origin(val uid: Int, val address: InetSocketAddress, val host: String?)
@@ -70,7 +72,7 @@ class Interceptor(
 
     init { thread(name = "interceptor", isDaemon = true) { while (!listener.isClosed) { val s = try { listener.accept() } catch (_: IOException) { break }; pool.execute { serve(s) } } } }
 
-    fun wants(uid: Int, port: Int, host: String?, ip: String) = may(uid) && (port in TLS || port in PLAIN) && "$uid ${host ?: ip}" !in skip && "$uid $ip" !in skip
+    fun wants(uid: Int, port: Int, host: String?, ip: String) = may(uid) && (host == null || !never(host)) && (port in TLS || port in PLAIN) && "$uid ${host ?: ip}" !in skip && "$uid $ip" !in skip
     /** Says where the connection that will come from [localPort] was really going. */
     fun expect(localPort: Int, uid: Int, to: InetSocketAddress, host: String?) { origins[localPort] = Origin(uid, to, host) }
 
@@ -103,6 +105,8 @@ class Interceptor(
                     return
                 }
                 client = s
+                // The name can turn up only here. Nothing was read yet, and the next connection passes untouched.
+                if (never(host)) { skip += "${o.uid} $host"; if (o.host == null) skip += "${o.uid} ${o.address.address.hostAddress}"; sink.refused(o.uid, host, "Bank, payment, password and health sites are never read"); return }
             }
             val up = dial(o.address)
             open += up
