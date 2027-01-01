@@ -79,9 +79,12 @@ Name a part to run only that one, such as `security/scan.sh secrets`. The parts 
 | Firmware | The firmware changes | Tests in the simulator, then a build for both chips |
 | Security | Every push, and Mondays | See [Security](security.md#what-github-checks) |
 | Docs | The docs change | Builds this site. A release also publishes it |
+| Release server | A release is published | Builds the containers for Intel and ARM, starts them once, then publishes them on ghcr.io |
 | Release app | A release is published | Builds the signed APK and adds it to the release |
 
 Name release tags like `v1.0.0`. The release build needs two repository secrets: `ANDROID_KEYSTORE_BASE64`, the signing key file as Base64, and `ANDROID_KEYSTORE_PASSWORD`.
+
+GitHub keeps new container packages private. After the first release, set each `backchatter-` package to public once, in its package settings. Otherwise `docker compose` can't download them without signing in.
 
 ## Docs
 

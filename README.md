@@ -16,7 +16,7 @@ Backchatter is an Android app that records which servers every app on your phone
 **[Install](docs/app/index.md)** &nbsp; **[First capture](docs/app/captures.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
 
 > [!NOTE]
-> Version 1.0.0 is being tested and isn't released yet. The pictures below show the design with sample data. [Status](docs/status.md) lists what is built, what is tested and what has never touched real hardware.
+> Version 1.0.0 is being tested and isn't released yet. The four phone pictures show the design with sample data. [Status](docs/status.md) lists what is built, what is tested and what has never touched real hardware.
 
 <table><tr>
 <td width="25%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/app/today-dark.webp"><img src="docs/assets/shots/app/today-light.webp" alt="Home screen with live network activity and the busiest apps"></picture><br><b>Who is talking</b><br>Live traffic and the busiest apps</td>
@@ -42,6 +42,10 @@ It records through Android's VPN slot, on the phone itself. Your traffic still g
 | **[Add-on board](docs/board/index.md)** | Captures 2.4 GHz Wi-Fi and Zigbee, tests whether a computer blocks unknown USB devices | An ESP32-P4-NANO |
 
 You only need the app. It works without the other two.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/server/towers-dark.webp"><img src="docs/assets/shots/server/towers-light.webp" alt="The server's tower map: a route with cell towers, one marked with an alert" width="100%"></picture>
+
+The server's tower map, with made-up data. The red tower dropped the phone to 2G.
 
 ## Where your data goes
 

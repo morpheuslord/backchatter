@@ -26,12 +26,13 @@ What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released
 
 | Feature | State |
 |---|---|
-| Receiving, cleaning, search, sign-in, AI analysis, backups | <span class="is-wait">Written.</span> Tested against real Postgres and Redis |
-| Web interface | <span class="is-wait">Written, being tested</span> |
-| Containers with Docker Compose | <span class="is-wait">Start and run, being tested</span> |
-| Backup and restore, Cloudflare Tunnel | <span class="is-wait">Written, not tried on a running server</span> |
+| Receiving, cleaning, search, sign-in, web interface | <span class="is-ok">Tested in running containers</span> with made-up data |
+| Backup and restore | <span class="is-ok">Tested in running containers</span> |
+| Access check for the tunnel | <span class="is-ok">Tested.</span> A real Cloudflare Tunnel hasn't been tried |
+| AI analysis | <span class="is-wait">Written.</span> Not tried with a real Ollama or a cloud key |
+| Street maps and satellite orbits | <span class="is-wait">Written.</span> Their downloads haven't been tried |
 | USB NFC reader | <span class="is-wait">Tested with a simulated tag only</span> |
-| A real phone paired with it | <span class="is-no">Not tried</span> |
+| A real phone paired with it, ARM machines | <span class="is-no">Not tried</span> |
 
 ## Board
 

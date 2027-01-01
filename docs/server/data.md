@@ -12,6 +12,10 @@ The phone cleans first. The server checks again.
 | Card numbers, except the last four digits | Yes |
 | Places older than 30 days are rounded to about 100 m | Yes. Off at first |
 
+<div class="shots screen">
+<figure><img class="in-light" src="../../assets/shots/server/cleaning-light.webp" alt="Cleaning page with its switches and a text before and after cleaning" width="1600" height="1000" loading="lazy"><img class="in-dark" src="../../assets/shots/server/cleaning-dark.webp" alt="Cleaning page with its switches and a text before and after cleaning" width="1600" height="1000" loading="lazy"><figcaption>Under Cleaning you can paste a text and see what would be removed</figcaption></figure>
+</div>
+
 Bluetooth sightings never leave the phone.
 
 ## How long it keeps things
@@ -26,21 +30,19 @@ You can change each period. Cleaning runs every night at 02:30. Records you put 
 
 ## Backups
 
-!!! warning "Not tried on a running server yet"
-
-    Test a restore before you rely on this.
-
 Run `scripts/backup-key.sh`. It makes a key pair, shows you the private half once, and puts the public half in `.env`. Then run `docker compose up -d`.
 
-Every night at 03:00 the server writes the database and its own keys to one file, encrypted to your age key. Backups older than 30 days are deleted.
+Every night at 03:00 the server writes the database and its own keys to one file, encrypted to your age key. Radio recordings and other files go into `backups/files`, each encrypted once. Backups older than 30 days are deleted.
 
 Keep the private half off the server. Without it, nobody can open a backup, including you.
 
-Backups land in `server/backups`, on the same machine. Copy that folder elsewhere.
+Backups land in the `backups` folder next to `compose.yaml`, on the same machine. Copy that folder elsewhere.
 
 ## Restore
 
-This replaces the database, keys and files now on the server. `key.txt` holds the private half of the key.
+This was tested on running containers: back up, delete everything, restore. Still, try it once with your own key before you need it.
+
+A restore replaces the database, keys and files now on the server. `key.txt` holds the private half of the key.
 
 ```sh
 scripts/restore.sh backups/backchatter-2027-01-01_0300.tar.age key.txt
