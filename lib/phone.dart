@@ -20,13 +20,24 @@ class Phone extends ChangeNotifier {
   static Future<List<Rec>> rows(String what, [Object? args]) async => [for (final r in await ask<List>(what, args) ?? const []) Rec.from(r as Map)];
   static Future<Rec?> row(String what, [Object? args]) async { final r = await ask<Map>(what, args); return r == null ? null : Rec.from(r); }
 
-  bool ready = false, on = false, vpn = false, usage = false, battery = false;
+  bool locked = false, lock = false, secure = false, ready = false, on = false, vpn = false, usage = false, battery = false;
+  /// Why the phone side couldn't answer, if it couldn't.
+  String? broken;
   Capture? running;
   List<App> apps = const [];
   Map<String, App> byPkg = const {};
   List<Capture> captures = const [];
   final minute = ValueNotifier<List<(int, int)>>(const []);
   Map<String, String> prefs = {};
+  Reading? reading;
+  Rec ca = const {};
+  int requests = 0;
+  Map<String, Rec> rules = const {};
+  /// Bumped when the named list has something new: http, held, run, tag.
+  final news = <String, ValueNotifier<int>>{};
+  ValueNotifier<int> about(String what) => news[what] ??= ValueNotifier(0);
+  /// Progress of a tool that is running, straight from the phone.
+  final said = StreamController<Rec>.broadcast();
   StreamSubscription? _sub;
   int _beat = 0;
 
@@ -34,22 +45,43 @@ class Phone extends ChangeNotifier {
     prefs = {...?(await ask<Map>('prefs'))?.cast<String, String>()};
     _sub ??= _live.receiveBroadcastStream().listen((e) {
       final m = e as Map;
+      if (locked) return;
       if (m['changed'] == true) { refresh(); return; }
+      if (m['new'] is String) { said.add(Rec.from(m)); about(m['new'] as String).value++; return; }
       if (m['up'] is! int) return;
       minute.value = [...minute.value.skip(minute.value.length >= 60 ? 1 : 0), (m['down'] as int, m['up'] as int)];
       if (++_beat % 10 == 0) loadApps();
     });
-    await glance();
-    // Android ended the service, by an update or a forced stop. Pick the recording up where it was.
-    if (running != null && !on && vpn) await order('ON');
-    await refresh();
+    ask('trackers', trackerNames);
+    await wake();
   }
+
+  /// On opening, and on every return to the app.
+  Future<void> wake() async {
+    locked = await ask<bool>('locked') ?? false;
+    try {
+      broken = null;
+      if (!locked) {
+        await glance();
+        // Android ended the service, by an update or a forced stop. Pick the recording up where it was.
+        if (running != null && !on && vpn) await order('ON');
+        return await refresh();
+      }
+    } on PlatformException catch (e) { broken = e.message ?? e.code; }
+    notifyListeners();
+  }
+
+  Future<void> unlock() async { if (await ask<bool>('unlock') == true) { locked = false; notifyListeners(); await refresh(); } }
 
   /// Only the switches and the running capture, which is quick.
   Future<void> glance() async {
     final s = await row('status') ?? {};
-    on = s['on'] == true; vpn = s['vpn'] == true; usage = s['usage'] == true; battery = s['battery'] == true;
+    lock = s['lock'] == true; secure = s['secure'] == true; on = s['on'] == true; vpn = s['vpn'] == true; usage = s['usage'] == true; battery = s['battery'] == true;
     running = s['running'] == null ? null : Capture(Rec.from(s['running'] as Map));
+    reading = s['reading'] == null ? null : Reading(Rec.from(s['reading'] as Map));
+    ca = Rec.from(s['ca'] as Map? ?? const {});
+    requests = s['requests'] as int? ?? 0;
+    rules = {for (final r in await rows('rules')) r['pkg'] as String: r};
     notifyListeners();
   }
 
@@ -82,6 +114,16 @@ class Phone extends ChangeNotifier {
   static final Map<String, Future<Uint8List?>> _icons = {};
   static Future<Uint8List?> icon(String pkg) => _icons[pkg] ??= ask<Uint8List>('icon', pkg);
   static void forgetIcons() => _icons.clear();
+}
+
+/// A decryption session that is running.
+class Reading {
+  Reading(this.r);
+  final Rec r;
+  String get pkg => r['pkg'] as String;
+  int get until => r['until'] as int;
+  String? get hold => r['hold'] as String?;
+  bool get answers => r['holdAnswers'] == true;
 }
 
 class App implements Comparable<App> {
@@ -141,6 +183,7 @@ class Conn {
   int get up => r['up'] as int? ?? 0;
   int get down => r['down'] as int? ?? 0;
   bool get failed => r['failed'] == 1;
+  bool get blocked => r['blocked'] == 1;
   String? get track => tracker(host);
 
   /// A guess from the port, which is all an encrypted connection shows.

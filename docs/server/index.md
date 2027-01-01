@@ -2,9 +2,9 @@
 
 The phone forgets connections after 7 days. The server keeps the long history, draws it on maps, and lets you search and compare. You run it, on a machine at home.
 
-!!! warning "Not ready to install"
+!!! warning "The app can't send to it yet"
 
-    The code is in `server/`. Its container setup isn't published yet, and the app can't send to it yet.
+    You can [install the server](install.md) and sign in, but no phone has been paired with it so far.
 
 ## What it does
 

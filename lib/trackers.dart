@@ -73,6 +73,8 @@ const _known = {
 
 final Map<String, String> _of = {for (final e in _known.entries) for (final d in e.value) d: e.key};
 
+List<String> get trackerNames => _of.keys.toList();
+
 /// The tracking company behind a server name, or null.
 String? tracker(String? host) {
   if (host == null) return null;
