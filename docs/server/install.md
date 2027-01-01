@@ -2,17 +2,17 @@
 
 You need a Linux machine that stays on, Docker with Compose, and a domain name you control.
 
-!!! warning "Still being tested"
+!!! note "No release yet"
 
-    These steps match the files on `main`, and all services start with them. Backup, restore and Cloudflare Tunnel have not been tried on a running server yet.
+    Until version 1.0.0 is published, build the server yourself, as described under [Before the first release](#before-the-first-release). It hasn't been run on ARM machines or behind a real Cloudflare Tunnel yet.
 
 ## On your network
 
-1. Get the files and create the secrets:
+1. Download `backchatter-server-<version>.tar.gz` from the [releases page](https://github.com/morpheuslord/backchatter/releases), unpack it and create the secrets:
 
     ```sh
-    git clone https://github.com/morpheuslord/backchatter
-    cd backchatter/server
+    tar -xzf backchatter-server-1.0.0.tar.gz
+    cd backchatter-server
     scripts/setup.sh
     ```
 
@@ -30,10 +30,8 @@ You need a Linux machine that stays on, Docker with Compose, and a domain name y
 5. Start it:
 
     ```sh
-    docker compose up -d --build
+    docker compose up -d
     ```
-
-    The first start builds everything and takes a while. From version 1.0.0 on, leave out `--build` and set `VERSION=1.0.0` in `.env` to use the published containers.
 
 6. Read the setup code, open `https://` and your domain, and [create your passkey](sign-in.md#first-time):
 
@@ -45,6 +43,26 @@ With `CERTIFICATE=internal`, fetch the certificate to install on your devices:
 
 ```sh
 docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .
+```
+
+## Before the first release
+
+Get the files from the repository instead, and build the containers on your machine. The first build takes a while.
+
+```sh
+git clone https://github.com/morpheuslord/backchatter
+cd backchatter/server
+scripts/setup.sh
+```
+
+Follow steps 2 to 4 above, start with `docker compose up -d --build`, then continue with step 6.
+
+## Update
+
+Set `VERSION` in `.env` to the new release, then run:
+
+```sh
+docker compose pull && docker compose up -d
 ```
 
 ## Streets on the map
