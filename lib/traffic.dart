@@ -181,7 +181,7 @@ class _LivePageState extends State<LivePage> {
     final rows = by.entries.toList()..sort((a, b) => b.value.$1 - a.value.$1);
     final most = rows.isEmpty ? 1 : max(1, rows.first.value.$1);
     return Page(title: 'Network activity', refresh: load, children: [
-      ValueListenableBuilder(valueListenable: Phone.it.minute, builder: (_, m, _) => Column(children: [Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Speed(m, big: true)), MinuteFigure(m, height: 120)])),
+      ValueListenableBuilder(valueListenable: Phone.it.minute, builder: (_, m, _) => Column(children: [Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Align(alignment: Alignment.centerLeft, child: Speed(m, big: true))), MinuteFigure(m, height: 120)])),
       if (!Phone.it.on) Note('Watching is off. This is what was seen before.', action: 'Turn on', onAction: () => watch(context)),
       const SizedBox(height: 8),
       Tabs(const [('Apps', null), ('Servers', null), ('Who talks to whom', null), ('Log', null)], tab, (i) { setState(() => tab = i); load(); }),
