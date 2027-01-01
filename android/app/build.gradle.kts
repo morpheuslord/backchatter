@@ -57,7 +57,10 @@ dependencies {
     implementation("androidx.sqlite:sqlite:2.6.2")
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("net.zetetic:sqlcipher-android:4.22.0@aar")
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
 }
