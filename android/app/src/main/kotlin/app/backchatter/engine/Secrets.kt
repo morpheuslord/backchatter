@@ -1,0 +1,55 @@
+package app.backchatter.engine
+
+/** Finds personal data in readable traffic, and hides passwords and session tokens wherever it is shown or sent. */
+object Secrets {
+    class Found(val kind: String, val value: String, val where: String)
+
+    private const val KEYS = "password|passwd|pwd|pass|token|access_token|refresh_token|id_token|secret|client_secret|api_key|apikey|api-key|session|sessionid|session_id|sid|auth|otp|pin|cvv|card_number|csrf|csrf_token|xsrf"
+    private val HEADER = Regex("(?im)^((?:proxy-)?authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-access-token)(:[ \\t]*)([^\\r\\n]+)")
+    private val JSON = Regex("(?i)(\"(?:$KEYS)\"\\s*:\\s*\")((?:[^\"\\\\]|\\\\.)+)(\")")
+    private val FORM = Regex("(?i)((?:^|[?&\\s])(?:$KEYS)=)([^&\\s\"']+)", RegexOption.MULTILINE)
+    private val JWT = Regex("eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{4,}")
+    private val HIDDEN = Regex("⟨hidden (\\d+)⟩")
+
+    /** The text with every secret replaced by a numbered note, and the secrets in that order. */
+    fun hide(text: String): Pair<String, List<String>> {
+        val spans = ArrayList<IntRange>()
+        HEADER.findAll(text).forEach { spans += it.groups[3]!!.range }
+        JSON.findAll(text).forEach { spans += it.groups[2]!!.range }
+        FORM.findAll(text).forEach { spans += it.groups[2]!!.range }
+        JWT.findAll(text).forEach { spans += it.range }
+        if (spans.isEmpty()) return text to emptyList()
+        spans.sortBy { it.first }
+        val kept = ArrayList<String>()
+        val out = StringBuilder()
+        var at = 0
+        for (s in spans) {
+            if (s.first < at) continue
+            out.append(text, at, s.first).append("⟨hidden ${kept.size + 1}⟩")
+            kept += text.substring(s)
+            at = s.last + 1
+        }
+        return out.append(text, at, text.length).toString() to kept
+    }
+
+    /** Puts the secrets back before the text is sent. */
+    fun restore(text: String, kept: List<String>) = HIDDEN.replace(text) { m -> kept.getOrNull(m.groupValues[1].toInt() - 1) ?: m.value }
+
+    private val MAIL = Regex("[A-Za-z0-9._+-]{1,64}(?:@|%40)[A-Za-z0-9-]{1,60}(?:\\.[A-Za-z0-9-]{2,24}){1,4}")
+    private val PLACE = Regex("(?i)\"?(?:lat|latitude|geo_lat)\"?\\s*[=:]\\s*\"?(-?\\d{1,2}\\.\\d{3,})\"?[^0-9-]{1,40}?(?:lon|lng|long|longitude|geo_lon)\"?\\s*[=:]\\s*\"?(-?\\d{1,3}\\.\\d{3,})")
+    private val ADS = Regex("(?i)\"?(?:gaid|aaid|adid|ad_id|advertising_id|advertisingid|idfa|rdid|google_aid|gps_adid|ifa)\"?\\s*[=:]\\s*\"?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})")
+    private val DEVICE = Regex("(?i)\"?(?:android_id|device_id|deviceid|udid|imei|serial|install_id|installation_id)\"?\\s*[=:]\\s*\"?([0-9a-zA-Z-]{8,64})")
+    private val PHONE = Regex("(?i)\"?(?:phone|mobile|msisdn|phone_number|phonenumber|tel)\"?\\s*[=:]\\s*\"?((?:\\+|%2B)?\\d[\\d -]{7,15}\\d)")
+    private val WIFI = Regex("(?i)\"?(?:ssid|bssid|wifi_name)\"?\\s*[=:]\\s*\"?([^\"&,}]{2,40})")
+    private val MODEL = Regex("(?i)\"?(?:device_model|devicemodel|hw_model|model_name)\"?\\s*[=:]\\s*\"?([^\"&,}]{2,40})")
+
+    fun personal(text: String, where: String): List<Found> = buildList {
+        MAIL.findAll(text).forEach { m -> if (!m.value.endsWith(".png") && !m.value.endsWith(".js")) add(Found("Email address", m.value.replace("%40", "@"), where)) }
+        PLACE.findAll(text).forEach { add(Found("Location", it.groupValues[1] + ", " + it.groupValues[2], where)) }
+        ADS.findAll(text).forEach { add(Found("Advertising ID", it.groupValues[1], where)) }
+        DEVICE.findAll(text).forEach { add(Found("Device ID", it.groupValues[1], where)) }
+        PHONE.findAll(text).forEach { add(Found("Phone number", it.groupValues[1].replace("%2B", "+"), where)) }
+        WIFI.findAll(text).forEach { add(Found("Wi-Fi name", it.groupValues[1], where)) }
+        MODEL.findAll(text).forEach { add(Found("Phone model", it.groupValues[1], where)) }
+    }.distinctBy { it.kind to it.value }.take(40)
+}
