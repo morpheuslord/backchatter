@@ -390,6 +390,7 @@ class PacketsTest {
     @Test fun `answers left over from one run don't confirm the next`() {
         for (i in 0 until 20) pk.submit(grab(1, "f", "h", i * 2_000_000L))
         for (i in 20 until 40) pk.submit(Grab(later, 1, "g", "com.x", "h", i * 2_000_000L, 40, ByteArray(40)))
+        while (pk.batch(later) > 0) Unit // numbered already, as after a broken connection
         val server = Batching(); pass(pk, server)
         assertEquals(20, server.kept[run]!!.size)
         assertEquals("nothing of the second run was deleted unsent", 20, server.kept[later]!!.size)

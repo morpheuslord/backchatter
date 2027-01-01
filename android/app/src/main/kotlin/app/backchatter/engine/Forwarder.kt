@@ -54,6 +54,25 @@ interface Policy {
 }
 
 /**
+ * The tunnel's name servers are fixed when it opens, but the phone moves on: a router's own name server at 192.168.1.1
+ * can't be reached over mobile data, and then no other app finds any name. So what apps ask of a name server the tunnel
+ * was opened with goes to one the phone's network has now. The answer still comes from the address the app asked.
+ */
+class Resolvers(private val given: List<InetAddress>) {
+    @Volatile private var now: List<InetAddress> = emptyList()
+
+    /** The network the phone uses now has these. None known leaves things as they are. */
+    fun use(servers: List<InetAddress>) { now = servers.sortedBy { it.isLinkLocalAddress } }
+
+    fun reach(to: InetSocketAddress): InetSocketAddress {
+        val a = now
+        if (a.isEmpty() || to.port != 53 && to.port != 853 || to.address in a) return to
+        val i = given.indexOf(to.address)
+        return if (i < 0) to else InetSocketAddress(a[i % a.size], to.port)
+    }
+}
+
+/**
  * Carries the phone's traffic between the VPN tunnel and ordinary sockets, and notes who talks to whom.
  * It never changes or reads past the first packet of a connection.
  *
@@ -69,6 +88,8 @@ class Forwarder(
     private val mtu: Int = 1500,
     /** Told of each packet an app sends, on the thread of [run], once its connection exists and before any answer to it. */
     private val sent: (ByteArray) -> Unit = {},
+    /** Where a packet for this address really goes. Only name servers move, see [Resolvers]. */
+    private val reach: (InetSocketAddress) -> InetSocketAddress = { it },
 ) {
     private data class Key(val protocol: Int, val local: InetSocketAddress, val remote: InetSocketAddress)
 
@@ -188,7 +209,7 @@ class Forwarder(
                 if (dns || route() !is Policy.Go.Block) {
                     protect(channel)
                     channel.configureBlocking(false)
-                    channel.connect(key.remote)
+                    channel.connect(reach(key.remote))
                     channel.register(selector, SelectionKey.OP_READ, this)
                 }
             } catch (e: Exception) { channel.close(); throw e }
@@ -270,7 +291,7 @@ class Forwarder(
                 protect(channel)
                 channel.configureBlocking(false)
                 if (go is Policy.Go.Via) { channel.bind(InetSocketAddress(go.to.address, 0)); go.from(channel.socket().localPort) }
-                channel.connect(if (go is Policy.Go.Via) go.to else key.remote)
+                channel.connect(if (go is Policy.Go.Via) go.to else reach(key.remote))
                 selection = channel.register(selector, SelectionKey.OP_CONNECT, this)
             } catch (e: Exception) { channel.close(); throw e }
             tcp[key] = this
