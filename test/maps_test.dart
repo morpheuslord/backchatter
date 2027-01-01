@@ -69,6 +69,55 @@ void main() {
     expect(guess([at(0, 0, -50)], need: 1, floor: 60)!.off, 60);
   });
 
+  test('the frequency of a Wi-Fi channel', () {
+    expect(freqMhz('2.4 GHz', 6), 2437);
+    expect(freqMhz('2.4 GHz', 14), 2484);
+    expect(freqMhz('5 GHz', 36), 5180);
+    expect(freqMhz('6 GHz', 1), 5955);
+    // Without a band the channel number gives it away.
+    expect(freqMhz(null, 6), 2437);
+    expect(freqMhz(null, 36), 5180);
+  });
+
+  test('rough distance from Wi-Fi strength', () {
+    // At the one-metre mark on 2.4 GHz the guess is about a metre.
+    expect(rssiMetres(-40, band: '2.4 GHz', channel: 6), closeTo(1, .05));
+    // Ten metres, then about thirty, as it fades.
+    expect(rssiMetres(-70, band: '2.4 GHz', channel: 6), closeTo(10, .2));
+    expect(rssiMetres(-85, band: '2.4 GHz', channel: 6), closeTo(31.6, 1));
+    // The same strength on 5 GHz means it's nearer, because 5 GHz fades faster.
+    expect(rssiMetres(-70, band: '5 GHz', channel: 36), lessThan(rssiMetres(-70, band: '2.4 GHz', channel: 6)));
+    // Never a silly number: clamped close up, and large but bounded far off.
+    expect(rssiMetres(-5, band: '2.4 GHz', channel: 6), 0.5);
+    expect(rssiMetres(-130, band: '2.4 GHz', channel: 6), closeTo(1000, 30));
+    expect(rssiMetres(-200, band: '2.4 GHz', channel: 6), 5000);
+  });
+
+  test('rough distance from timing advance', () {
+    expect(taMetres(0, '4G'), 0);
+    expect(taMetres(1, '4G'), closeTo(78.125, .001));
+    expect(taMetres(10, '4G'), closeTo(781.25, .01));
+    expect(taMetres(1, '2G'), closeTo(553.5, .01));
+    // 3G and 5G don't give it, and a missing or bad value is nothing.
+    expect(taMetres(5, '3G'), isNull);
+    expect(taMetres(null, '4G'), isNull);
+    expect(taMetres(-1, '4G'), isNull);
+  });
+
+  test('a network is placed only after a walk, not from one spot', () {
+    Range at(double north, double east, double dist, int level) =>
+        (lat: 10 + north / 111195, lon: 20 + east / (111195 * cos(10 * pi / 180)), dist: dist, level: level);
+    // Three spots around it, each with the right distance: found in the middle.
+    final found = walk([at(100, 0, 100, -70), at(0, 100, 100, -70), at(-100, 0, 100, -70)])!;
+    expect(metres(found.lat, found.lon, 10, 20), lessThan(20));
+    expect(found.off, lessThan(60));
+    // Too few spots, or standing on one spot, places nothing.
+    expect(walk([at(100, 0, 100, -70), at(0, 100, 100, -70)]), isNull);
+    expect(walk([at(0, 0, 80, -70), at(5, 5, 80, -70), at(-5, 5, 80, -70)]), isNull);
+    // Spots in a straight line can't say which side the transmitter is on.
+    expect(walk([at(-100, 0, 128.06, -70), at(0, 0, 80, -70), at(100, 0, 128.06, -70)]), isNull);
+  });
+
   group('the map', () {
     final asked = <String>[];
     final tower = {'gen': '4G', 'own': true, 'mcc': '001', 'mnc': '01', 'area': 12, 'cell': 39007, 'operator': 'A test operator with a long name', 'level': -80};
@@ -117,6 +166,30 @@ void main() {
       expect(t.getTopLeft(find.byType(StreetMap)).dy, 0);
       await t.dragFrom(const Offset(160, 700), const Offset(0, -200)); await settle(t);
       expect(t.getTopLeft(find.byType(StreetMap)).dy, lessThan(0));
+    });
+
+    testWidgets('the Wi-Fi map shows distances from one spot and a walk to place them', (t) async {
+      final nets = [
+        {'bssid': 'aa:aa:aa:aa:aa:aa', 'ssid': 'Walked', 'level': -70, 'band': '2.4 GHz', 'channel': 6, 'using': false},
+        {'bssid': 'bb:bb:bb:bb:bb:bb', 'ssid': 'OneSpot', 'level': -92, 'band': '5 GHz', 'channel': 36, 'using': true},
+      ];
+      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger.setMockMethodCallHandler(Phone.api, (m) async => switch (m.method) {
+        'seen' when m.arguments == 'wifi' => [for (final n in nets) {'key': n['bssid'], 'first': 1, 'last': 2, 'n': 3, 'data': jsonEncode({'ssid': n['ssid'], 'channel': n['channel'], 'band': n['band']})}],
+        'map.places' when m.arguments == 'wifi' => [
+          for (final p in const [[1.5009, 2.5], [1.5, 2.5009], [1.4991, 2.5]]) {'key': 'aa:aa:aa:aa:aa:aa', 'at': 1, 'lat': p[0], 'lon': p[1], 'level': -70},
+          {'key': 'bb:bb:bb:bb:bb:bb', 'at': 1, 'lat': 1.5, 'lon': 2.5, 'level': -82},
+        ],
+        'map.here' => {'lat': 1.5, 'lon': 2.5, 'accuracy': 20.0, 'at': 2},
+        _ => const [],
+      });
+      await show(t, PlacesMap('wifi', now: nets, here: const (lat: 1.5, lon: 2.5, off: 20), full: false));
+      expect(find.text('Walk around to place them'), findsOneWidget);
+      expect(find.text('By distance'), findsOneWidget);
+      // The one heard from a single spot shows a rough distance, never an exact point.
+      expect(find.textContaining('about', findRichText: true), findsWidgets);
+      // Tapping it opens its details with the distance and the walk hint.
+      await t.tap(find.text('OneSpot').first); await settle(t);
+      expect(find.textContaining('direction isn’t known', findRichText: true), findsOneWidget);
     });
 
     testWidgets('the globe fits a narrow screen with large text', (t) async {

@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
@@ -19,6 +20,10 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
+import android.net.wifi.rtt.RangingRequest
+import android.net.wifi.rtt.RangingResult
+import android.net.wifi.rtt.RangingResultCallback
+import android.net.wifi.rtt.WifiRttManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -88,6 +93,27 @@ object Radio {
         return out
     }
 
+    /**
+     * Measured distance in metres to access points that support Wi-Fi RTT (802.11mc), by bssid. The phone times a
+     * round trip to each. Only those that answer come back. Empty where the phone or the access point can't do it.
+     */
+    private fun range(rtt: WifiRttManager, aps: List<android.net.wifi.ScanResult>): Map<String, Double> {
+        if (aps.isEmpty() || !rtt.isAvailable) return emptyMap()
+        val out = HashMap<String, Double>()
+        val done = CountDownLatch(1)
+        runCatching {
+            rtt.startRanging(RangingRequest.Builder().apply { aps.take(RangingRequest.getMaxPeers()).forEach { addAccessPoint(it) } }.build(), { it.run() }, object : RangingResultCallback() {
+                override fun onRangingFailure(code: Int) { done.countDown() }
+                override fun onRangingResults(results: List<RangingResult>) {
+                    for (r in results) if (r.status == RangingResult.STATUS_SUCCESS && r.distanceMm in 1..500_000) out[r.macAddress.toString()] = r.distanceMm / 1000.0
+                    done.countDown()
+                }
+            })
+            done.await(3, TimeUnit.SECONDS)
+        }
+        return out
+    }
+
     /** Shows what Android still knows at once, then asks for a new scan as often as Android allows, until stopped. */
     fun wifi(c: Context, store: Store, job: Job): Outcome {
         val wm = c.applicationContext.getSystemService(WifiManager::class.java) ?: throw Cant("This phone has no Wi-Fi")
@@ -106,9 +132,14 @@ object Radio {
         val nets = LinkedHashMap<String, Map<String, Any?>>(); val copies = HashMap<String, String>()
         var scanned = 0L; var placed = 0L
         val spot = Spot(c)
+        // Wi-Fi RTT measures a real distance, but only where the phone has the hardware and the access point answers.
+        val rtt = if (c.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_RTT)) c.applicationContext.getSystemService(WifiRttManager::class.java) else null
+        val ranged = ConcurrentHashMap<String, Double>(); var responders: List<android.net.wifi.ScanResult> = emptyList()
         fun take() {
             val now = System.currentTimeMillis(); val up = SystemClock.elapsedRealtime()
-            @Suppress("DEPRECATION") val l = runCatching { wm.scanResults }.getOrNull().orEmpty().map {
+            @Suppress("DEPRECATION") val raw = runCatching { wm.scanResults }.getOrNull().orEmpty()
+            if (rtt != null) responders = raw.filter { it.is80211mcResponder() }
+            val l = raw.map {
                 mapOf("ssid" to (clean(it.SSID) ?: ""), "bssid" to it.BSSID, "level" to it.level, "channel" to channel(it.frequency), "band" to if (it.frequency < 3000) "2.4 GHz" else if (it.frequency < 5925) "5 GHz" else "6 GHz", "security" to security(it.capabilities ?: ""), "seen" to now - (up - it.timestamp / 1000).coerceAtLeast(0))
             }
             if (l.isEmpty()) return
@@ -121,20 +152,22 @@ object Radio {
             if (again) placed = now
             store.transact { for (n in l) {
                 val key = n["bssid"] as String
-                if (n in first) Tools.saw(store, "wifi", key, now, spot.at, n["level"] as Int, mapOf("ssid" to n["ssid"], "channel" to n["channel"], "security" to n["security"]))
+                if (n in first) Tools.saw(store, "wifi", key, now, spot.at, n["level"] as Int, mapOf("ssid" to n["ssid"], "channel" to n["channel"], "band" to n["band"], "security" to n["security"]))
                 else if (again && scanned - (n["seen"] as Long) < 10_000) Tools.place(store, "wifi", key, now, spot.at, n["level"] as Int)
             } }
             nets.values.filter { it["bssid"] in copies }.forEach { job.find(store, Finding("wifi:${it["bssid"]}", "stop", "A copy of ${it["ssid"]} without protection", "${copies[it["bssid"]]}. This one, ${it["bssid"]}, is ${(it["security"] as String).lowercase()}.", "Stay on mobile data here, and don’t join ${it["ssid"]}.")) }
         }
         fun gone(n: Map<String, Any?>) = scanned - (n["seen"] as Long) > 10_000
-        fun list() = nets.values.map { n -> val mine = n["bssid"] == using; n + mapOf("using" to mine, "copy" to copies[n["bssid"]], "gone" to (!mine && gone(n))) + if (mine && strength in -126..-1) mapOf("level" to strength) else emptyMap() }.sortedByDescending { it["level"] as Int }
+        fun list() = nets.values.map { n -> val mine = n["bssid"] == using; n + mapOf("using" to mine, "copy" to copies[n["bssid"]], "gone" to (!mine && gone(n))) + (ranged[n["bssid"]]?.let { mapOf("rtt" to it) } ?: emptyMap()) + if (mine && strength in -126..-1) mapOf("level" to strength) else emptyMap() }.sortedByDescending { it["level"] as Int }
         c.registerReceiver(r, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
         try {
             runCatching { cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), link) }
             take()
-            var since = 0L; var hold = 0L; var beat = 0L
+            var since = 0L; var hold = 0L; var beat = 0L; var rangedAt = 0L
             while (job.rest(200)) {
                 val t = SystemClock.elapsedRealtime()
+                // Measure the access points that allow it, now and then, while on the screen. It's slow, so not every round.
+                if (rtt != null && responders.isNotEmpty() && t - rangedAt > 30_000 && !job.away) { rangedAt = t; val m = range(rtt, responders); ranged.clear(); ranged.putAll(m) }
                 val limited = wm.isScanThrottleEnabled
                 // The second scan comes soon, so that a short look is a good one too.
                 fun next() = asks("wifi").let { l -> maxOf(hold, if (limited) Pace.next(l, t, 4, 121_000, if (l.count { t - it < 121_000 } < 2) 10_000 else 30_000) else Pace.next(l, t, 1000, 121_000, 4_000)) }
@@ -307,10 +340,10 @@ object Radio {
         return l.sortedBy { if (it.cellConnectionStatus == CellInfo.CONNECTION_PRIMARY_SERVING) 0 else 1 }.mapNotNull { i ->
             val own = i.isRegistered
             when (i) {
-                is CellInfoLte -> i.cellIdentity.let { mapOf("gen" to "4G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to n(it.ci)?.toLong(), "code" to n(it.pci), "channel" to n(it.earfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm)) }
+                is CellInfoLte -> i.cellIdentity.let { mapOf("gen" to "4G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to n(it.ci)?.toLong(), "code" to n(it.pci), "channel" to n(it.earfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm), "ta" to n(i.cellSignalStrength.timingAdvance)) }
                 is CellInfoNr -> (i.cellIdentity as CellIdentityNr).let { mapOf("gen" to "5G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to it.nci.takeIf { x -> x != CellInfo.UNAVAILABLE_LONG }, "code" to n(it.pci), "channel" to n(it.nrarfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm((i.cellSignalStrength as CellSignalStrengthNr).dbm)) }
                 is CellInfoWcdma -> i.cellIdentity.let { mapOf("gen" to "3G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.psc), "channel" to n(it.uarfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm)) }
-                is CellInfoGsm -> i.cellIdentity.let { mapOf("gen" to "2G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.bsic), "channel" to n(it.arfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm)) }
+                is CellInfoGsm -> i.cellIdentity.let { mapOf("gen" to "2G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.bsic), "channel" to n(it.arfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm), "ta" to n(i.cellSignalStrength.timingAdvance)) }
                 else -> null
             }
         }
