@@ -79,13 +79,16 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
   }
 
   Future<void> make() async {
-    var may = false;
+    final play = r!['play'] == true;
+    var may = false, force = false;
     final ok = await sheet<bool>(context, 'Make a test copy of ${r!['label']}?', (c) => [StatefulBuilder(builder: (c, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (play) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: Note('Play protects this app, a copy won’t run. It opens Google Play’s licence page instead of the app. There’s no way round this.', state: 'stop')),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Only test apps that are yours, or whose owner agreed, such as in a bug bounty. Nothing is removed yet.', style: sans(14, c: c.t.dim))),
       Line(title: 'I may test this app', rule: false, end: Toggle(may, (v) => set(() => may = v), name: 'I may test this app'), onTap: () => set(() => may = !may)),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(spacing: 8, children: [Btn('Cancel', () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn('Make it', may ? () => Navigator.pop(c, true) : null, wide: true)])),
+      if (play) Line(title: 'Make it anyway, for research', rule: false, end: Toggle(force, (v) => set(() => force = v), name: 'Make it anyway, for research'), onTap: () => set(() => force = !force)),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(spacing: 8, children: [Btn('Cancel', () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn('Make it', may && (!play || force) ? () => Navigator.pop(c, true) : null, wide: true)])),
     ]))]);
-    if (ok == true && mounted) await act('copy.make', {'may': true});
+    if (ok == true && mounted) await act('copy.make', {'may': true, if (play) 'force': true});
   }
 
   Future<void> remove() async {
@@ -265,13 +268,16 @@ class _ClonePageState extends State<ClonePage> with WidgetsBindingObserver {
   }
 
   Future<void> make() async {
-    var may = false;
+    final play = r!['play'] == true;
+    var may = false, force = false;
     final ok = await sheet<bool>(context, 'Clone ${r!['label']} beside the original?', (c) => [StatefulBuilder(builder: (c, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (play) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: Note('Play protects this app, a clone won’t run. It opens Google Play’s licence page instead of the app. There’s no way round this.', state: 'stop')),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Only test apps that are yours, or whose owner agreed, such as in a bug bounty. The original stays as it is. The clone starts with no data.', style: sans(14, c: c.t.dim))),
       Line(title: 'I may test this app', rule: false, end: Toggle(may, (v) => set(() => may = v), name: 'I may test this app'), onTap: () => set(() => may = !may)),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(spacing: 8, children: [Btn('Cancel', () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn('Make it', may ? () => Navigator.pop(c, true) : null, wide: true)])),
+      if (play) Line(title: 'Make it anyway, for research', rule: false, end: Toggle(force, (v) => set(() => force = v), name: 'Make it anyway, for research'), onTap: () => set(() => force = !force)),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(spacing: 8, children: [Btn('Cancel', () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn('Make it', may && (!play || force) ? () => Navigator.pop(c, true) : null, wide: true)])),
     ]))]);
-    if (ok == true && mounted) await act('clone.make', {'may': true});
+    if (ok == true && mounted) await act('clone.make', {'may': true, if (play) 'force': true});
   }
 
   Future<void> browse() async {
