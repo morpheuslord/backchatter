@@ -1,5 +1,6 @@
 package app.backchatter
 
+import app.backchatter.NdefCode.unhex
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -11,6 +12,18 @@ import org.json.JSONObject
 object Tap {
     /** A stable id for the physical tag, the same across taps. A tag that makes up a new ID each time has no stable id. */
     fun id(d: Map<String, Any?>): String? = if (d["uid"] != null && d["random"] != true) Cards.key(d) else null
+
+    /** What of a read goes to the server, in the words of its protocol: bytes in base64, and the facts by their names. */
+    fun out(d: Map<String, Any?>): Map<String, Any?> {
+        val o = Cards.out(d)
+        if (d["private"] == true) return o
+        val facts = (d["facts"] as? List<*>).orEmpty().mapNotNull { f -> (f as? List<*>)?.takeIf { it.size == 2 && it[1] != null }?.let { "${it[0]}" to "${it[1]}" } }.toMap()
+        return (o - "facts" - "ndef") + listOfNotNull(
+            facts.takeIf { it.isNotEmpty() }?.let { "fields" to it },
+            (o["ndef"] as? String)?.let { h -> runCatching { h.unhex() }.getOrNull() }?.let { "ndef" to java.util.Base64.getEncoder().encodeToString(it) },
+            unknown(d)?.let { "unknown" to listOf(it) },
+        )
+    }
 
     /** The understood contents, as json: kind, identity, decoded records, and facts, with what changed since last time. */
     fun fields(d: Map<String, Any?>, prev: Map<String, Any?>?): String {

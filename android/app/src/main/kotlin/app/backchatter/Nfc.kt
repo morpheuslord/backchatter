@@ -198,7 +198,7 @@ object Nfc {
 
     /** Sends the read to the owner's server at the tap. A payment card sends only its kind, never its exchange. */
     private fun emit(c: Context, store: Store, d: Map<String, Any?>, tag: String?, prev: Map<String, Any?>?, now: Long) {
-        val body = Cards.out(d).toMutableMap()
+        val body = Tap.out(d).toMutableMap()
         val labels = ArrayList<String>()
         if (d["locked"] == true) labels += "locked"
         if (d["private"] != true) {
@@ -208,7 +208,6 @@ object Nfc {
             steps?.takeIf { it.isNotEmpty() }?.let { body["steps"] = it }
             if (steps?.any { (it as? Map<*, *>)?.get("ok") == false } == true) labels += "refused"
             Tap.changed(prev, d)?.let { body["changed"] = it }
-            Tap.unknown(d)?.let { body["unknown"] = it }
         }
         Emit.record(c, store, "nfc", "nfc.read", uuid(now), now, body, labels = labels.ifEmpty { null })
     }

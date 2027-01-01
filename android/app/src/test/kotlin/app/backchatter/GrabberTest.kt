@@ -128,4 +128,21 @@ class GrabberTest {
         assertTrue("source is the phone end", Recent.sent(out))
         assertFalse("source is the server", Recent.sent(incoming))
     }
+
+    /** Turning watching off in a burst used to throw away everything that still waited for the database. */
+    @Test fun `packets caught before the stop are all written`() {
+        val kept = AtomicInteger(0)
+        val slow = object : Db {
+            override fun all(sql: String, vararg args: Any?) = emptyList<Map<String, Any?>>()
+            override fun run(sql: String, vararg args: Any?) { if (sql.startsWith("INSERT INTO packet(")) { Thread.sleep(1); kept.incrementAndGet() } }
+            override fun transact(work: () -> Unit) = work()
+        }
+        val g = Grabber("run-1", base, Packets(slow), 10000, null, { salt }, { _, _, _ -> Forwarder.Tapped(123, 10234, "x.example", start) }, { "app.$it" })
+        g.start(); g.on = true
+        repeat(500) { g.packet(v4tcp(), 40, sent = true) }
+        g.stop()
+        val until = System.currentTimeMillis() + 10_000
+        while (kept.get() < 500 && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertEquals(500, kept.get())
+    }
 }
