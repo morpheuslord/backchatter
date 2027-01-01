@@ -67,15 +67,21 @@ class CaptureService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
         // No intent means Android stopped the app and brought it back, or started it as the always-on VPN.
         try {
-            startForeground(NOTICE, notice(), if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0)
+            // The recording was stored before this order came, so its notice can be right from the start.
+            startForeground(NOTICE, notice(if (intent?.action == RECORD) store.running() else capture), if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0)
         } catch (e: RuntimeException) {
             Log.e(TAG, "Android refused the foreground service", e)
             stopSelf()
             return START_NOT_STICKY
         }
         worker.post { command(intent) }
+        worker.removeCallbacks(settle)
+        worker.postDelayed(settle, 2000)
         return START_STICKY
     }
+
+    /** Android shows the notice of [startForeground] in its own time, now and then after the newer one from [command]. */
+    private val settle = Runnable { if (tunnel != null) notices.notify(NOTICE, notice()) }
 
     private fun command(intent: Intent?) {
         when (intent?.action) {
@@ -284,8 +290,7 @@ class CaptureService : VpnService() {
     private fun order(action: String) = PendingIntent.getService(this, action.hashCode(), intent(this, action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private fun button(icon: Int, text: String, go: PendingIntent) = Notification.Action.Builder(Icon.createWithResource(this, icon), text, go).build()
 
-    private fun notice(): Notification {
-        val c = capture
+    private fun notice(c: Map<String, Any?>? = capture): Notification {
         val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notice).setContentIntent(open()).setOngoing(true)
             .setOnlyAlertOnce(true).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).setCategory(Notification.CATEGORY_SERVICE)
         val read = Decrypt.session
