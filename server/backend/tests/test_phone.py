@@ -76,11 +76,10 @@ def test_cleaning_on_arrival(owner, phone):
     assert x["path"].split("mail=")[1].split("&")[0] == y["title"].split(" from")[0]  # same address, same label
 
 
-def test_private_apps_have_no_requests(phone):
-    r = phone.send([rec("http", {"app": "com.paypal.android.p2pmobile", "host": "x.com", "method": "GET"}),
-                    rec("http", {"app": "a.b", "host": "x.com", "method": "GET", "category": "bank"}),
+def test_every_app_is_accepted_but_contents_must_be_sealed(phone):
+    r = phone.send([rec("http", {"app": "com.paypal.android.p2pmobile", "host": "x.com", "method": "GET", "category": "bank"}),
                     rec("http", {"app": "a.b", "host": "x.com", "method": "GET", "req": {"body": "hi"}})]).json()
-    assert r["refused"] == 3
+    assert r["stored"] == 1 and r["refused"] == 1
 
 
 def test_sealed_contents_open_only_when_unlocked(owner, phone):
