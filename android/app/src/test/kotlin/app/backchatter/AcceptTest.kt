@@ -1,6 +1,7 @@
 package app.backchatter
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -25,15 +26,24 @@ class AcceptTest {
         Accept.decide("no", "x", listOf("Built with Flutter, which ignores the certificates you add")).let {
             assertEquals("no", it.bucket); assertTrue(it.reason.contains("Flutter"))
         }
+        // Unity refuses now but a copy may open it: needs copy, with its own reason.
+        Accept.decide("no", "x", emptyList(), unity = true).let { assertEquals("copy", it.bucket); assertEquals(Accept.UNITY, it.reason) }
+        // A hard blocker still wins over Unity.
+        assertEquals("no", Accept.decide("no", "x", listOf("Built with Flutter, which ignores the certificates you add"), unity = true).bucket)
     }
 
     @Test fun nativeBlocks() {
         assertEquals(emptyList<String>(), Accept.blocks(listOf(apk("classes.dex", "res/layout/x.xml"))))
+        // Only Flutter (and native anti-tamper) is a hard blocker.
         assertTrue(Accept.blocks(listOf(apk("lib/arm64-v8a/libflutter.so"))).first().contains("Flutter"))
         assertTrue(Accept.blocks(listOf(apk("lib/arm64-v8a/libpairipcore.so"))).first().contains("signature"))
-        // One reason per kind, even across split files and both React Native libraries.
-        val rn = Accept.blocks(listOf(apk("lib/x/libhermes.so"), apk("lib/x/libreactnativejni.so")))
-        assertEquals(1, rn.size); assertTrue(rn.first().contains("React Native"))
+        // React Native is NOT a blocker: its OkHttp honours the config, so a copy opens it.
+        assertEquals(emptyList<String>(), Accept.blocks(listOf(apk("lib/x/libhermes.so"), apk("lib/x/libreactnativejni.so"))))
+        assertFalse(Accept.unity(listOf(apk("lib/x/libreactnativejni.so"))))
+        // Unity is not a blocker either, but is flagged for a per-app check.
+        assertEquals(emptyList<String>(), Accept.blocks(listOf(apk("lib/arm64-v8a/libil2cpp.so"))))
+        assertTrue(Accept.unity(listOf(apk("lib/arm64-v8a/libil2cpp.so"))))
+        assertFalse(Accept.unity(listOf(apk("lib/arm64-v8a/libflutter.so"))))
         // A file that isn't a zip is skipped, not a crash.
         assertEquals(emptyList<String>(), Accept.blocks(listOf(File.createTempFile("bad", ".apk").apply { writeText("not a zip"); deleteOnExit() })))
     }
