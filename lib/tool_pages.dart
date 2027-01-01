@@ -10,6 +10,7 @@ import 'phone.dart';
 import 'previews.dart';
 import 'shell.dart';
 import 'street.dart' hide metres;
+import 'accept.dart';
 import 'tool_screens.dart';
 import 'tools.dart';
 import 'ui.dart';
@@ -45,6 +46,7 @@ List<Widget> bodyOf(BuildContext context, String id, Rec d) {
     'posture' => postureBody(context, d),
     'integrity' => live ? const [] : proofBody(context, d),
     'calls' => callsBody(context, d, live),
+    'accept' => acceptBody(context, d),
     _ => const [],
   };
 }

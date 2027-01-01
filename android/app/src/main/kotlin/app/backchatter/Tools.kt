@@ -171,6 +171,7 @@ object Tools {
                 "integrity" -> Proof.run(c, job)
                 "calls" -> Calls.run(c, job)
                 "inspect" -> Inspect.run(c, store, job)
+                "accept" -> Accept.scan(c, store, job)
                 else -> throw Cant("Unknown tool")
             }
             return save(store, tool, if (tool in SCANS) Outcome(out.state, out.line, out.data + mapOf("secs" to job.secs, "why" to job.why, "paused" to job.paused), out.findings) else out)
