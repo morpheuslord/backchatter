@@ -100,18 +100,16 @@ object Envelope {
     }
 
     /**
-     * A live answer sent with X-BC-Mac is 64 lowercase hex, a dot, then the JSON as received. Splits at the first dot
-     * and returns the JSON when the MAC is the server's own over those JSON bytes with status 200, else null. An answer
-     * that is only JSON (an error) has no dot here and returns null.
+     * A live answer sent with X-BC-Mac is the answer MAC as base64url (the same encoding as X-BC-Answer), a dot, then
+     * the JSON as received. Splits at the first dot and returns the JSON when the MAC is the server's own over those
+     * JSON bytes with status 200, else null. An answer that is only JSON (an error) begins with `{` and returns null.
      */
     fun openMac(text: String, key: ByteArray, purpose: String, device: String, id: String, time: Long): String? {
         val dot = text.indexOf('.')
-        if (dot != 64) return null
-        val mac = text.substring(0, dot)
-        if (!Regex("[0-9a-f]{64}").matches(mac)) return null
+        if (dot <= 0 || text.startsWith("{")) return null
+        val mac = runCatching { unb64(text.substring(0, dot)) }.getOrNull()?.takeIf { it.size == 32 } ?: return null
         val json = text.substring(dot + 1)
-        val want = hex(answerMac(key, purpose, device, id, time, 200, json.toByteArray()))
-        return if (MessageDigest.isEqual(mac.toByteArray(), want.toByteArray())) json else null
+        return if (MessageDigest.isEqual(mac, answerMac(key, purpose, device, id, time, 200, json.toByteArray()))) json else null
     }
 
     /** A UUIDv7 that is always the same for the same thing, so sending something twice is harmless. */

@@ -46,10 +46,16 @@ class LanAnswerTest {
     @Test fun livesMacSplitsAndVerifies() {
         val key = Envelope.answerKey(seal, server, device)
         val json = "{\"id\":\"$id\",\"stored\":1}"
-        val mac = hex(Envelope.answerMac(key, "live", device, id, time, 200, json.toByteArray()))
+        // The live/packets answer carries the MAC as base64url, the same encoding as the X-BC-Answer header and what the
+        // server sends (server/PROTOCOL.md; tests/test_lan.py). Reading it as hex meant the phone never proved a live
+        // answer: over home it fell back to the domain, and over the domain it re-sent the same records on a reconnect
+        // loop because the "<mac>.<json>" string didn't parse as JSON.
+        val mac = Envelope.b64(Envelope.answerMac(key, "live", device, id, time, 200, json.toByteArray()))
         assertEquals(json, Envelope.openMac("$mac.$json", key, "live", device, id, time))
+        // The old 64-hex form the phone used to expect is rejected now, so it can never disagree with the server again.
+        assertNull(Envelope.openMac("${hex(Envelope.answerMac(key, "live", device, id, time, 200, json.toByteArray()))}.$json", key, "live", device, id, time))
         // A tampered MAC, a tampered body, and a plain-JSON answer (an error) all fail to prove.
-        assertNull(Envelope.openMac("${mac.dropLast(1)}0.$json", key, "live", device, id, time))
+        assertNull(Envelope.openMac("${mac.dropLast(1)}${if (mac.last() == 'A') 'B' else 'A'}.$json", key, "live", device, id, time))
         assertNull(Envelope.openMac("$mac.{\"id\":\"$id\",\"stored\":2}", key, "live", device, id, time))
         assertNull(Envelope.openMac("{\"error\":\"Too large\"}", key, "live", device, id, time))
         assertNull(Envelope.openMac("$mac.$json", key, "packets", device, id, time))  // wrong purpose
