@@ -90,6 +90,7 @@ object Decrypt : Sink {
         check(can.first != "never") { can.second }
         stop(c, "replaced")
         Readable.forget()
+        c.getSharedPreferences("app", Context.MODE_PRIVATE).edit().remove("decryptVerdict").remove("decryptEnd").apply()
         store = Store.of(c)
         val uid = c.packageManager.getPackageUid(pkg, 0)
         val s = Session(pkg, uid, System.currentTimeMillis() + MINUTES * 60_000L, Interceptor(Certificate.ca(c), this, { it == uid && Readable.may(c, uid) }, never = Readable::closed))

@@ -30,9 +30,14 @@ class _StepLogState extends State<StepLog> {
   @override
   void dispose() { news?.cancel(); super.dispose(); }
 
+  bool loading = false, again = false;
   Future<void> load() async {
-    final v = await Phone.rows('steps', {'flow': widget.flow, 'pkg': widget.pkg});
-    if (mounted) setState(() { rows = v; loaded = true; });
+    if (loading) { again = true; return; }
+    loading = true;
+    try {
+      final v = await Phone.rows('steps', {'flow': widget.flow, 'pkg': widget.pkg});
+      if (mounted) setState(() { rows = v; loaded = true; });
+    } finally { loading = false; if (again && mounted) { again = false; load(); } }
   }
 
   Future<void> save() async {

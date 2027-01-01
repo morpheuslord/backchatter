@@ -177,8 +177,7 @@ class MainActivity : FlutterActivity() {
                 "battery" to getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
                 "running" to store.running(), "reading" to Decrypt.session?.let { mapOf("pkg" to it.pkg, "until" to it.until, "hold" to it.proxy.hold, "holdAnswers" to it.proxy.holdAnswers, "held" to it.proxy.held.size) },
                 "ca" to Certificate.status(this), "ended" to getSharedPreferences("app", MODE_PRIVATE).getString("decryptEnd", null), "requests" to store.one("SELECT COUNT(*) AS n FROM http")?.get("n"),
-                "verdict" to (Decrypt.session?.let { runCatching { Decrypt.verdict(this, store, it.pkg, it.run, it.start) }.getOrNull() }
-                    ?: getSharedPreferences("app", MODE_PRIVATE).getString("decryptVerdict", null)?.let { j -> runCatching { org.json.JSONObject(j).let { o -> o.keys().asSequence().associateWith { k -> o.get(k) } } }.getOrNull() }),
+                "verdict" to getSharedPreferences("app", MODE_PRIVATE).getString("decryptVerdict", null)?.let { j -> runCatching { org.json.JSONObject(j).let { o -> o.keys().asSequence().associateWith { k -> o.get(k) } } }.getOrNull() },
             )
             "apps" -> {
                 apps.refresh()
