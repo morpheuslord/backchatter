@@ -319,6 +319,7 @@ class MainActivity : FlutterActivity() {
             "wipeTools" -> { store.wipeTools(); Street.forget(this); Live.tell("runs"); null }
             "packets" -> Tape.size(this, (call.arguments as Number).toLong())
             "packetsSave" -> Tape.save(this, call.argument<Number>("id")!!.toLong(), call.argument<String>("name") ?: "")
+            "rebuilt" -> Rebuilt.save(this, store, call.argument("pkg"), call.argument<Number>("from")?.toLong(), call.argument<Number>("to")?.toLong(), call.argument<String>("name") ?: "")
             "forget" -> { store.transact { store.forget((call.arguments as Number).toLong()) }; null }
             "checkup" -> { apps.refresh(); Checkup(this, store).run() }
             else -> NOTHING
