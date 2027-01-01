@@ -326,7 +326,7 @@ class _RunPageState extends State<RunPage> {
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(r['result'] as String, style: sans(21, w: 600, c: r['state'] == 'none' || r['state'] == 'ok' ? t.ink : t.state(r['state'] as String))), Text(ago(r['at'] as int), style: sans(13, c: t.dim))]),
           ),
-          if (busy != null) Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: Text([busy['now'] ?? 'Looking', if (busy['n'] != null) '${busy['n']} found'].join(', '), style: sans(15, c: t.dim))),
+          if (busy != null) Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: Text([(busy['now'] ?? 'Looking') as String, if (busy['n'] != null) '${busy['n']} found'].join(', '), style: sans(15, c: t.dim))),
           ...bodyOf(context, tool.id, busy == null ? data : {...busy, 'live': true}),
           for (final f in k.findings) if (busy == null && f['tool'] == tool.id && f['settled'] == null) Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
