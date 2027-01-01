@@ -71,7 +71,7 @@ class Forwarder(
     private data class Key(val protocol: Int, val local: InetSocketAddress, val remote: InetSocketAddress)
 
     /** What a packet capturer needs to tie a whole packet to its flow, read from whatever thread it runs on. */
-    class Tapped(val id: Long, val uid: Int, val host: String?)
+    class Tapped(val id: Long, val uid: Int, val host: String?, val start: Long)
 
     private val selector = Selector.open()
     private val inbox = ArrayBlockingQueue<Packet>(4096)
@@ -87,7 +87,7 @@ class Forwarder(
 
     /** The flow a captured packet belongs to, by its protocol and the phone and server ends, or null if none is open. */
     fun tapped(protocol: Int, local: InetSocketAddress, remote: InetSocketAddress): Tapped? =
-        registry[Key(protocol, local, remote)]?.let { Tapped(it.id, it.uid, it.host) }
+        registry[Key(protocol, local, remote)]?.let { Tapped(it.id, it.uid, it.host, it.start) }
 
     /** Hands over one packet. The array must not be reused by the caller. Returns false if it was dropped. */
     fun offer(data: ByteArray, length: Int): Boolean {

@@ -214,7 +214,7 @@ class Queue(private val db: Db) {
             return rec("flow", "flow:${f["id"]}", at, mapOf(
                 "app" to pkg.ifEmpty { "unknown" }, "version" to version(pkg, at), "host" to host, "ip" to f["ip"], "port" to f["port"], "proto" to if (f["proto"] == 17L) "udp" else "tcp",
                 "out" to f["up"], "in" to f["down"], "ms" to ((f["ended"] as Long) - at).coerceAtLeast(0), "tracker" to host?.let(around.tracker), "browser" to around.browser(pkg),
-                "blocked" to true.takeIf { f["blocked"] == 1L }, "failed" to true.takeIf { f["failed"] == 1L },
+                "blocked" to true.takeIf { f["blocked"] == 1L }, "failed" to true.takeIf { f["failed"] == 1L }, "link" to f["link"],
             ), mapOf("session" to session(at, pkg)))
         }
 
@@ -285,8 +285,15 @@ class Queue(private val db: Db) {
             val d = JSONObject(p["data"] as String); val at = p["at"] as Long
             fun x(k: String) = d.opt(k).takeIf { it != JSONObject.NULL }
             val more = mapOf("place" to place(p["lat"], p["lon"]), "labels" to listOf("location"))
-            return if (id.startsWith("cell")) rec("tower.seen", id, at, mapOf("radio" to (NETS[x("gen")] ?: x("gen")), "mcc" to x("mcc"), "mnc" to x("mnc"), "tac" to x("area"), "cid" to x("cell"), "dbm" to p["level"], "operator" to x("operator"), "band" to x("band"), "channel" to x("channel"), "pci" to x("code")), more)
-            else rec("wifi.seen", id, at, mapOf("ssid" to x("ssid"), "bssid" to p["key"], "channel" to x("channel"), "dbm" to p["level"], "security" to x("security")), more)
+            if (!id.startsWith("cell")) return rec("wifi.seen", id, at, mapOf("ssid" to x("ssid"), "bssid" to p["key"], "channel" to x("channel"), "dbm" to p["level"], "security" to x("security")), more)
+            // The server draws the tower's distance ring from the timing advance and, where the app already looked it up,
+            // BeaconDB's position (kept beside the tower; no network call here). All optional: without them, no ring.
+            val body = HashMap<String, Any?>()
+            body += mapOf("radio" to (NETS[x("gen")] ?: x("gen")), "mcc" to x("mcc"), "mnc" to x("mnc"), "tac" to x("area"), "cid" to x("cell"), "dbm" to p["level"], "operator" to x("operator"), "band" to x("band"), "channel" to x("channel"), "pci" to x("code"), "ta" to x("ta"))
+            (p["key"] as String?)?.let { k -> one("SELECT lat, lon, data FROM seen WHERE kind = 'mast' AND key = ?", k)?.takeIf { it["lat"] != null } }?.let { m ->
+                body += mapOf("cell_lat" to m["lat"], "cell_lon" to m["lon"], "cell_m" to runCatching { JSONObject(m["data"] as String).optDouble("radius") }.getOrNull()?.takeIf { it > 0 }, "cell_from" to "BeaconDB")
+            }
+            return rec("tower.seen", id, at, body, more)
         }
 
         private fun sky(r: Map<String, Any?>): List<Pair<String, String>> {

@@ -141,10 +141,18 @@ class Peer(
         return Live(s2, i2, false).also { it.send(emptyList()) }
     }
 
-    /** Opens the packets channel, framed like the live copy but with the purpose "packets". */
+    /**
+     * Opens the packets channel, framed like the live copy but with the purpose "packets". Home first, then proved by an
+     * empty sign-of-life whose MAC must check out, exactly as [live] does once. A home device that takes the connection
+     * but can't prove itself drops to the domain, so it can never hold up the packets or take them over.
+     */
     fun openPackets(): PacketLink {
         val (s, i, home) = upgrade("/ingest/v1/packets", "packets", skipHome = false)
-        return PacketLink(Live(s, i, home))
+        val link = PacketLink(Live(s, i, home))
+        if (!home) return link
+        try { link.beat(); return link } catch (_: Exception) { runCatching { link.close() } }
+        val (s2, i2, _) = upgrade("/ingest/v1/packets", "packets", skipHome = true)
+        return PacketLink(Live(s2, i2, false))
     }
 
     /** What the server already keeps on disk for a run, or 0 when it has none or is too old to answer. */
@@ -164,18 +172,21 @@ class Peer(
         var err: Exception? = null
         for ((k, at) in routes.withIndex()) {
             val home = at === lan; val more = k < routes.lastIndex
-            val s = dial(at, if (home) HOME_CONNECT else 10_000)
+            // The home dial sits inside the try, so that a home address that doesn't answer (any Wi-Fi but home) falls
+            // back to the domain instead of the exception escaping. fetch() already does this.
+            var s: Socket? = null
             try {
-                s.soTimeout = 30_000
+                val sock = dial(at, if (home) HOME_CONNECT else 10_000).also { s = it }
+                sock.soTimeout = 30_000
                 val key = Base64.getEncoder().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
-                s.getOutputStream().write(head("GET", path, at, signed(purpose, UUID.randomUUID().toString(), now(), ByteArray(0)) + listOf("Upgrade" to "websocket", "Connection" to "Upgrade", "Sec-WebSocket-Version" to "13", "Sec-WebSocket-Key" to key, "X-BC-Mac" to "1")))
-                val i = s.getInputStream().buffered()
+                sock.getOutputStream().write(head("GET", path, at, signed(purpose, UUID.randomUUID().toString(), now(), ByteArray(0)) + listOf("Upgrade" to "websocket", "Connection" to "Upgrade", "Sec-WebSocket-Version" to "13", "Sec-WebSocket-Key" to key, "X-BC-Mac" to "1")))
+                val i = sock.getInputStream().buffered()
                 val h = Http.head(i) ?: throw IOException("The server hung up")
                 if (h.status != 101) throw Turned(h.status, "No channel")
                 val want = Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
                 if (h["Sec-WebSocket-Accept"] != want || h["Sec-WebSocket-Extensions"] != null) throw IOException("The server answered with something else")
-                return Triple(s, DataInputStream(i), home)
-            } catch (e: Exception) { runCatching { s.close() }; err = e; if (home && more) continue else throw e }
+                return Triple(sock, DataInputStream(i), home)
+            } catch (e: Exception) { runCatching { s?.close() }; err = e; if (home && more) continue else throw e }
         }
         throw err ?: IOException("The server doesn’t answer")
     }
@@ -258,7 +269,9 @@ class Peer(
         private val sentAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
         override fun have(run: String) = packetsHave(run)
-        override fun send(raw: ByteArray) { val (id, t) = ws.post("packets", raw); sentAt[id] = t }
+        /** An empty envelope as a sign of life, proved like any other answer. Over home a bad MAC throws NotOurs. */
+        fun beat() { send(ByteArray(0)); answer() }
+        override fun send(raw: ByteArray): String { val (id, t) = ws.post("packets", raw); sentAt[id] = t; return id }
         override fun answer(): org.json.JSONObject {
             val raw = ws.raw()
             val dot = raw.indexOf('.')
