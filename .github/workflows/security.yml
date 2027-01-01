@@ -16,7 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: security-${{ github.ref }}-${{ github.event_name }}
+  # Every push gets its own run. GitHub drops a waiting run when a newer one joins its group, and CodeQL then never saw that push's changes.
+  group: security-${{ github.event_name == 'push' && github.sha || github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
