@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'board.dart';
 import 'console.dart';
+import 'live.dart';
 import 'nfc.dart';
 import 'phone.dart';
 import 'previews.dart';
@@ -31,16 +32,16 @@ Widget? pageOf(Tool t) => switch (t.id) {
 List<Widget> bodyOf(BuildContext context, String id, Rec d) {
   final live = d['live'] == true;
   return switch (id) {
-    'wifi' => live ? const [] : [WifiBody(d)],
-    'ble' => bleBody(context, d, live),
-    'cell' => live ? const [] : cellBody(context, d),
+    'wifi' => d['nets'] == null ? const [] : [WifiBody(d)],
+    'ble' => d['devices'] == null ? const [] : [BleBody(d)],
+    'cell' => d['towers'] == null ? const [] : cellBody(context, d),
     'sat' => d['sats'] == null ? const [] : [SkyBody(d, live)],
     'sound' => soundBody(context, d, live),
     'magnet' => magnetBody(context, d, live),
-    'home' => live ? const [] : homeBody(context, d),
-    'posture' => live ? const [] : postureBody(context, d),
+    'home' => recs(d['devices']).isEmpty ? const [] : [HomeBody(d)],
+    'posture' => postureBody(context, d),
     'integrity' => live ? const [] : proofBody(context, d),
-    'calls' => live ? const [] : callsBody(context, d),
+    'calls' => callsBody(context, d, live),
     _ => const [],
   };
 }
@@ -88,30 +89,41 @@ class WifiBody extends StatefulWidget {
   State<WifiBody> createState() => _WifiBodyState();
 }
 
-class _WifiBodyState extends State<WifiBody> {
-  bool? five;
+class _WifiBodyState extends State<WifiBody> with _Rows {
+  String? band;
+  int tab = 0;
+  bool get live => widget.d['live'] == true;
   @override
   Widget build(BuildContext context) {
-    final t = context.t, nets = recs(widget.d['nets']);
-    int band(String b) => nets.where((n) => n['band'] == b).length;
-    final two = band('2.4 GHz'), fives = band('5 GHz'), six = band('6 GHz'), on = five ?? (two == 0 && fives > 0);
-    int rank(Rec n) => n['copy'] != null ? 0 : n['using'] == true ? 1 : 2;
-    nets.sort((a, b) { final r = rank(a) - rank(b); return r != 0 ? r : (b['level'] as num).compareTo(a['level'] as num); });
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (two + fives > 0) ...[
-        Chips({false: '2.4 GHz  $two', true: '5 GHz  $fives'}, on, (v) => setState(() => five = v)),
-        Fig(210, '${on ? fives : two} networks by channel and strength', (c, s, t) => channels(c, Rect.fromLTRB(on ? 0 : s.width * .07, 0, s.width, s.height), nets, t, five: on)),
-        say(context, 'Each hump is a network on its channel. Taller is stronger.${six > 0 ? ' $six more on 6 GHz ${six == 1 ? 'is' : 'are'} only in the list.' : ''}', top: 0),
+    final all = recs(widget.d['nets']), copies = all.where((n) => n['copy'] != null).length, l = tab == 1 ? all.where((n) => n['copy'] != null).toList() : all;
+    final bands = {for (final b in const ['2.4 GHz', '5 GHz', '6 GHz']) b: all.where((n) => n['band'] == b && n['gone'] != true).length}, on = band ?? bands.keys.firstWhere((b) => all.any((n) => n['band'] == b), orElse: () => '2.4 GHz');
+    final rows = arrange(l, 'bssid', (n) => (n['copy'] != null ? 0 : n['using'] == true ? 1 : n['gone'] == true ? 3 : 2, n['level'] as num), hold: false);
+    return hands(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Tabs([('Air', null), ('Copycats', copies == 0 ? null : copies)], tab, (i) => setState(() => tab = i)),
+      if (all.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Chips({for (final e in bands.entries) if (all.any((n) => n['band'] == e.key)) e.key: '${e.key}  ${e.value}'}, on, (v) => setState(() => band = v)),
+        Fig(250, '${bands[on]} networks on $on by channel and strength', (c, s, t) => air(c, s, l, on, t)),
+        say(context, 'Each hump is a network on its channel. Taller is stronger.', top: 0),
       ],
-      if (widget.d['old'] == true) const Note('Android refused a fresh scan, so this is the last one it made. It allows 4 scans in 2 minutes.'),
-      const SizedBox(height: 4),
-      for (final n in nets) Line(
-        icon: n['copy'] != null ? LucideIcons.copy : _open(n) ? LucideIcons.lockOpen : LucideIcons.lock,
-        title: _name(n), sub: n['copy'] as String? ?? '${n['using'] == true ? 'You’re on it. ' : ''}${_guard(n['security'] as String)}, channel ${n['channel']}',
-        lines: n['copy'] == null ? 1 : 2, subColor: n['copy'] != null ? t.stop : _open(n) ? t.wait : null, end: strength(context, n['level'] as num), onTap: () => _show(n),
-      ),
-      if (nets.isEmpty) const Empty(LucideIcons.wifiOff, 'No networks heard', 'Nothing near sends Wi-Fi right now.'),
-    ]);
+      if (!live && widget.d['old'] == true) const Note('Android made no fresh scan in this time, so these are from the last one it made.'),
+      for (final n in rows) _row(n),
+      if (tab == 1 && copies == 0) Empty(LucideIcons.copy, 'No copycats', live ? 'A network without protection that takes the name of a protected one shows up here at once.' : 'No network here took the name of a protected one.')
+      else if (all.isEmpty) Empty(LucideIcons.wifiOff, live ? 'Nothing yet' : 'No networks heard', live ? 'Networks appear here as soon as the first scan answers.' : 'Nothing near sent Wi-Fi.'),
+      if (live && widget.d['limited'] == true) Note('Android allows 4 Wi-Fi scans in 2 minutes. To scan without a break, turn off “Wi-Fi scan throttling” in Developer options.', action: 'Open Developer options', onAction: () async { if (await Phone.ask<bool>('settings', 'android.settings.APPLICATION_DEVELOPMENT_SETTINGS') != true && context.mounted) context.say('First tap the build number 7 times under About phone'); })
+      else if (live && widget.d['limited'] == false) say(context, 'Android’s scan limit is off on this phone, so there’s hardly a break between scans.'),
+      if (rows.isNotEmpty) say(context, live ? 'The network you’re on is measured every second. The others change with each scan, and fade when one misses them.' : 'Names and strengths are from the last time each was heard.', top: 4),
+    ]));
+  }
+
+  Widget _row(Rec n) {
+    final t = context.t, copy = n['copy'] != null, mine = n['using'] == true, gone = n['gone'] == true;
+    Widget line() => Line(
+      lead: Icon(mine ? LucideIcons.wifiHigh : _open(n) ? LucideIcons.lockOpen : LucideIcons.lock, size: 20, color: copy ? t.stop : _open(n) ? t.wait : t.ink), title: _name(n),
+      sub: gone ? 'Last seen ${since(n['seen'] as int)}' : n['copy'] as String? ?? '${mine ? 'You’re on it. ' : ''}${_guard(n['security'] as String)}, channel ${n['channel']}',
+      lines: copy && !gone ? 2 : 1, subColor: gone ? null : copy ? t.stop : _open(n) ? t.wait : null, end: meter(context, n['level'] as num, color: copy ? t.stop : null), onTap: () => _show(n),
+    );
+    return KeyedSubtree(key: ValueKey(n['bssid']), child: faded(gone, gone && live ? Tick((_) => line()) : line()));
   }
 
   static bool _open(Rec n) => n['security'] == 'Open' || n['security'] == 'WEP';
@@ -120,40 +132,93 @@ class _WifiBodyState extends State<WifiBody> {
 
   void _show(Rec n) {
     final seen = Phone.rows('seen', 'wifi');
-    sheet(context, _name(n), (c) => [
+    liveSheet(context, _name(n), n, tool: 'wifi', list: 'nets', key: 'bssid', live: live, build: (c, n) => [
+      if (live && n['using'] == true) Follow(n['level'] as num, Kit.it.beat, '${n['level']} dBm'),
       if (n['copy'] != null) Note('${n['copy']}. A copy can read and change what you send.', state: 'stop'),
-      Facts([('Protection', _guard(n['security'] as String)), ('Strength', '${n['level']} dBm'), ('Channel', '${n['channel']}, ${n['band']}'), ('Address', n['bssid'] as String)]),
+      Facts([('Protection', _guard(n['security'] as String)), ('Strength', '${n['level']} dBm'), ('Channel', '${n['channel']}, ${n['band']}'), ('Address', n['bssid'] as String), ('Last seen', n['seen'] == null ? null : since(n['seen'] as int))]),
       _place(seen, n['bssid'] as String),
     ]);
   }
 }
 
+/// Rows that stay put while numbers change, and while a finger is on them.
+mixin _Rows<T extends StatefulWidget> on State<T> {
+  List<String> order = const [];
+  int until = 0;
+  List<Rec> arrange(List<Rec> l, String key, (int, num) Function(Rec) rank, {required bool hold}) {
+    final by = {for (final r in l) '${r[key]}': r};
+    order = steady(order, {for (final e in by.entries) e.key: rank(e.value)}, held: hold || stamp() < until);
+    return [for (final k in order) by[k]!];
+  }
+  Widget hands(Widget child) => Listener(onPointerDown: (_) => until = stamp() + 60000, onPointerUp: (_) => until = stamp() + 1500, onPointerCancel: (_) => until = stamp() + 1500, child: child);
+}
+
 // ---------- Bluetooth ----------
 
-List<Widget> bleBody(BuildContext context, Rec d, bool live) {
-  final t = context.t, l = recs(d['devices']);
-  if (d['devices'] == null) return const [];
-  int rank(Rec r) => r['follows'] == true ? 0 : r['tag'] == true ? 1 : r['name'] != null ? 2 : r['kind'] != 'Unknown device' ? 3 : 4;
-  l.sort((a, b) { final r = rank(a) - rank(b); return r != 0 ? r : (b['level'] as num).compareTo(a['level'] as num); });
-  String name(Rec r) => (r['name'] as String?)?.trim().isNotEmpty == true ? r['name'] as String : r['kind'] as String;
-  void show(Rec r) { final seen = Phone.rows('seen', 'ble'); sheet(context, name(r), (c) => [
-    if (r['follows'] == true) const Note('It was near you in several places. Look in your bag, coat and car.', state: 'stop')
-    else if (r['tag'] == true) const Note('A tag away from its owner. It may be lost, or someone’s near you. Backchatter warns when it turns up with you in two places.', state: 'wait'),
-    Facts([('Kind', r['kind'] as String), ('Distance', 'About ${r['metres']} m'), ('Strength', '${r['level']} dBm'), ('Places', (r['places'] as int? ?? 0) > 0 ? '${r['places']}' : null), ('With you since', r['since'] == null ? null : when(r['since'] as int)), ('Address', r['key'] as String)]),
-    _place(seen, r['key'] as String),
-    say(c, 'Most devices change their address every few minutes, so that nobody can follow them.'),
-  ]); }
-  return [
-    Fig(190, '${l.length} devices by distance', (c, s, t) => near(c, Offset.zero & s, l, t)),
-    say(context, 'You are on the left. Distances are guessed from the signal, and walls make them look longer.', top: 0),
-    if (!live && d['located'] == false) const Note('Turn on Location and allow it, so that Backchatter can notice a tag that goes where you go.'),
-    for (final r in l) Line(
-      lead: Icon(deviceIcon(r['kind'] as String), size: 20, color: r['follows'] == true ? t.stop : r['tag'] == true ? t.wait : t.ink), title: name(r),
-      sub: r['follows'] == true ? 'With you in ${r['places']} places' : r['tag'] == true ? 'Away from its owner' : r['name'] == null ? 'Gives no name' : r['kind'] as String,
-      subColor: r['follows'] == true ? t.stop : r['tag'] == true ? t.wait : null, end: figure(context, '${r['metres']} m'), onTap: live ? null : () => show(r),
-    ),
-    if (!live && l.isEmpty) const Empty(LucideIcons.bluetoothOff, 'Nothing near', 'No Bluetooth device answered in 12 seconds.'),
-  ];
+class BleBody extends StatefulWidget {
+  const BleBody(this.d, {super.key});
+  final Rec d;
+  @override
+  State<BleBody> createState() => _BleBodyState();
+}
+
+class _BleBodyState extends State<BleBody> with _Rows {
+  int tab = 0;
+  /// What was there when the owner paused the list.
+  List<Rec>? held;
+  bool get live => widget.d['live'] == true;
+  static int _rank(Rec r) => r['follows'] == true ? 0 : r['tag'] == true ? 1 : r['gone'] == true ? 5 : r['name'] != null ? 2 : r['kind'] != 'Unknown device' ? 3 : 4;
+  static String _name(Rec r) => (r['name'] as String?)?.trim().isNotEmpty == true ? r['name'] as String : r['kind'] as String;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!live) held = null;
+    final all = held ?? recs(widget.d['devices']), bad = all.where((r) => r['follows'] == true).toList(), tags = all.where((r) => r['tag'] == true).toList(), l = tab == 1 ? tags : all;
+    final rows = arrange(l, 'key', (r) => (_rank(r), r['level'] as num), hold: held != null), most = rows.take(live ? 60 : 200).toList();
+    final drawn = [...l.where((r) => r['tag'] == true), ...rows.where((r) => r['tag'] != true).take(22)];
+    return hands(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Tabs([('Nearby', all.length), ('Tags', tags.isEmpty ? null : tags.length)], tab, (i) => setState(() => tab = i)),
+      if (l.isNotEmpty) ...[
+        LayoutBuilder(builder: (context, box) => GestureDetector(
+          onTapUp: (e) { final s = Size(box.maxWidth - 32, 300), p = e.localPosition - const Offset(16, 8); final hit = drawn.where((r) => (spot(r, s) - p).distance < 24).firstOrNull; if (hit != null) _show(hit); },
+          child: Fig(300, '${l.length} devices by distance', (c, s, t) => radar(c, s, drawn, t, live: live && held == null)),
+        )),
+        Padding(padding: const EdgeInsets.only(right: 6), child: Row(children: [
+          Expanded(child: say(context, 'You’re in the middle. Distance is guessed from the strength, and the direction isn’t known.', top: 0)),
+          if (live) Tap(held == null ? LucideIcons.pause : LucideIcons.play, held == null ? 'Hold the list still' : 'Let the list go on', () => setState(() => held = held == null ? all : null)),
+        ])),
+        if (held != null) const Note('The list stands still. Listening goes on.', icon: LucideIcons.pause),
+      ],
+      if (bad.isNotEmpty) Note('${bad.length == 1 ? 'A tag was' : '${bad.length} tags were'} with you in several places.', state: 'stop'),
+      if (!live && widget.d['located'] == false) const Note('Turn on Location and allow it, so that Backchatter can notice a tag that goes where you go.'),
+      for (final r in most) _row(r),
+      if (rows.length > most.length) say(context, 'And ${rows.length - most.length} more that are further away.'),
+      if (tab == 1 && tags.isEmpty) const Empty(LucideIcons.tag, 'No tags', 'Tracking tags that are away from their owner show up here. Backchatter warns when one turns up with you in several places.')
+      else if (all.isEmpty) Empty(LucideIcons.bluetoothOff, live ? 'Nothing yet' : 'Nothing near', live ? 'Devices appear here the moment they’re heard.' : 'No Bluetooth device was heard.'),
+    ]));
+  }
+
+  Widget _row(Rec r) {
+    final t = context.t, bad = r['follows'] == true, tag = r['tag'] == true, gone = r['gone'] == true && live;
+    Widget line() => Line(
+      lead: Icon(deviceIcon(r['kind'] as String), size: 20, color: bad ? t.stop : tag ? t.wait : t.ink), title: _name(r),
+      sub: gone ? 'Last heard ${since(r['seen'] as int)}' : bad ? 'With you in ${r['places']} places' : tag ? 'Away from its owner' : r['name'] == null ? 'Gives no name' : r['kind'] as String,
+      subColor: gone ? null : bad ? t.stop : tag ? t.wait : null, end: metres(context, r['metres'] as num), onTap: () => _show(r),
+    );
+    return KeyedSubtree(key: ValueKey(r['key']), child: faded(gone, line()));
+  }
+
+  void _show(Rec r) {
+    final seen = Phone.rows('seen', 'ble');
+    liveSheet(context, _name(r), r, tool: 'ble', list: 'devices', key: 'key', live: live, build: (c, r) => [
+      if (live) Follow(r['level'] as num, r['seen'] as int? ?? 0, '${r['metres']} m'),
+      if (r['follows'] == true) const Note('It was near you in several places. Look in your bag, coat and car.', state: 'stop')
+      else if (r['tag'] == true) const Note('A tag away from its owner. It may be lost, or someone’s near you. Backchatter warns when it turns up with you in two places.', state: 'wait'),
+      Facts([('Kind', r['kind'] as String), ('Distance', 'About ${r['metres']} m'), ('Strength', '${r['level']} dBm'), ('Places', (r['places'] as int? ?? 0) > 0 ? '${r['places']}' : null), ('With you since', r['since'] == null ? null : when(r['since'] as int)), ('Last heard', r['seen'] == null ? null : since(r['seen'] as int)), ('Address', r['key'] as String)]),
+      _place(seen, r['key'] as String),
+      say(c, 'Most devices change their address every few minutes, so that nobody can follow them.'),
+    ]);
+  }
 }
 
 // ---------- towers ----------
@@ -171,12 +236,29 @@ List<Widget> cellBody(BuildContext context, Rec d) {
   return [
     Fig(max(3, min(l.length, 5)) * 38, 'Towers by strength', (c, s, t) => towers(c, Offset.zero & s, l, t)),
     say(context, 'The filled bar is the tower in use. Longer is stronger.', top: 0),
+    ...cellTimes(context, d),
     for (final r in l) Line(
       lead: Icon(LucideIcons.radioTower, size: 20, color: r['odd'] == true ? t.stop : t.ink), title: name(r),
-      sub: r['odd'] == true ? 'Looks odd: ${(r['signs'] as List).first}' : [r['own'] == true ? 'In use' : 'Heard', if (r['operator'] != null && '${r['operator']}'.isNotEmpty) '${r['operator']}', if (r['band'] != null) 'band ${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'].join(', '),
+      sub: r['odd'] == true ? 'Looks odd: ${(r['signs'] as List).first}' : [r['gone'] == true ? 'Heard earlier' : r['own'] == true ? 'In use' : 'Heard', if (r['operator'] != null && '${r['operator']}'.isNotEmpty) '${r['operator']}', if (r['band'] != null) 'band ${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'].join(', '),
       subColor: r['odd'] == true ? t.stop : null, lines: r['odd'] == true ? 2 : 1, end: figure(context, (r['level'] as num) <= -140 ? '' : '${r['level']} dBm'), onTap: () => show(r),
     ),
     const Note('Towers aren’t compared with a public map. Backchatter goes by how a tower behaves, and by the ones you’ve met here before.'),
+  ];
+}
+
+/// How the towers changed during the run: strength, technology, and every move.
+List<Widget> cellTimes(BuildContext context, Rec d) {
+  final lines = Rec.from(d['lines'] as Map? ?? const {}), l = recs(d['towers']), own = l.where((r) => r['own'] == true).firstOrNull, changes = recs(d['changes']).reversed.toList();
+  final track = [for (final x in d['steps'] as List? ?? const []) x as List], end = d['secs'] as int? ?? (d['from'] == null ? 0 : (stamp() - (d['from'] as int)) ~/ 1000);
+  if (lines.isEmpty && changes.isEmpty) return const [];
+  return [
+    if (own != null) Totals([('Strength', (own['level'] as num) <= -140 ? 'Not given' : '${own['level']} dBm'), ('Network', '${own['gen']}'), ('Band', own['band'] == null ? 'Not given' : '${own['gen'] == '5G' ? 'n' : 'B'}${own['band']}')]),
+    if (lines.isNotEmpty) Fig(140, 'Strength of ${lines.length} towers over time', (c, s, t) => strengths(c, s, lines, own?['id'] as String?, t)),
+    if (lines.isNotEmpty) say(context, 'The thick line is the tower in use. Higher is stronger.', top: 0),
+    if (track.isNotEmpty) Fig(96, 'Network over time: ${track.map((x) => x[1] ?? 'no service').join(', ')}', (c, s, t) => steps(c, s, track, end, t)),
+    if (changes.isNotEmpty) const Head('What changed', top: 10),
+    for (final c in changes.take(d['live'] == true ? 5 : 100)) Line(lead: Icon(c['state'] == 'none' ? LucideIcons.arrowRight : LucideIcons.circleAlert, size: 19, color: c['state'] == 'none' ? context.t.ink : context.t.state(c['state'] as String)), title: c['text'] as String, lines: 2, sub: hms(c['at'] as int)),
+    const Head('Towers', top: 12),
   ];
 }
 
@@ -217,7 +299,8 @@ class _SkyBodyState extends State<SkyBody> {
         }
       }),
       if (top.isNotEmpty) say(context, 'Strength of each signal in dB, by satellite number.', top: 0),
-      if (!widget.live) ...[
+      if (d['fix'] != null) Facts([('First position', 'After ${((d['fix'] as num) / 1000).toStringAsFixed(1)} s')]),
+      if (!widget.live || d['signs'] != null) ...[
         const Head('Is the position real?'),
         for (final s in signs) sign(context, signs.length > 1 || s.startsWith('An app') ? 'stop' : 'wait', s),
         if (signs.isEmpty) sign(context, d['lat'] == null ? 'none' : 'ok', d['lat'] == null ? 'Too few satellites for a position. Try again outdoors.' : 'The signals, the time and the position fit together'),
@@ -231,25 +314,26 @@ class _SkyBodyState extends State<SkyBody> {
 // ---------- sound and magnets ----------
 
 List<Widget> soundBody(BuildContext context, Rec d, bool live) {
-  final bars = [...?(d['bars'] as List?)?.cast<num>()], khz = (d['khz'] as num?)?.toDouble();
+  final bars = [...?(d['bars'] as List?)?.cast<num>()], peak = [...?(d['peak'] as List?)?.cast<num>()], khz = (d['khz'] as num?)?.toDouble(), t = context.t;
   if (bars.isEmpty) return const [];
   return [
-    Fig(230, khz == null ? 'Loudness from 0 to 24 kHz' : 'Loudness, with a tone at $khz kHz', (c, s, t) => spectrum(c, Offset.zero & s, bars, khz, t)),
-    say(context, 'Low sounds on the left, high ones on the right. Most adults don’t hear the shaded part.', top: 0),
-    if (!live) Facts([('Strongest', khz == null ? 'No clear tone above 17 kHz' : '$khz kHz'), ('Stands out by', d['over'] == null ? null : '${d['over']} dB'), ('Counts from', '18 dB')]),
+    Fig(300, khz == null ? 'Loudness from 0 to 24 kHz' : 'Loudness, with a tone at $khz kHz', (c, s, t) => tones(c, s, bars, peak, khz, t)),
+    say(context, 'Low sounds on the left, high ones on the right.${peak.isEmpty ? '' : ' The thin line keeps the loudest moment.'}', top: 0),
+    Line(lead: Icon(khz == null ? LucideIcons.ear : LucideIcons.eye, size: 20, color: khz == null ? t.ink : t.leak), title: khz == null ? 'No beacon${live ? ' so far' : ''}' : '$khz kHz beacon nearby', sub: khz == null ? 'No clear tone above 17 kHz' : 'Shops and ads use these to follow phones', subColor: khz == null ? null : t.leak),
+    if (khz != null || !live) Facts([('Stands out by', d['over'] == null ? null : '${d['over']} dB'), ('Counts from', '18 dB, heard 3 times')]),
     say(context, 'The sound is measured and thrown away. Nothing is recorded.'),
   ];
 }
 
 List<Widget> magnetBody(BuildContext context, Rec d, bool live) {
-  final v = [...?(d['values'] as List?)?.cast<num>()], start = d['start'] as num?, ut = live ? d['ut'] as num? : d['max'] as num?;
+  final v = [...?(d['values'] as List?)?.cast<num>()], start = d['start'] as num?, top = d['max'] as num?, ut = live ? d['ut'] as num? : top;
   if (v.isEmpty || ut == null) return const [];
   final up = ut - (start ?? ut);
   return [
-    Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text.rich(TextSpan(text: '$ut', children: [TextSpan(text: ' µT', style: sans(20, c: context.t.dim))]), style: sans(52, w: 700, c: context.t.ink, h: 1.1))),
+    Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text.rich(TextSpan(text: '$ut', children: [TextSpan(text: ' µT', style: sans(20, c: context.t.dim))]), style: sans(52, w: 700, c: context.t.ink, h: 1.1).copyWith(fontFeatures: const [FontFeature.tabularFigures()]))),
     Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text(live ? (up > 60 ? 'Much stronger than where you started' : up > 15 ? 'Stronger than where you started' : up < -15 ? 'Weaker than where you started' : 'About the same as where you started') : 'The highest in this run', style: sans(15, c: context.t.ink))),
     Fig(150, 'Field strength over time', (c, s, t) => line(c, Rect.fromLTWH(0, 8, s.width, s.height - 16), v, t)),
-    if (!live) Facts([('At the start', '$start µT'), ('Highest', '${d['max']} µT')]),
+    Facts([('At the start', start == null ? null : '$start µT'), ('Highest', top == null ? null : '$top µT')]),
     say(context, live ? 'Move the top of the phone slowly along the wall or table. A sharp rise means metal, wiring or a magnet.' : 'The earth itself gives 25 to 65 µT. Much more means a magnet, iron or wiring close by.'),
   ];
 }
@@ -264,53 +348,98 @@ String doorWords(int port) => switch (port) {
 };
 String _bad(int p) => p == 23 || p == 5555 ? 'stop' : p == 21 || p == 1883 || p == 5900 ? 'wait' : 'none';
 
-List<Widget> homeBody(BuildContext context, Rec d) {
-  final t = context.t, gate = d['gate'] as String?, l = recs(d['devices']);
-  if (l.isEmpty) return const [];
-  List<Rec> ports(Rec r) => recs(r['ports']);
-  String worst(Rec r) { final s = ports(r).map((p) => _bad(p['port'] as int)); return s.contains('stop') ? 'stop' : r['new'] == true ? 'wait' : 'none'; }
-  int rank(Rec r) => worst(r) == 'stop' ? 0 : r['new'] == true ? 1 : r['ip'] == gate ? 2 : 3;
-  l.sort((a, b) { final k = rank(a) - rank(b); return k != 0 ? k : int.parse((a['ip'] as String).split('.').last).compareTo(int.parse((b['ip'] as String).split('.').last)); });
-  String name(Rec r) => r['name'] as String? ?? r['kind'] as String;
-  String words(Rec r) { final p = {for (final x in ports(r)) x['name'] as String? ?? '${x['port']}'}; return p.isEmpty ? 'No open doors found' : p.join(', '); }
-  void show(Rec r) => sheet(context, name(r), (c) => [
+class HomeBody extends StatefulWidget {
+  const HomeBody(this.d, {super.key});
+  final Rec d;
+  @override
+  State<HomeBody> createState() => _HomeBodyState();
+}
+
+class _HomeBodyState extends State<HomeBody> with _Rows {
+  int tab = 0;
+  Rec get d => widget.d;
+  bool get live => d['live'] == true;
+  String? get gate => d['gate'] as String?;
+  static List<Rec> ports(Rec r) => recs(r['ports']);
+  static String worst(Rec r) { final s = ports(r).map((p) => _bad(p['port'] as int)); return s.contains('stop') ? 'stop' : r['new'] == true ? 'wait' : 'none'; }
+  static String name(Rec r) => r['name'] as String? ?? r['kind'] as String;
+  static int _last(Rec r) => int.parse((r['ip'] as String).split('.').last);
+  /// Places around the router stay with their device while others join.
+  final seats = <String>[];
+
+  @override
+  Widget build(BuildContext context) {
+    final l = arrange(recs(d['devices']), 'ip', (r) => (worst(r) == 'stop' ? 0 : r['new'] == true ? 1 : r['ip'] == gate ? 2 : r['gone'] == true ? 4 : 3, -_last(r)), hold: false), events = recs(d['events']).reversed.toList(), maps = d['maps'] == null ? null : recs(d['maps']);
+    for (final r in l) { if (r['ip'] != gate && !seats.contains(r['ip'])) seats.add(r['ip'] as String); }
+    return hands(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Tabs([('Devices', l.length), ('Open to the internet', maps == null || maps.isEmpty ? null : maps.length), ('Came and went', events.isEmpty ? null : events.length)], tab, (i) => setState(() => tab = i)),
+      ...switch (tab) { 0 => devices(l), 1 => internet(maps), _ => visits(events) },
+    ]));
+  }
+
+  List<Widget> devices(List<Rec> l) {
+    final t = context.t, by = {for (final r in l) r['ip']: r}, round = [for (final s in seats) if (by[s] != null) by[s]!].take(9).toList();
+    return [
+      LayoutBuilder(builder: (context, box) => GestureDetector(
+        onTapUp: (e) { final s = Size(box.maxWidth - 32, 330), p = e.localPosition - const Offset(16, 8); for (final (i, r) in round.indexed) { if ((_seat(i, round.length, s) - p).distance < 30 && r['kind'] != 'This phone') { _show(r); break; } } },
+        child: Fig(330, '${l.length} devices around your router', (c, s, t) => _house(c, s, round, l.length - 1, t)),
+      )),
+      for (final r in l) KeyedSubtree(key: ValueKey(r['ip']), child: faded(r['gone'] == true, Line(
+        lead: Icon(deviceIcon(r['kind'] as String), size: 20, color: worst(r) == 'none' ? t.ink : t.state(worst(r))), title: name(r),
+        sub: r['gone'] == true ? 'Last answered ${since(r['seen'] as int)}' : '${r['new'] == true ? 'New. ' : ''}${r['kind'] == 'This phone' ? 'You' : words(r)}', subColor: worst(r) == 'none' || r['gone'] == true ? null : t.state(worst(r)),
+        end: SizedBox(width: MediaQuery.textScalerOf(context).scale(30), child: Text('.${_last(r)}', softWrap: false, overflow: TextOverflow.visible, textAlign: TextAlign.right, style: mono(14, c: t.dim))), onTap: r['kind'] == 'This phone' ? null : () => _show(r),
+      ))),
+      if (!live && d['partial'] == true) const Note('You stopped it before every address was asked, so some devices or doors may be missing.'),
+      say(context, 'It knocks on 27 common doors of each device. It never tries a password.'),
+    ];
+  }
+
+  /// Names of the services, or that it's still knocking.
+  String words(Rec r) { final p = {for (final x in ports(r)) x['name'] as String? ?? '${x['port']}'}; return p.isNotEmpty ? p.join(', ') : live && d['partial'] == true ? 'Looking for open doors' : 'No open doors found'; }
+
+  List<Widget> internet(List<Rec>? maps) => [
+    if (maps == null) say(context, live && d['partial'] == true ? 'The router is asked once every device is found.' : d['partial'] == true ? 'You stopped it before the router was asked.' : 'Your router doesn’t say which doors it opens for devices (UPnP is off or silent). Its own settings page shows them.', top: 14)
+    else if (maps.isEmpty) sign(context, 'ok', 'No device has made your router open a door')
+    else ...[
+      for (final m in maps) Line(lead: Icon(LucideIcons.globe, size: 20, color: context.t.wait), title: 'Port ${m['out']} leads to ${m['to']}', sub: '${m['what']}'.isEmpty ? 'The device gave no reason' : 'For ${m['what']}', lines: 2),
+      say(context, 'Anyone on the internet can knock there. Turn off UPnP on your router’s page if you don’t know these.'),
+    ],
+  ];
+
+  List<Widget> visits(List<Rec> l) => [
+    for (final e in l) Line(icon: LucideIcons.arrowLeftRight, title: e['text'] as String, lines: 2, sub: hms(e['at'] as int)),
+    if (l.isEmpty) Empty(LucideIcons.arrowLeftRight, 'Nobody came or went', 'While a scan goes on, it asks everyone again each minute, and notes here who joins or stops answering.'),
+    if (l.isNotEmpty) say(context, 'A phone that sleeps can stop answering without leaving.'),
+  ];
+
+  void _show(Rec r) => liveSheet(context, name(r), r, tool: 'home', list: 'devices', key: 'ip', live: live, build: (c, r) => [
     if (r['new'] == true) const Note('It wasn’t there in earlier scans. If you don’t know it, change your Wi-Fi password.', state: 'wait'),
-    Facts([('Kind', r['kind'] as String), ('Address', r['ip'] as String), ('Announces', (r['offers'] as List? ?? const []).map((o) => '$o'.replaceAll('_', '').replaceAll('.tcp', '')).join(', '))]),
+    Facts([('Kind', r['kind'] as String), ('Address', r['ip'] as String), ('Announces', (r['offers'] as List? ?? const []).map((o) => '$o'.replaceAll('_', '').replaceAll('.tcp', '')).join(', ')), ('Last answered', r['seen'] == null ? null : since(r['seen'] as int))]),
     if (ports(r).isNotEmpty) const Head('Open doors', top: 12),
     for (final p in ports(r)) Line(lead: Icon(_bad(p['port'] as int) == 'none' ? LucideIcons.doorOpen : LucideIcons.circleAlert, size: 19, color: _bad(p['port'] as int) == 'none' ? c.t.ink : c.t.state(_bad(p['port'] as int))), title: doorWords(p['port'] as int), lines: 2, sub: 'Port ${p['port']}'),
   ]);
-  final maps = d['maps'] == null ? null : recs(d['maps']);
-  return [
-    Fig(300, '${l.length} devices around your router', (c, s, t) => _house(c, s, l, gate, name, worst, t)),
-    for (final r in l) Line(
-      lead: Icon(deviceIcon(r['kind'] as String), size: 20, color: worst(r) == 'none' ? t.ink : t.state(worst(r))), title: name(r),
-      sub: '${r['new'] == true ? 'New. ' : ''}${r['kind'] == 'This phone' ? 'You' : words(r)}', subColor: worst(r) == 'none' ? null : t.state(worst(r)),
-      end: figure(context, '.${(r['ip'] as String).split('.').last}'), onTap: r['kind'] == 'This phone' ? null : () => show(r),
-    ),
-    const Head('Open to the internet'),
-    if (maps == null) say(context, 'Your router doesn’t say which doors it opens for devices (UPnP is off or silent). Its own settings page shows them.', top: 0)
-    else if (maps.isEmpty) sign(context, 'ok', 'No device has made your router open a door')
-    else ...[
-      for (final m in maps) Line(lead: Icon(LucideIcons.globe, size: 20, color: t.wait), title: 'Port ${m['out']} leads to ${m['to']}', sub: '${m['what']}'.isEmpty ? 'The device gave no reason' : 'For ${m['what']}', lines: 2),
-      say(context, 'Anyone on the internet can knock there. Turn off UPnP on your router’s page if you don’t know these.'),
-    ],
-    say(context, 'It knocks on 27 common doors of each device. It never tries a password.'),
-  ];
-}
 
-void _house(Canvas c, Size s, List<Rec> l, String? gate, String Function(Rec) name, String Function(Rec) worst, Tones t) {
-  final o = s.center(Offset.zero) - const Offset(0, 6), round = l.where((r) => r['ip'] != gate).take(9).toList(), rx = s.width / 2 - 38, ry = s.height / 2 - 38;
-  final spots = [for (final (i, _) in round.indexed) o + Offset(sin(i * 2 * pi / round.length) * rx, -cos(i * 2 * pi / round.length) * ry)];
-  for (final (i, r) in round.indexed) { c.drawLine(o, spots[i], Paint()..color = worst(r) == 'none' ? t.p3 : t.state(worst(r))..strokeWidth = worst(r) == 'none' ? 1.2 : 2); }
-  c.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: o, width: 46, height: 46), const Radius.circular(8)), Paint()..color = t.ink); icon(c, LucideIcons.router, o, 24, t.bg);
-  for (final (i, r) in round.indexed) {
-    final p = spots[i], k = worst(r) == 'none' ? t.ink : t.state(worst(r));
-    c.drawCircle(p, 18, Paint()..color = t.bg); c.drawCircle(p, 18, Paint()..color = k..style = PaintingStyle.stroke..strokeWidth = worst(r) == 'none' ? 1.2 : 2); icon(c, deviceIcon(r['kind'] as String), p, 18, k);
-    final w = min(84.0, s.width * .25), q = TextPainter(text: TextSpan(text: name(r), style: sans(12, w: 500, c: worst(r) == 'none' ? t.dim : k)), textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…')..layout(maxWidth: w);
-    final at = Offset((p.dx - q.width / 2).clamp(0, s.width - q.width), p.dy + 20);
-    c.drawRect(at & q.size, Paint()..color = t.bg); q.paint(c, at);
+  /// While devices still arrive there are 9 seats. After that they spread out evenly.
+  Offset _seat(int i, int n, Size s) { final k = live ? 9 : max(n, 3), a = (live ? i * 2 % 9 : i) * 2 * pi / k; return s.center(Offset.zero) - const Offset(0, 8) + Offset(sin(a) * (s.width / 2 - 40), -cos(a) * (s.height / 2 - 42)); }
+
+  void _house(Canvas c, Size s, List<Rec> round, int all, Tones t) {
+    final o = s.center(Offset.zero) - const Offset(0, 8);
+    Color tone(Rec r) => r['gone'] == true ? t.faint : worst(r) == 'none' ? t.ink : t.state(worst(r));
+    for (final (i, r) in round.indexed) {
+      final p = _seat(i, round.length, s), mid = o.dx + (p.dx - o.dx) * .5, plain = worst(r) == 'none' || r['gone'] == true;
+      final line = Path()..moveTo(o.dx, o.dy)..lineTo(mid, o.dy)..lineTo(mid, p.dy)..lineTo(p.dx, p.dy);
+      c.drawPath(line, Paint()..color = plain ? t.p3 : tone(r)..style = PaintingStyle.stroke..strokeWidth = plain ? 1.3 : 1.8);
+    }
+    c.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: o, width: 50, height: 50), const Radius.circular(8)), Paint()..color = t.ink); icon(c, LucideIcons.router, o, 26, t.bg);
+    for (final (i, r) in round.indexed) {
+      final p = _seat(i, round.length, s), k = tone(r), plain = worst(r) == 'none' || r['gone'] == true;
+      c.drawCircle(p, 20, Paint()..color = t.bg); c.drawCircle(p, 20, Paint()..color = plain ? t.dim : k..style = PaintingStyle.stroke..strokeWidth = plain ? 1.3 : 2); icon(c, deviceIcon(r['kind'] as String), p, 20, k);
+      final q = TextPainter(text: TextSpan(text: name(r), style: sans(12.5, w: plain ? 500 : 600, c: k)), textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…')..layout(maxWidth: min(92, s.width * .23));
+      final at = Offset((p.dx - q.width / 2).clamp(0, s.width - q.width), p.dy + 22);
+      c.drawRect(at & q.size, Paint()..color = t.bg); q.paint(c, at);
+    }
+    if (all > round.length) text(c, 'and ${all - round.length} more', Offset(s.width, s.height - 14), sans(12, c: t.dim), right: true);
   }
-  if (l.length - 1 > round.length) text(c, 'and ${l.length - 1 - round.length} more', Offset(s.width, s.height - 14), sans(12, c: t.dim), right: true);
 }
 
 // ---------- this phone ----------
@@ -360,11 +489,11 @@ List<Widget> proofBody(BuildContext context, Rec d) {
   ];
 }
 
-List<Widget> callsBody(BuildContext context, Rec d) {
+List<Widget> callsBody(BuildContext context, Rec d, bool live) {
   final t = context.t, l = recs(d['answers']), sims = recs(d['sims']), on = l.any((r) => r['to'] != null);
   if (l.isEmpty) return const [];
   return [
-    Fig(120, on ? 'Calls go to someone else' : 'Calls reach you', (c, s, t) => Preview('calls', d, t, false).paint(c, s)),
+    if (!live || on) Fig(120, on ? 'Calls go to someone else' : 'Calls reach you', (c, s, t) => Preview('calls', d, t, false).paint(c, s)),
     say(context, 'Forwarding sends your calls, and login codes read out by phone, to another number. Your operator keeps the setting.', top: 0),
     for (final r in l) Line(
       icon: LucideIcons.phoneForwarded, title: r['when'] as String, sub: r['to'] as String? ?? (r['said'] == null ? 'No answer from the operator' : 'Not forwarded'), subColor: r['to'] != null ? (r['code'] == '*#21#' ? t.stop : t.wait) : null,
