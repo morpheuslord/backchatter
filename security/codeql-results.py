@@ -1,13 +1,12 @@
 """Lists what CodeQL found, and fails on anything that isn't in codeql-accepted.txt. CodeQL's own step always passes.
 
-Left out: tests, the end-to-end and emulator runs, and android/probe, which never ship.
+Tests count too, because GitHub opens an alert for them as well.
 """
 import collections
 import json
 import pathlib
 import sys
 
-NOT_SHIPPED = ("security/device/", "server/e2e/", "android/probe/")
 accepted = collections.Counter()
 for line in (pathlib.Path(__file__).parent / "codeql-accepted.txt").read_text().splitlines():
     if line and not line.startswith("#"):
@@ -22,8 +21,6 @@ for f in files:
         for r in run["results"]:
             at = r["locations"][0]["physicalLocation"]
             path = at["artifactLocation"]["uri"]
-            if path.startswith(NOT_SHIPPED) or "/tests/" in path:
-                continue
             accepted[r["ruleId"], path] -= 1
             known = accepted[r["ruleId"], path] >= 0
             level = rules.get(r["ruleId"], {}).get("properties", {}).get("security-severity", "-")

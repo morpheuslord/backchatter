@@ -125,7 +125,8 @@ def test_files_continue_after_a_break(owner, phone):
 
 
 def test_live_copy(owner, phone, services):
-    a = rec("flow", {"app": APP, "host": "live.example.com"})
+    host = "live.example.com"
+    a = rec("flow", {"app": APP, "host": host})
     with httpx.stream("GET", services["api"] + "/api/live", headers={**LAB, "Cookie": "; ".join(f"{k}={v}" for k, v in owner.cookies.items())}, timeout=20) as s:
         lines = s.iter_lines()
         assert json.loads(next(lines)[6:])["type"] == "hello"
@@ -139,7 +140,7 @@ def test_live_copy(owner, phone, services):
             seen = ""
             for line in lines:
                 seen += line
-                if "live.example.com" in seen:
+                if host in seen:
                     break
             assert next(d for d in owner.get("/api/devices").json() if d["id"] == phone.device)["live"]
 

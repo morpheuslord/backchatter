@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: app-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }} # on main, pushes come faster than a run ends, and the newest one waits
 
 jobs:
   dart:
@@ -39,10 +39,12 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - uses: ./.github/actions/flutter
-      - run: flutter build apk --debug --config-only
+        with:
+          gradle: tests
+      - run: .github/patient.sh flutter build apk --debug --config-only
       - name: Kotlin tests, and the manifest a release would have
         working-directory: android
-        run: ./gradlew --console=plain :app:testDebugUnitTest :app:processReleaseMainManifest
+        run: ../.github/patient.sh ./gradlew --console=plain :app:testDebugUnitTest :app:processReleaseMainManifest
       - name: Guardrails on the merged manifest, libraries included
         run: |
           m=$(find build/app/intermediates/merged_manifest/release -name AndroidManifest.xml | head -1)
@@ -51,6 +53,6 @@ jobs:
         run: |
           security/install.sh "$RUNNER_TEMP/tools" >/dev/null
           echo 'allprojects { dependencyLocking { lockAllConfigurations() } }' > "$RUNNER_TEMP/lock.gradle"
-          (cd android && ./gradlew --console=plain -q -I "$RUNNER_TEMP/lock.gradle" :app:dependencies --configuration releaseRuntimeClasspath --write-locks >/dev/null)
+          (cd android && ../.github/patient.sh ./gradlew --console=plain -q -I "$RUNNER_TEMP/lock.gradle" :app:dependencies --configuration releaseRuntimeClasspath --write-locks >/dev/null)
           grep -q org.bouncycastle android/app/gradle.lockfile
           "$RUNNER_TEMP/tools/trivy" fs --quiet --scanners vuln --ignore-unfixed --exit-code 1 android/app/gradle.lockfile

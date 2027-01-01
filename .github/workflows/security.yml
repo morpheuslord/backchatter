@@ -101,19 +101,41 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/flutter
-      - run: flutter build apk --debug --config-only
+        with:
+          gradle: codeql
+      - run: .github/patient.sh flutter build apk --debug --config-only
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: java-kotlin
           build-mode: manual
           queries: security-extended
       - working-directory: android
-        run: ./gradlew --console=plain --no-daemon --no-build-cache --rerun-tasks :app:compileDebugKotlin
+        run: ../.github/patient.sh ./gradlew --console=plain --no-daemon --no-build-cache --rerun-tasks :app:compileDebugKotlin
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: codeql-java-kotlin
           output: ${{ runner.temp }}/codeql
       - run: python3 -I security/codeql-results.py "$RUNNER_TEMP/codeql"
+
+  alerts:
+    name: Alerts still open on GitHub
+    needs: [scan, codeql, kotlin]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 20 # GitHub closes and opens alerts a moment after an upload
+          gh api "repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&ref=refs/heads/main&per_page=100" > "$RUNNER_TEMP/alerts.json"
+          python3 -I security/open-alerts.py < "$RUNNER_TEMP/alerts.json"
 
   images:
     name: Container images

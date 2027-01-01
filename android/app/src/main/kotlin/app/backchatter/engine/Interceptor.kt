@@ -15,6 +15,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
@@ -125,9 +126,15 @@ class Interceptor(
         }
     }
 
-    private fun secure(s: Socket, host: String, port: Int): SSLSocket = (trust.createSocket(s, host, port, true) as SSLSocket).apply {
-        sslParameters = sslParameters.apply { applicationProtocols = arrayOf("http/1.1"); endpointIdentificationAlgorithm = "HTTPS" }
-        startHandshake()
+    private fun secure(raw: Socket, host: String, port: Int): SSLSocket {
+        val s = trust.createSocket(raw, host, port, true) as SSLSocket
+        // What isn't set here stays as the socket had it. Written out step by step, so that CodeQL sees the name being checked.
+        val p = SSLParameters()
+        p.applicationProtocols = arrayOf("http/1.1")
+        p.endpointIdentificationAlgorithm = "HTTPS"
+        s.sslParameters = p
+        s.startHandshake()
+        return s
     }
 
     private class Keep { val out = ByteArrayOutputStream(); val add = { b: ByteArray, n: Int -> if (out.size() < KEEP) out.write(b, 0, minOf(n, KEEP - out.size())) } }

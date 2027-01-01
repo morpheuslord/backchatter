@@ -1,6 +1,7 @@
 """Settings, all from the environment."""
 
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -33,3 +34,12 @@ PROXY_SECRET = os.environ.get("PROXY_SECRET", "")
 CONTENTS_THROUGH_TUNNEL = _bool("CONTENTS_THROUGH_TUNNEL")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
 TRACKERS = os.environ.get("TRACKERS_FILE", "")
+
+
+def file_path(sha: str) -> Path | None:
+    """Where a phone's file is kept. None unless the name is a SHA-256, so that no name can lead out of FILES."""
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        return None
+    root = os.path.realpath(FILES)
+    path = os.path.realpath(os.path.join(root, sha[:2], sha))
+    return Path(path) if path.startswith(root + os.sep) else None
