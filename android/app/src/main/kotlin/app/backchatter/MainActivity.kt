@@ -98,7 +98,9 @@ class MainActivity : FlutterActivity() {
     private val dark = object : android.content.BroadcastReceiver() { override fun onReceive(c: android.content.Context, i: Intent) { unlocked = false; labUntil = 0 } }
     private val wantsLock get() = getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure && getSharedPreferences("app", MODE_PRIVATE).getString("lock", null) != "off"
     private fun locked() = !unlocked && wantsLock
-    private fun hide() = window.run { if (wantsLock) addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    /** The owner's own switch decides about screenshots. Until it's touched, they're blocked while the lock is on. */
+    private val hidden get() = getSharedPreferences("app", MODE_PRIVATE).getString("shots", null)?.let { it == "off" } ?: wantsLock
+    private fun hide() = window.run { if (hidden) addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
 
     override fun onCreate(saved: android.os.Bundle?) { super.onCreate(saved); registerReceiver(dark, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF)); hide(); CaptureService.restore(this); GuardService.restore(this) }
     override fun onStop() { super.onStop(); left = android.os.SystemClock.elapsedRealtime() }
