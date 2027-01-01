@@ -1,3 +1,4 @@
+import 'access.dart';
 import 'phone.dart';
 import 'server_link.dart';
 import 'ui.dart';
@@ -7,7 +8,7 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: Phone.it, builder: (context, _) {
     final p = Phone.it, t = context.t;
-    Widget access(String title, String sub, bool on, String where) => Line(title: title, sub: on ? sub : 'Not allowed. $sub', subColor: on ? null : t.wait, end: on ? Icon(LucideIcons.check, size: 19, color: t.ok) : null, onTap: () => Phone.ask('settings', where));
+    Widget access(String title, String sub, bool on, String where) => Line(title: title, sub: on ? sub : 'Not allowed. $sub', subColor: on ? null : t.wait, end: on ? Icon(LucideIcons.check, size: 19, color: t.ok) : null, onTap: () => where == 'usage' ? allowUsage(context) : Phone.ask('settings', where));
     return Page(title: 'Settings', refresh: p.refresh, children: [
       const Head('Look', top: 6),
       Chips(const {'system': 'As the phone', 'light': 'Light', 'dark': 'Dark'}, p.prefs['theme'] ?? 'system', (v) => p.set('theme', v)),

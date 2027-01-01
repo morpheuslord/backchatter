@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'access.dart';
 import 'figures.dart';
 import 'home.dart';
 import 'lab.dart';
@@ -191,7 +192,7 @@ class _NewCapturePageState extends State<NewCapturePage> {
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Field(controller: name, hint: 'Name')),
         const Head('Record'),
         const Line(icon: LucideIcons.arrowRightLeft, title: 'Connections', sub: 'Server, time and size, from every app', end: Icon(LucideIcons.check, size: 20)),
-        Line(icon: LucideIcons.smartphone, title: 'App activity', sub: p.usage ? 'Which app is open, and when the screen is off' : 'Needs usage access', subColor: p.usage ? null : t.wait, end: p.usage ? const Icon(LucideIcons.check, size: 20) : Btn('Allow', () => Phone.ask('settings', 'usage'), kind: Kind.outline)),
+        Line(icon: LucideIcons.smartphone, title: 'App activity', sub: p.usage ? 'Which app is open, and when the screen is off' : 'Needs usage access', subColor: p.usage ? null : t.wait, end: p.usage ? const Icon(LucideIcons.check, size: 20) : Btn('Allow', () => allowUsage(context), kind: Kind.outline)),
         Line(icon: LucideIcons.package, title: 'Packets', sub: 'For Wireshark, up to 64 MB', end: Toggle(packets, (v) => setState(() => packets = v), name: 'Packets'), onTap: () => setState(() => packets = !packets)),
         const Head('From'),
         Chips({false: 'All apps', true: only == null ? 'Only these' : only!.length == 1 ? 'Only ${p.name(only!.first)}' : 'Only ${only!.length} apps'}, only != null, (v) async {
@@ -393,7 +394,7 @@ class _CapturePageState extends State<CapturePage> {
         for (final g in c.gaps) Note('Not recorded from ${hms(g['at'] as int)} to ${hms(g['until'] as int)}. ${g['why']}.', state: 'wait', icon: LucideIcons.circleSlash),
         if (c.how != null && c.how != 'stopped' && c.how != 'time') Note('The recording ended early: ${c.how}.', state: 'stop'),
         if (packets > 24) Line(icon: LucideIcons.package, title: 'Packets', sub: '${size(packets)}, opens in Wireshark', end: Btn('Save', () => keep(c), kind: Kind.outline)),
-        if (c.usage.isEmpty && !Phone.it.usage) Note('Without usage access, this can’t tell which app was open.', action: 'Allow for next time', onAction: () => Phone.ask('settings', 'usage')),
+        if (c.usage.isEmpty && !Phone.it.usage) Note('Without usage access, this can’t tell which app was open.', action: 'Allow for next time', onAction: () => allowUsage(context)),
         const SizedBox(height: 8),
         ...switch (tab) {
           0 => [

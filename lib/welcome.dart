@@ -1,3 +1,4 @@
+import 'access.dart';
 import 'home.dart';
 import 'phone.dart';
 import 'ui.dart';
@@ -36,10 +37,8 @@ class _WelcomeState extends State<Welcome> with WidgetsBindingObserver {
         Padding(padding: const EdgeInsets.fromLTRB(16, 12, 24, 4), child: Text('See what your apps say behind your back', style: sans(25, w: 600, c: t.ink, h: 1.2))),
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 24, 10), child: Text('Every server they contact, when, and how much they send. It’s all kept encrypted on this phone.', style: sans(14.5, c: t.dim))),
         ask(LucideIcons.arrowRightLeft, 'Watch connections', 'Uses Android’s VPN slot, on the phone itself. Your traffic goes where it always went. Another VPN can’t run at the same time.', p.on, () => watch(context)),
-        ask(LucideIcons.smartphone, 'Know which app is open', 'Usage access tells background traffic from your own use. Pick Backchatter in the list.', p.usage, () => Phone.ask('settings', 'usage')),
+        ask(LucideIcons.smartphone, 'Know which app is open', 'Usage access tells background traffic from your own use. Pick Backchatter in the list.', p.usage, () => allowUsage(context)),
         ask(LucideIcons.moon, 'Keep going in the background', 'Lets a recording run through the night while you use other apps.', p.battery, () => Phone.ask('settings', 'battery')),
-        Padding(padding: const EdgeInsets.fromLTRB(16, 24, 24, 0), child: Text('Installed from a file? Android may first grey out usage access. Open Android settings for Backchatter, tap the three dots, then Allow restricted settings.', style: sans(13, c: t.dim))),
-        Padding(padding: const EdgeInsets.fromLTRB(4, 0, 0, 0), child: Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: () => Phone.ask('settings', 'app:app.backchatter'), child: Text('Android settings for Backchatter', style: sans(13.5, w: 600, c: t.read))))),
       ],
     );
   });

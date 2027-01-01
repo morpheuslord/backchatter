@@ -1,3 +1,4 @@
+import 'access.dart';
 import 'apps.dart';
 import 'captures.dart';
 import 'figures.dart';
@@ -29,7 +30,7 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(listenable: Phone.it, builder: (context, _) {
     final p = Phone.it, t = context.t;
     final missing = [
-      if (!p.usage) ('See when apps were opened', 'Backchatter can then tell background traffic from your own use', () => Phone.ask('settings', 'usage')),
+      if (!p.usage) ('See when apps were opened', 'Backchatter can then tell background traffic from your own use', () => allowUsage(context)),
       if (!p.battery) ('Keep recording in the background', 'Android may stop long captures unless you allow this', () => Phone.ask('settings', 'battery')),
     ];
     final last = p.captures.where((c) => !c.live).firstOrNull;
