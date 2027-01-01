@@ -3,8 +3,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:backchatter/console.dart';
+import 'package:backchatter/live.dart';
 import 'package:backchatter/phone.dart';
-import 'package:backchatter/tool_pages.dart';
 import 'package:backchatter/tool_screens.dart';
 import 'package:backchatter/tools.dart';
 import 'package:backchatter/ui.dart';
@@ -98,8 +98,50 @@ void main() {
   testWidgets('what a running tool says so far is enough to draw', (t) async {
     full = true;
     await t.runAsync(Kit.it.load);
-    final said = <String, List<Rec>>{'wifi': [{'part': .1}], 'ble': [{'n': 0}, {'n': 1, 'devices': [{'key': 'a', 'kind': 'Unknown device', 'name': null, 'tag': true, 'level': -60, 'metres': 1.0}]}], 'sat': [{'part': .2}, {'sats': const []}, {'sats': found['sat']!['sats']}], 'sound': [{'bars': found['sound']!['bars']}], 'magnet': [{'ut': 50, 'values': [45, 50], 'start': 45}], 'cell': [{}], 'home': [{'part': .2, 'n': 3}], 'calls': [{'now': 'When busy'}], 'posture': [{}], 'integrity': [{}]};
-    for (final e in said.entries) { for (final d in e.value) { await show(t, 'live-${e.key}', Builder(builder: (c) => Page(title: e.key, children: bodyOf(c, e.key, {...d, 'live': true})))); } }
+    Rec heard(Rec r, {int ago = 0}) => {...r, 'seen': now - ago, 'gone': ago > 15000};
+    final nets = [for (final (i, n) in (found['wifi']!['nets'] as List).indexed) heard(n as Rec, ago: i * 9000)], devs = [for (final (i, n) in (found['ble']!['devices'] as List).indexed) heard(n as Rec, ago: i * 9000)], homes = found['home']!['devices'] as List;
+    final towers = [for (final (i, n) in (found['cell']!['towers'] as List).indexed) {...n as Rec, 'id': 't$i', 'gone': i == 1}];
+    final said = <String, List<Rec>>{
+      'wifi': [{}, {'nets': const [], 'n': 0, 'scanned': 0, 'next': now, 'scanning': true, 'limited': true}, {'nets': nets, 'n': 4, 'scanned': now - 9000, 'next': now + 21000, 'scanning': false, 'limited': true}, {'nets': nets, 'n': 4, 'scanned': now, 'next': now, 'limited': false, 'paused': 40}],
+      'ble': [{}, {'n': 0, 'devices': const []}, {'n': 4, 'all': 9, 'devices': devs}],
+      'sat': [{'now': 'Waiting for the first satellite'}, {'sats': const [], 'signs': const []}, {'sats': found['sat']!['sats'], 'n': 17, 'signs': const [], 'fix': 23400, 'lat': 1.5, 'lon': 2.5, 'accuracy': 4.0}],
+      'sound': [{}, {'bars': found['sound']!['bars'], 'peak': [for (final b in found['sound']!['bars'] as List) (b as int) + 4], 'khz': null, 'over': 4}, {'bars': found['sound']!['bars'], 'khz': 18.6, 'over': 31}],
+      'magnet': [{}, {'ut': 50, 'values': [45, 50], 'start': 45, 'max': 50}],
+      'cell': [{'now': 'No towers heard. Is a SIM in, and airplane mode off?'}, {'towers': towers, 'n': 2, 'shown': '5G', 'lines': {'t0': [for (var i = 0; i < 60; i++) [i * 2, -84 - i % 7]], 't1': [[0, -70], [90, -75]]}, 'steps': [[0, '4G'], [40, '2G'], [60, null], [70, '5G']], 'changes': [{'at': now, 'state': 'stop', 'text': 'From 4G to 2G 39007'}, {'at': now, 'state': 'none', 'text': 'Moved to 5G 40131'}]}],
+      'home': [{'part': .2, 'n': 0, 'devices': const []}, {'n': 12, 'gate': '192.168.1.1', 'partial': true, 'part': .6, 'now': 'Asked 120 of 253 addresses', 'devices': [for (final (i, h) in homes.indexed) {...h as Rec, 'seen': now - 90000, 'gone': i == 5}], 'events': [{'at': now, 'text': 'Laptop joined'}], 'maps': null}],
+      'calls': [{'now': 'When busy', 'answers': (found['calls']!['answers'] as List).take(1).toList()}], 'posture': [{'checks': (found['posture']!['checks'] as List).take(3).toList()}], 'integrity': [{'now': 'The chip is signing its answer'}],
+    };
+    for (final e in said.entries) { for (final d in e.value) {
+      Kit.it.busy[e.key] = {'from': now - 42000, ...d};
+      await show(t, 'live-${e.key}', RunPage(toolOf(e.key)));
+      if (shots != null) { await show(t, 'live-${e.key}', RunPage(toolOf(e.key)), w: 412, scale: 1); await show(t, 'live-${e.key}-dark', RunPage(toolOf(e.key)), w: 412, scale: 1, dark: true); }
+      Kit.it.busy.remove(e.key); await t.pumpWidget(const SizedBox());
+    } }
+  });
+
+  testWidgets('rows stand still under a finger and while the list is held', (t) async {
+    full = true;
+    await t.runAsync(Kit.it.load);
+    void hear(List<(String, int)> l) { Kit.it.busy['ble'] = {'from': now, 'n': l.length, 'devices': [for (final (k, v) in l) {'key': k, 'kind': 'Headphones', 'name': k, 'tag': false, 'follows': false, 'level': v, 'metres': 1.0, 'seen': now, 'gone': false}]}; Kit.it.notifyListeners(); }
+    double top(String s) => t.getTopLeft(find.text(s)).dy;
+    hear([('one', -50), ('two', -70)]);
+    await show(t, 'hold', RunPage(toolOf('ble')), w: 412, scale: 1);
+    await t.drag(find.byType(ListView).first, const Offset(0, 2000)); await t.pump(const Duration(seconds: 2));
+    final g = await t.startGesture(t.getCenter(find.text('one')));
+    hear([('one', -90), ('two', -40), ('new', -30)]); await t.pump();
+    expect(top('one') < top('two') && top('two') < top('new'), isTrue);
+    await g.cancel(); await t.tap(find.bySemanticsLabel('Hold the list still')); await t.pump();
+    hear([('two', -40)]); await t.pump();
+    expect(find.text('one'), findsOneWidget);
+    Kit.it.busy.remove('ble'); await t.pumpWidget(const SizedBox());
+  });
+
+  test('rows only climb when they are clearly stronger', () {
+    final l = steady(const [], {'a': (1, -60), 'b': (1, -50), 'tag': (0, -90)});
+    expect(l, ['tag', 'b', 'a']);
+    expect(steady(l, {'a': (1, -52), 'b': (1, -55), 'tag': (0, -90)}), l);
+    expect(steady(l, {'a': (1, -40), 'b': (1, -55), 'tag': (0, -90), 'c': (1, -41)}), ['tag', 'a', 'c', 'b']);
+    expect(steady(l, {'a': (1, -40), 'b': (1, -55), 'c': (0, -20)}, held: true), ['b', 'a', 'c']);
   });
 
   testWidgets('the console answers', (t) async {
