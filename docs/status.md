@@ -10,6 +10,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 
     Version 1.0.0 also has the following problems. Version 1.0.1 is meant to fix them.
 
+    - **Internet of other apps:** when the phone changes networks while **Watch connections** is on, for example from Wi-Fi to mobile data, other apps can lose their connection. Turn it off and on again.
     - **Exact places:** with **Round places** on, exact places still go to your server with Bluetooth, tower and satellite scans.
     - **NFC:** the server refuses many tag reads. The reads stay on the phone.
     - **Live forwarding** sends the same records again every few seconds, which uses more data than it should. It also uses your domain when the phone could reach the server at its home address. The records are still encrypted for your server. Turning off **Live forwarding** under **Your server** avoids both. Records then arrive in batches, a little later.
