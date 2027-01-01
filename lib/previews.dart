@@ -109,6 +109,13 @@ class Preview extends CustomPainter {
         if (none) { for (var i = 0; i < 96; i++) { c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10 + i % 16 * cw + 1, 8 + i ~/ 16 * rh + 1, cw - 2, rh - 2), const Radius.circular(1.5)), Paint()..color = t.p2); } return; }
         for (var i = 0; i < min(96, m.length); i++) { c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10 + i % 16 * cw + 1, 8 + i ~/ 16 * rh + 1, cw - 2, rh - 2), const Radius.circular(1.5)), Paint()..color = switch (m[i]) { '2' => t.ink, '0' || '1' || '3' => t.faint, _ => t.p3 }); }
       case 'rfid':
+        // The latest real 13.56 MHz read, as its bytes. Before any read, the bands on one scale.
+        final m = d['mark'] as String? ?? '', map = d['map'] as String? ?? '';
+        if (m.isNotEmpty && map.isNotEmpty) {
+          final cw = (w - 20) / 16, rh = (h - 16) / 6;
+          for (var i = 0; i < min(96, m.length); i++) { c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10 + i % 16 * cw + 1, 8 + i ~/ 16 * rh + 1, cw - 2, rh - 2), const Radius.circular(1.5)), Paint()..color = switch (m[i]) { '2' => t.ink, '0' || '1' || '3' => t.faint, _ => t.p3 }); }
+          return;
+        }
         // The bands on one scale: filled ones this phone hears, the others need a device.
         double x(double mhz) => 12 + place(mhz) * (w - 24);
         final base = h - 24;
