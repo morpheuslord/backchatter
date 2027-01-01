@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timedelta
 
 import httpx
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 
 from . import config, db
@@ -75,8 +76,8 @@ async def store_orbits(system: str, text: str) -> int:
     return n
 
 
-async def sh(*args, stdin=None, stdout=None) -> None:
-    p = await asyncio.create_subprocess_exec(*args, stdin=stdin, stdout=stdout, stderr=asyncio.subprocess.PIPE)
+async def sh(*args, env=None, stdout=None) -> None:
+    p = await asyncio.create_subprocess_exec(*args, env=env, stdout=stdout, stderr=asyncio.subprocess.PIPE)
     _, err = await p.communicate()
     if p.returncode:
         raise RuntimeError(f"{args[0]} failed: {err.decode()[-300:]}")
@@ -91,14 +92,18 @@ async def backup() -> str:
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True, mode=0o700)
     try:
-        await sh("pg_dump", "--format=custom", f"--file={work}/database.dump", config.DATABASE_URL)
+        # The address goes in through the environment, because arguments show in the process list.
+        at = {"host": "PGHOST", "port": "PGPORT", "user": "PGUSER", "password": "PGPASSWORD", "dbname": "PGDATABASE"}
+        where = {at[k]: str(v) for k, v in conninfo_to_dict(config.DATABASE_URL).items() if k in at}
+        await sh("pg_dump", "--format=custom", f"--file={work}/database.dump", env={**os.environ, **where})
         await sh("pg_restore", "--list", f"{work}/database.dump", stdout=asyncio.subprocess.DEVNULL)  # the dump can be read back
 
         def pack():
             with tarfile.open(work / "all.tar", "w") as t:
                 t.add(work / "database.dump", "database.dump")
-                if config.KEYS.exists():
-                    t.add(config.KEYS, "keys")
+                for folder in {config.KEYS, config.AI_KEYS}:
+                    for f in folder.glob("*.key"):
+                        t.add(f, f"keys/{f.name}")
 
         await asyncio.to_thread(pack)
         await sh("age", "-r", to, "-o", f"{work}/out.age", f"{work}/all.tar")

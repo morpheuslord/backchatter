@@ -4,6 +4,7 @@ import io
 import json
 import struct
 import subprocess
+import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
 
@@ -179,14 +180,27 @@ def test_old_session_secret_ends_the_browser(owner, services, env):
     assert w.post("/api/auth/recover", json={"code": owner.secrets["codes"][0]}).status_code == 200
     assert w.post("/api/auth/recover", json={"code": owner.secrets["codes"][0]}).status_code == 403
     stolen = dict(w.cookies)
-    with psycopg.connect(env["DATABASE_URL"]) as c:
-        c.execute("UPDATE browsers SET rotated=now()-interval '11 minutes' WHERE id=%s", (next(iter(stolen.values())).split(".")[0],))
-        c.commit()
-        assert w.get("/api/auth/access").status_code == 200
-        assert dict(w.cookies) != stolen
-        c.execute("UPDATE browsers SET rotated=now()-interval '2 minutes' WHERE id=%s", (next(iter(stolen.values())).split(".")[0],))
+    ident = next(iter(stolen.values())).split(".")[0]
+
+    def age(column, minutes):
+        with psycopg.connect(env["DATABASE_URL"]) as c:
+            c.execute(f"UPDATE browsers SET {column}=now()-make_interval(mins=>%s) WHERE id=%s", (minutes, ident))
+
+    age("rotated", 11)
+    assert w.get("/api/tags/reader/nonsense").status_code == 422  # a refusal still carries the new secret
+    assert dict(w.cookies) != stolen
+    lost = dict(w.cookies)  # this answer arrived, but the next one gets lost on the way
+    assert w.get("/api/auth/ok").status_code == 200
+    age("rotated", 11)
+    assert httpx.get(services["api"] + "/api/auth/ok", headers=LAB, cookies=lost).status_code == 200
+    age("rotated", 2)
+    assert w.get("/api/auth/ok").status_code == 200 and dict(w.cookies) != lost
+    assert w.get("/api/auth/ok").status_code == 200
+    age("confirmed", 2)
     assert httpx.get(services["api"] + "/api/auth/access", headers=LAB, cookies=stolen).status_code == 401
-    assert w.get("/api/auth/access").status_code == 401  # both are signed out
+    assert w.get("/api/auth/ok").status_code == 200  # too old to matter
+    assert httpx.get(services["api"] + "/api/auth/access", headers=LAB, cookies=lost).status_code == 401
+    assert w.get("/api/auth/access").status_code == 401  # the one before was used again, so both are signed out
 
 
 def test_sensitive_steps_ask_again(owner, env, data):
@@ -254,3 +268,24 @@ def test_jobs_run_on_request(owner, env):
     assert owner.post("/api/auth/prove/finish", json={"ticket": o["ticket"], "credential": owner.passkey.get(o["options"])}).status_code == 200
     assert owner.post("/api/jobs/cleaning").status_code == 200
     assert redis.from_url(env["REDIS_URL"]).get("run:cleaning") == b"1"
+
+
+def test_decoder_is_sealed():
+    """After reading its input, the decoder can open nothing: not the keys, not the network."""
+    code = ("import socket\nfrom backchatter import decode\ndecode.seal()\n"
+            "for f in (lambda: open('/etc/hostname'), socket.socket):\n    try:\n        f()\n        raise SystemExit('open')\n    except OSError:\n        pass\n")
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_hostile_text_is_cleaned_quickly():
+    import time
+
+    from backchatter.cleaning import Cleaner
+
+    t = time.monotonic()
+    Cleaner({}).text("eyJ-" * 64_000)
+    Cleaner({}).text("a@" * 128_000)
+    Cleaner({}).text("+1 " * 80_000)
+    Cleaner({}).text("password" * 32_000)
+    Cleaner({}).text("token_" * 40_000)
+    assert time.monotonic() - t < 2

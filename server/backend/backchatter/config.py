@@ -18,6 +18,8 @@ REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 # keys/ holds the server's private keys, files/ holds recordings and bodies.
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 KEYS = Path(os.environ.get("KEYS_DIR", DATA / "keys"))
+# The AI worker's key opens your provider keys, so in the containers it sits apart and only that worker has it.
+AI_KEYS = Path(os.environ.get("AI_KEYS_DIR", KEYS))
 FILES = Path(os.environ.get("FILES_DIR", DATA / "files"))
 BACKUPS = Path(os.environ.get("BACKUPS_DIR", DATA / "backups"))
 
@@ -28,7 +30,6 @@ CF_AUD = os.environ.get("CF_ACCESS_AUD", "")
 # Caddy marks each request with the way it came in, and this secret proves the mark is Caddy's.
 PROXY_SECRET = os.environ.get("PROXY_SECRET", "")
 
-LAN_ADDRESS = os.environ.get("LAN_ADDRESS", "")
 CONTENTS_THROUGH_TUNNEL = _bool("CONTENTS_THROUGH_TUNNEL")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
 TRACKERS = os.environ.get("TRACKERS_FILE", "")

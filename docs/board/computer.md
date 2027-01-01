@@ -1,0 +1,32 @@
+# Use it from a computer
+
+`firmware/tools/bcctl.py` drives the board over USB. It needs `pyserial`.
+
+```sh
+tools/bcctl.py /dev/ttyACM0 hello
+tools/bcctl.py /dev/ttyACM0 wifi.survey --for 20
+tools/bcctl.py /dev/ttyACM0 wifi.capture bssid=02:00:00:aa:00:01 channel=6 --for 30 --pcap home.pcap
+tools/bcctl.py /dev/ttyACM0 usb.test as=keyboard --for 15
+```
+
+Answers are JSON, one object per line:
+
+```json
+{"ev": "wifi.ap", "t": 3235, "job": 1, "bssid": "02:00:00:aa:00:01", "ssid": "Homelab", "channel": 6, "rssi": -46, "security": "wpa3", "hidden": false}
+```
+
+Every command is listed in [Phone to board](../reference/phone-board.md#commands).
+
+## Without a board
+
+The simulator runs the same protocol code against invented networks. It needs Linux and an ESP-IDF checkout, for one library.
+
+```sh
+cd firmware
+make sim
+out/bcsim
+```
+
+It prints a port such as `/dev/pts/3`. Use that in place of `/dev/ttyACM0`.
+
+`--radio outdated` and `--host block` show what happens when things go wrong.
