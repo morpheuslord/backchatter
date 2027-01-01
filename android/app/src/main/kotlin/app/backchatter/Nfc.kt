@@ -46,9 +46,9 @@ object Nfc {
                 mapOf("map" to on.hex(), "mark" to mark)
             } catch (e: Cant) { mapOf("why" to e.message) }
             "nfc.save" -> keep(store, s("id"), s("name")!!, NdefCode.make(s("kind")!!, fields(call)), null, now)
-            "nfc.keep" -> run(store, call.argument<Number>("run")).let { r ->
+            "nfc.keep" -> (call.argument<Number>("item")?.let { i -> Recorder.map((store.one("SELECT data FROM nfcitem WHERE id = ?", i.toLong()) ?: throw Cant("This record is gone"))["data"] as String) } ?: run(store, call.argument<Number>("run"))).let { r ->
                 if (r["save"] != true) throw Cant("This kind of card isn’t kept")
-                keep(store, null, s("name")!!, (r["ndef"] as String).unhex(), r["uid"] as String?, now)
+                keep(store, null, s("name")!!, (r["ndef"] as String? ?: "").unhex(), r["uid"] as String?, now)
             }
             "nfc.rename" -> { store.run("UPDATE tag SET name = ?, rev = rev + 1, changed = ? WHERE id = ?", name(s("name")!!), now, s("id")); Live.tell("tags"); null }
             "nfc.delete" -> tag(store, s("id")!!).also { store.run("DELETE FROM tag WHERE id = ?", it["id"]); Live.tell("tags") }
@@ -62,7 +62,7 @@ object Nfc {
             }
             "nfc.show" -> { a.needLab(); show(a, tag(store, s("id")!!)) }
             "nfc.hide" -> { hide(a); null }
-            else -> error("Unknown question ${call.method}")
+            else -> Recorder.answer(a, store, call)
         }
     }
 
@@ -115,9 +115,11 @@ object Nfc {
 
     private fun listen(a: MainActivity, store: Store, w: TagReader.Work?) {
         val n = ready(a); hide(a)
+        // A recording has its own sound, which comes only once a tag is kept.
+        val own = w == null && Recorder.running(store) != null
         ui(a) {
             hook(a); work = w
-            val kinds = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V
+            val kinds = (if (own) NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS else 0) or NfcAdapter.FLAG_READER_NFC_BARCODE or NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V
             n.enableReaderMode(a, { t -> met(a, store, w, t) }, kinds, null)
         }
     }
@@ -148,15 +150,26 @@ object Nfc {
     }
 
     private fun read(c: Context, store: Store, t: Tag) {
+        val (id, d, row) = keepRead(c, store, t) { s, _ -> Recorder.running(s) }
+        say("read", mapOf("run" to id, "at" to System.currentTimeMillis(), "data" to d, "item" to row?.id, "n" to row?.n))
+    }
+
+    /** Reads a tag and keeps it: in the history, for the server, and in the recording [into] names, if any. */
+    fun keepRead(c: Context, store: Store, t: Tag, into: (Store, Long) -> Long?): Triple<Long, Map<String, Any?>, Recorder.Row?> {
         val d = TagReader.read(t); val b = (d["ndef"] as String).unhex(); val now = System.currentTimeMillis()
         val signs = NdefCode.signs(b).takeIf { b.isNotEmpty() }.orEmpty(); val worst = listOf("stop", "wait").firstOrNull { s -> signs.any { it.first == s } }
-        val what = d["chip"] ?: d["kind"]
-        val line = if (signs.isNotEmpty()) signs.first { it.first == worst }.second else "$what, " + if (d["blank"] == true) "empty" else if (b.isNotEmpty()) NdefCode.sum(b).second else if (d["save"] == true) "no message" else "nothing read"
-        val id = log(store, worst ?: "none", line, d, now)
-        if (worst == "stop") Tools.find(store, "nfc", Finding("nfc:${b.contentHashCode()}", "stop", "A tag holds something odd", "${NdefCode.sum(b).second}. ${signs.filter { it.first == "stop" }.joinToString(". ") { it.second }}.", "Don’t open it. If the tag is in a public place, someone may have put it over the real one."), now)
-        Outbox.add(store, "nfc.read", now, mapOf("type" to d["type"], "chip" to d["chip"], "uid" to d["uid"], "ndef" to android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP), "locked" to d["locked"]))
-        Live.tell("runs")
-        say("read", mapOf("run" to id, "at" to now, "data" to d))
+        val what = "${d["chip"] ?: d["kind"]}"; val holds = if (d["blank"] == true) "empty" else if (b.isNotEmpty()) NdefCode.sum(b).second else if (d["save"] == true) "no message" else "nothing read"
+        val seen = Recorder.seen(store, d)
+        // A card that is already in this recording only counts up there.
+        val id = seen ?: log(store, worst ?: "none", if (signs.isNotEmpty()) signs.first { it.first == worst }.second else "$what, $holds", d, now).also {
+            if (worst == "stop") Tools.find(store, "nfc", Finding("nfc:${b.contentHashCode()}", "stop", "A tag holds something odd", "${NdefCode.sum(b).second}. ${signs.filter { it.first == "stop" }.joinToString(". ") { it.second }}.", "Don’t open it. If the tag is in a public place, someone may have put it over the real one."), now)
+            Outbox.add(store, "nfc.read", now, mapOf("type" to d["type"], "chip" to d["chip"], "uid" to d["uid"], "ndef" to android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP), "locked" to d["locked"]))
+            Live.tell("runs")
+        }
+        val sub = if (d["private"] == true) "${d["about"]}".substringBefore(".") else listOfNotNull((d["uid"] as String?)?.let { if (d["random"] == true) "A new ID every time" else it }, holds.replaceFirstChar { it.uppercase() }).joinToString(", ")
+        val row = into(store, now)?.let { Recorder.add(store, it, "tag", if (d["kind"] == "Tag") what else "${d["kind"]}", sub, d, id, now) }
+        if (row != null) Recorder.signal(c)
+        return Triple(id, d, row)
     }
 
     private fun wrote(store: Store, w: TagReader.Work, d: TagReader.Done, uid: String) {
@@ -207,11 +220,16 @@ object Nfc {
     }
 
     /** A reader has let go. */
-    fun left() { shown?.let { if (it.taken) say("taken", mapOf("at" to System.currentTimeMillis())); it.reset() } }
+    fun left(c: Context, with: Cards.Contact) {
+        if (with.asked.isNotEmpty()) Thread { runCatching { Recorder.asked(c.applicationContext, with) }.onFailure { Log.e("Backchatter", "Reader not kept", it) } }.start()
+        if (with.all) say("taken", mapOf("at" to System.currentTimeMillis()))
+        shown?.reset()
+    }
 }
 
 /** Answers a reader with the chosen tag. Switched off in Android unless the owner is showing one. */
 class ShowTag : HostApduService() {
-    override fun processCommandApdu(c: ByteArray, extras: Bundle?): ByteArray = Nfc.shown?.answer(c) ?: byteArrayOf(0x6A, 0x82.toByte())
-    override fun onDeactivated(reason: Int) = Nfc.left()
+    private var contact = Cards.Contact()
+    override fun processCommandApdu(c: ByteArray, extras: Bundle?): ByteArray = (Nfc.shown?.answer(c) ?: byteArrayOf(0x6A, 0x82.toByte())).also { contact.heard(c, it, Nfc.shown?.taken == true) }
+    override fun onDeactivated(reason: Int) { Nfc.left(this, contact); contact = Cards.Contact() }
 }
