@@ -63,7 +63,7 @@ class Checkup(private val c: Context, private val store: Store) {
     }
 
     private fun named(list: String?, can: String, settings: String): Triple<String, String, String> {
-        val p = list.orEmpty().split(':').mapNotNull { ComponentName.unflattenFromString(it)?.packageName }.distinct()
+        val p = list.orEmpty().split(':').mapNotNull { ComponentName.unflattenFromString(it)?.packageName }.distinct() - c.packageName
         val own = p.filter { k -> store.one("SELECT system FROM app WHERE pkg = ?", k)?.get("system") != 1L }
         return if (p.isEmpty()) Triple("ok", "No app has it", settings)
         else Triple(if (own.isEmpty()) "ok" else "stop", if (own.isEmpty()) "Only " + labels(p) else labels(own) + " " + can, settings)

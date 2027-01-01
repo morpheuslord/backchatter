@@ -33,7 +33,8 @@ class GuardService : Service() {
     private var doors = emptyList<ServerSocket>()
     private val eyes = ArrayList<FileObserver>()
     private val visitors = Executors.newFixedThreadPool(8)
-    private val quiet = HashMap<String, Long>()
+    private val quiet = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val logged = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     override fun onBind(i: Intent?) = null
 
@@ -93,23 +94,37 @@ class GuardService : Service() {
 
     // ---- honeypot ----
     private fun doors(on: Set<String>) {
-        if ("honey" !in on) { doors.forEach { runCatching { it.close() } }; doors = emptyList(); return }
+        if ("honey" !in on) { doors.forEach { runCatching { it.close() } }; doors = emptyList(); listening = emptyList(); return }
         if (doors.isNotEmpty()) return
         doors = BAIT.mapNotNull { (port, hello) ->
             runCatching { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port), 8) } }.getOrNull()?.also { s ->
                 thread(name = "honey$port", isDaemon = true) { while (!s.isClosed) { val v = try { s.accept() } catch (_: Exception) { break }; runCatching { visitors.execute { visit(v, port, hello) } }.onFailure { v.close() } } }
             }
         }
+        listening = doors.map { it.localPort }
+        Live.tell("runs")
     }
 
     private fun visit(s: Socket, port: Int, hello: String) = s.use {
         val from = (it.remoteSocketAddress as InetSocketAddress).address
-        if (from.isLoopbackAddress) return@use
+        // Only the local network counts. On mobile data anyone may knock.
+        if (!from.isSiteLocalAddress && !from.isLinkLocalAddress && (from.address.size != 16 || from.address[0].toInt() and 0xfe != 0xfc)) return@use
         it.soTimeout = 8000
-        val said = runCatching { if (port != 8080) it.getOutputStream().write(hello.toByteArray()); val b = ByteArray(512); val n = it.getInputStream().read(b); if (port == 8080) it.getOutputStream().write(hello.toByteArray()); if (n > 0) String(b, 0, n, Charsets.ISO_8859_1) else "" }.getOrDefault("")
+        val said = StringBuilder()
+        runCatching {
+            val i = it.getInputStream(); val o = it.getOutputStream()
+            fun hear() { val b = ByteArray(1024); val n = i.read(b); if (n > 0) said.append(String(b, 0, n, Charsets.ISO_8859_1)) }
+            if (port == 8080) { hear(); o.write(hello.toByteArray()) } else { o.write(hello.toByteArray()); hear() }
+            // A router login asks twice, so that what is tried shows up.
+            if (port == 2323) { if ('\n' !in said) hear(); o.write("Password: ".toByteArray()); hear(); o.write("\r\nLogin incorrect\r\n".toByteArray()) }
+        }
         val now = System.currentTimeMillis()
-        store.put("visit", "at" to now, "tool" to "honey", "who" to from.hostAddress, "what" to port, "said" to said.filter { c -> c in ' '..'~' || c == '\n' }.take(300))
-        val n = store.one("SELECT COUNT(*) AS n FROM visit WHERE tool = 'honey' AND at > ?", now - 86_400_000)?.get("n") as Long
+        val day = store.one("SELECT COUNT(*) AS n FROM visit WHERE tool = 'honey' AND at > ?", now - 86_400_000)?.get("n") as Long
+        // A scanner in a loop must not fill the phone.
+        if (day >= 2000) return@use
+        store.put("visit", "at" to now, "tool" to "honey", "who" to from.hostAddress, "what" to port, "said" to said.filter { c -> c in ' '..'~' || c == '\n' }.take(600))
+        val n = day + 1
+        if (now - (logged.put("${from.hostAddress}", now) ?: 0) < 60_000) { Live.tell("runs"); return@use }
         Tools.save(store, "honey", Outcome("stop", "$n visit${if (n == 1L) "" else "s"} today", emptyMap()))
         warn(Finding("honey:${from.hostAddress}", "stop", "Something is looking around your network", "${from.hostAddress} knocked on a fake ${FAKE[port]} on this phone. Nothing normal does that.", "Find out which device has that address. A home network scan can name it."), "honey")
     }
@@ -123,13 +138,16 @@ class GuardService : Service() {
         if (mine.isEmpty()) return
         eyes += object : FileObserver(down, OPEN or ACCESS or MOVED_FROM or DELETE) {
             override fun onEvent(e: Int, name: String?) {
-                if (name == null || mine.none { it["name"] == name }) return
+                if (name == null) return
                 val what = when { e and DELETE != 0 -> "deleted"; e and MOVED_FROM != 0 -> "moved"; else -> "opened" }
                 worker.post {
                     val now = System.currentTimeMillis()
+                    // Android itself looks at a new file once. Files the owner removed are no longer on the list.
+                    val bait = planted(store).firstOrNull { it["name"] == name } ?: return@post
+                    if (now - (bait["first"] as Long) < 20_000) return@post
                     val before = store.one("SELECT MAX(at) AS at FROM visit WHERE tool = 'files' AND who = ?", name)?.get("at") as Long? ?: 0
                     if (now - before < 30_000) return@post
-                    val front = Use.last(this@GuardService).maxByOrNull { it.value }?.key
+                    val front = Use.last(this@GuardService).filterKeys { it != packageName }.maxByOrNull { it.value }?.takeIf { now - it.value < 600_000 }?.key
                     store.put("visit", "at" to now, "tool" to "files", "who" to name, "what" to what, "said" to front)
                     Tools.save(store, "files", Outcome("stop", "$name was $what", emptyMap()))
                     warn(Finding("files:$name", "stop", "A planted file was $what", "$name in Downloads was $what.", "Android doesn’t say by whom. Check which apps may see all files, and which app was open at that moment."), "files")
@@ -142,6 +160,9 @@ class GuardService : Service() {
         val NAMES = mapOf("cell" to "Tower watch", "honey" to "Honeypot", "files" to "Planted files")
         private val BAIT = mapOf(2323 to "\r\nBusyBox v1.31.1 built-in shell (ash)\r\nlogin: ", 2222 to "SSH-2.0-dropbear_2019.78\r\n", 8080 to "HTTP/1.1 401 Unauthorized\r\nServer: lighttpd/1.4.35\r\nWWW-Authenticate: Basic realm=\"IP Camera\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", 1883 to "")
         private val FAKE = mapOf(2323 to "router login", 2222 to "SSH server", 8080 to "camera", 1883 to "smart home hub")
+
+        /** The fake doors that are really open. Another app may hold one of the ports. */
+        @Volatile var listening = emptyList<Int>()
 
         fun on(c: Context): Set<String> = c.getSharedPreferences("app", MODE_PRIVATE).getStringSet("guards", emptySet())!!
         fun set(c: Context, tool: String, on: Boolean) {
@@ -171,8 +192,9 @@ class GuardService : Service() {
         }
 
         fun unplant(c: Context, store: Store, name: String) {
-            store.one("SELECT data FROM seen WHERE kind = 'bait' AND key = ?", name)?.let { runCatching { c.contentResolver.delete(android.net.Uri.parse(it["data"] as String), null, null) } }
+            val was = store.one("SELECT data FROM seen WHERE kind = 'bait' AND key = ?", name)
             store.run("DELETE FROM seen WHERE kind = 'bait' AND key = ?", name)
+            was?.let { runCatching { c.contentResolver.delete(android.net.Uri.parse(it["data"] as String), null, null) } }
             set(c, "files", planted(store).isNotEmpty())
         }
         private fun word() = List(3) { "bcdfghklmnprstvz".random().toString() + "aeiou".random() }.joinToString("") + (10..99).random()
