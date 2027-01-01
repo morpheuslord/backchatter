@@ -30,6 +30,10 @@ class Phone extends ChangeNotifier {
   final minute = ValueNotifier<List<(int, int)>>(const []);
   Map<String, String> prefs = {};
   Reading? reading;
+  /// A session sending one app's traffic to Burp, if any.
+  Burp? burp;
+  /// The rooted system-store cert install: whether the phone is rooted, and whether it's on now.
+  Rec root = const {};
   Rec ca = const {};
   /// The plain result of the current or last decryption attempt: title, detail, job.
   Rec verdict = const {};
@@ -84,6 +88,8 @@ class Phone extends ChangeNotifier {
     lock = s['lock'] == true; secure = s['secure'] == true; on = s['on'] == true; vpn = s['vpn'] == true; usage = s['usage'] == true; battery = s['battery'] == true;
     running = s['running'] == null ? null : Capture(Rec.from(s['running'] as Map));
     reading = s['reading'] == null ? null : Reading(Rec.from(s['reading'] as Map));
+    burp = s['burp'] == null ? null : Burp(Rec.from(s['burp'] as Map));
+    root = Rec.from(s['root'] as Map? ?? const {});
     ca = Rec.from(s['ca'] as Map? ?? const {});
     verdict = Rec.from(s['verdict'] as Map? ?? const {});
     requests = s['requests'] as int? ?? 0;
@@ -148,6 +154,17 @@ class Reading {
   int get until => r['until'] as int;
   String? get hold => r['hold'] as String?;
   bool get answers => r['holdAnswers'] == true;
+}
+
+/// A session sending one app's traffic to an upstream proxy (Burp).
+class Burp {
+  Burp(this.r);
+  final Rec r;
+  String get pkg => r['pkg'] as String;
+  int get until => r['until'] as int;
+  String get host => r['host'] as String;
+  int get port => r['port'] as int;
+  String get at => '$host:$port';
 }
 
 class App implements Comparable<App> {
