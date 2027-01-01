@@ -114,11 +114,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void pick(int i) => setState(() { on = i; seen.add(i); });
 
   @override
-  void initState() { super.initState(); now = this; WidgetsBinding.instance.addObserver(this); Phone.it.about('shared').addListener(shared); Phone.it.addListener(opened); shared(); }
+  void initState() { super.initState(); now = this; WidgetsBinding.instance.addObserver(this); Phone.it.about('shared').addListener(shared); Phone.it.addListener(opened); shared(); Kit.it.load(); }
   /// A link shared from another app opens the link page, once the owner has unlocked Backchatter.
   void shared() async { final s = Phone.it.locked ? null : await Phone.ask<String>('shared'); if (s != null && mounted) context.go(LinkPage(text: s)); }
   bool locked = Phone.it.locked;
-  void opened() { if (locked && !Phone.it.locked) shared(); locked = Phone.it.locked; }
+  void opened() { if (locked && !Phone.it.locked) { shared(); Kit.it.load(); } locked = Phone.it.locked; }
   @override
   void dispose() { now = null; Phone.it.about('shared').removeListener(shared); Phone.it.removeListener(opened); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
