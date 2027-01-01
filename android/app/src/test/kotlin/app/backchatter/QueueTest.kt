@@ -48,7 +48,7 @@ class QueueTest {
         db.put("personal", "http" to 5, "at" to t0, "kind" to "Location")
         db.put("seen", "kind" to "cell", "key" to "404-45-7-99", "last" to t0, "data" to "{\"gen\":\"4G\",\"mcc\":\"404\",\"mnc\":\"45\",\"area\":7,\"cell\":99,\"operator\":\"Op\"}")
         for (i in 0..2) db.put("place", "kind" to "cell", "key" to "404-45-7-99", "at" to t0 / 600_000 * 600_000 + i, "lat" to 12.97167, "lon" to 77.59456, "level" to -90)
-        db.put("seen", "kind" to "wifi", "key" to "aa:bb:cc:dd:ee:ff", "last" to t0, "data" to "{\"ssid\":\"Cafe\",\"channel\":6,\"security\":\"Open\"}")
+        db.put("seen", "kind" to "wifi", "key" to "aa:bb:cc:dd:ee:ff", "last" to t0, "data" to "{\"ssid\":\"Cafe\",\"channel\":6,\"band\":\"6 GHz\",\"security\":\"Open\"}")
         db.put("place", "kind" to "wifi", "key" to "aa:bb:cc:dd:ee:ff", "at" to t0, "lat" to 12.9, "lon" to 77.5, "level" to -60)
         db.put("seen", "kind" to "ble", "key" to "11:22:33:44:55:66", "last" to t0, "data" to "{}"); db.put("place", "kind" to "ble", "key" to "11:22:33:44:55:66", "at" to t0, "lat" to 1.0, "lon" to 1.0, "level" to -50)
         db.put("run", "id" to 1, "tool" to "sat", "at" to t0, "state" to "ok", "result" to "No spoofing", "data" to "{\"sats\":[{\"sys\":\"GPS\",\"id\":7,\"az\":10.5,\"el\":40,\"db\":33.1,\"used\":true},{\"sys\":\"NavIC\",\"id\":2,\"db\":30}],\"lat\":12.9,\"lon\":77.5,\"accuracy\":4.2}")
@@ -82,6 +82,8 @@ class QueueTest {
         assertEquals(setOf("app", "app.change", "server", "flow", "http", "session", "app.use", "tower.seen", "wifi.seen", "sat.seen", "sat.fix", "tool.run", "board.job", "finding", "tower.alert", "nfc.tag"), by.keys)
         assertEquals("one reading of a tower in ten minutes", 1, by["tower.seen"]!!.size)
         by["tower.seen"]!![0].let { assertEquals("LTE", it.getJSONObject("body").getString("radio")); assertEquals(-90, it.getJSONObject("body").getInt("dbm")); assertEquals(12.97167, it.getJSONObject("place").getDouble("lat"), 0.0) }
+        // Fix 7: the band rides along, so the server tells 6 GHz networks from 5 GHz ones.
+        by["wifi.seen"]!![0].let { assertEquals("6 GHz", it.getJSONObject("body").getString("band")); assertEquals("aa:bb:cc:dd:ee:ff", it.getJSONObject("body").getString("bssid")) }
         by["flow"]!!.sortedBy { it.getLong("at") }.map { it.getJSONObject("body").getString("version") }.let { assertEquals("the version it had then", listOf("1", "2"), it) }
         val s = by["session"]!![0]
         assertTrue(by["flow"]!!.all { it.getString("session") == s.getString("id") } && by["app.use"]!!.size == 2)
@@ -155,7 +157,7 @@ class QueueTest {
 
     @Test fun `a flow carries the wifi link it ran over, as the wifi_link uuid`() {
         q.enable("net")
-        val link = WifiLink.idFor(5)
+        val link = WifiLink.idFor(t0, 5, "salt")
         java.util.UUID.fromString(link) // the link id the server gets is a real UUID, like the wifi.link record's own id
         db.put("flow", "id" to 1, "at" to t0 + 1, "ended" to t0 + 9, "pkg" to "com.example.a", "proto" to 6, "ip" to "192.0.2.1", "port" to 443, "host" to "h", "up" to 1, "down" to 2, "failed" to 0, "blocked" to 0, "link" to link)
         flow(2, t0 + 9) // opened before tracking caught a link, so it sends none
