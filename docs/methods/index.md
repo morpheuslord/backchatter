@@ -61,6 +61,8 @@ Server methods were tested in running containers, with made-up data. None of the
 | Method | Answers | Tested |
 |---|---|---|
 | [Wi-Fi scan](radio.md#wi-fi-scan) | Networks nearby, and copies of known ones | <span class="is-wait">Written</span> |
+| [Distance and place](radio.md#distance-and-place) | How far a transmitter is, and where it stands | <span class="is-wait">Code tests</span> |
+| [Bluetooth records](radio.md#bluetooth-records) | What nearby devices announce | <span class="is-wait">Code tests</span> |
 | [Bluetooth tags](radio.md#bluetooth-tags) | Whether a tracking tag travels with you | <span class="is-wait">Written</span> |
 | [Tower checks](radio.md#tower-checks) | Signs of a fake cell tower | <span class="is-wait">Code tests, in part</span> |
 | [Satellite checks](radio.md#satellite-checks) | Signs of a faked position | <span class="is-wait">Written</span> |

@@ -6,6 +6,8 @@ None of these has been tried with the real thing yet: no tag, no USB device, no 
 
 The phone's NFC chip reads a tag's type, ID, contents and raw bytes at 13.56 MHz. It can write contents to a blank tag, or show a saved tag to another phone. [NFC and RFID](../app/nfc.md) has the steps. A USB reader that types like a keyboard adds cards at other frequencies.
 
+The phone also notes the whole exchange: every command sent, every answer, and how long the tag stayed.
+
 Limits
 :   Copies contents, never the ID or a secret key.
 :   Of bank cards and passports, only the kind is kept.
