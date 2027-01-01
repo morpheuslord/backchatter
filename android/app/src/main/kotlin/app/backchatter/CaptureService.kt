@@ -46,6 +46,7 @@ class CaptureService : VpnService() {
     private var ticks = 0
     private var capture: Map<String, Any?>? = null
     @Volatile private var tape: Tape? = null
+    @Volatile private var grabber: Grabber? = null
     private lateinit var rules: Rules
     private val dark = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { worker.post { rules.front = ""; Decrypt.stop(this@CaptureService, "the screen locked"); ToBurp.stop(this@CaptureService, "the screen locked"); Root.stop(this@CaptureService, "the screen locked"); notices.notify(NOTICE, notice()) } }
@@ -94,6 +95,9 @@ class CaptureService : VpnService() {
         notices.notify(NOTICE, notice())
     }
 
+    /** Whole packets are captured for the server only while watching runs and the server takes them. */
+    private fun capturePackets() = Link.stage(this) == Link.ON && Link.prefs(this).getBoolean("started", false) && Link.takes(this, "packets")
+
     /** Keeps the packets too, if the owner asked for it. */
     private fun keep() {
         val c = capture ?: return
@@ -129,11 +133,15 @@ class CaptureService : VpnService() {
         tunnel = fd
         val m = Monitor(store, apps::owner, started).also { monitor = it }
         val f = Forwarder(
-            write = { p -> tape?.packet(p, p.size, false); try { Os.write(fd.fileDescriptor, p, 0, p.size) } catch (_: ErrnoException) {} },
+            write = { p -> tape?.packet(p, p.size, false); grabber?.packet(p, p.size, false); try { Os.write(fd.fileDescriptor, p, 0, p.size) } catch (_: ErrnoException) {} },
             protect = { c -> when (c) { is SocketChannel -> protect(c.socket()); is DatagramChannel -> protect(c.socket()) } },
             ownerOf = { proto, local, remote -> cm.getConnectionOwnerUid(proto, local, remote) },
             sink = m, policy = rules, mtu = MTU,
         ).also { forwarder = it }
+        // A fresh spell: whole-packet capture for the server and the raw view, tied to this forwarder's flows.
+        val run = java.util.UUID.randomUUID().toString()
+        Recent.start(run)
+        grabber = Grabber(run, started * 1000, Link.packets(store), android.os.Process.myUid(), Link.prefs(this).getString("url", null)?.let { Address.of(it) }?.host, f::tapped, apps::owner).also { it.on = capturePackets(); it.start() }
         thread(name = "forward") { try { f.run() } catch (e: Exception) { Log.e(TAG, "Forwarder ended", e); worker.post { shut("error") } } }
         thread(name = "tunnel") { try { read(fd, f) } finally { fd.close() } }
         follow()
@@ -150,7 +158,7 @@ class CaptureService : VpnService() {
         while (tunnel === fd) try {
             if (Os.poll(poll, 500) == 0) continue
             val n = Os.read(fd.fileDescriptor, buffer, 0, buffer.size)
-            if (n > 0) { tape?.packet(buffer, n, true); f.offer(buffer.copyOf(n), n) }
+            if (n > 0) { tape?.packet(buffer, n, true); grabber?.packet(buffer, n, true); f.offer(buffer.copyOf(n), n) }
         } catch (e: ErrnoException) {
             if (e.errno != OsConstants.EAGAIN && e.errno != OsConstants.EINTR) { if (tunnel === fd) worker.post { shut("error") }; return }
         } catch (_: java.io.IOException) { return }
@@ -199,6 +207,7 @@ class CaptureService : VpnService() {
             ToBurp.session?.let { if (t > it.until) { ToBurp.stop(this@CaptureService, "15 minutes were over"); notices.notify(NOTICE, notice()) } }
             Root.session?.let { if (t > it.until) { Root.stop(this@CaptureService, "15 minutes were over"); notices.notify(NOTICE, notice()) } }
             if (rules.watches) rules.front = Use.front(this@CaptureService, t) ?: rules.front
+            if (ticks % 5 == 0) grabber?.on = capturePackets()
             if (ticks % 5 == 0 && rules.undoLate(t)) Live.changed()
             if (ticks % 3600 == 0) store.clean(t)
             if (ticks % 600 == 599) { m.forgetOwners(); apps.refresh() }
@@ -242,6 +251,7 @@ class CaptureService : VpnService() {
         if (capture != null || how != "stopped") finish(how)
         watch?.let(cm::unregisterNetworkCallback); watch = null
         worker.removeCallbacks(tick)
+        grabber?.stop(); grabber = null
         forwarder?.stop(); forwarder = null
         monitor?.flush(); monitor = null
         Decrypt.stop(this, "watching was turned off")
