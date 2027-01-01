@@ -2,6 +2,7 @@ package app.backchatter
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -217,6 +218,35 @@ class PacketsTest {
         assertTrue("a new run id", fresh != run)
         assertEquals("the leftover packet moved to it", 1, pk.count(fresh))
         assertEquals("and is numbered from scratch", 1, pk.batch(fresh))
+    }
+
+    /** Fix 2: a refusal (have() throws) ends the attempt and must NOT be mistaken for a backwards have and restart. */
+    @Test fun `a refused have does not restart the run`() {
+        pk.submit(grab(1, "f", "h", 0, 40)); assertEquals(1, pk.batch(run))
+        pk.confirm(run, 1) // acked = 1; a refusal that returned 0 would once have looked like a backwards have
+        pk.submit(grab(1, "f", "h", 2_000_000, 40)); assertEquals(2, pk.batch(run))
+        val refusing = object : PacketWire {
+            override fun have(run: String): Int = throw java.io.IOException("503")
+            override fun send(raw: ByteArray) = "id"
+            override fun answer(): JSONObject = throw IllegalStateException("nothing should be sent after a refused have")
+        }
+        assertThrows(java.io.IOException::class.java) { pk.pump(run, refusing) }
+        assertEquals("the run is left in place, not abandoned", listOf(run), pk.runs())
+        assertEquals("its packet waits for a later pass", 1, pk.count(run))
+    }
+
+    /** Fix 3: when the server also refuses the empty filler, the phone closes rather than resending it forever. */
+    @Test fun `a refused filler closes the connection instead of looping`() {
+        pk.submit(grab(1, "f", "h", 0, 40)); assertEquals(1, pk.batch(run))
+        val wire = object : PacketWire {
+            var sends = 0
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray): String { if (++sends > 50) throw IllegalStateException("pump kept resending the filler"); return "id$sends" }
+            override fun answer(): JSONObject = JSONObject().put("id", "id$sends").put("error", "can’t unseal it")
+        }
+        assertThrows(java.io.IOException::class.java) { pk.pump(run, wire) }
+        assertTrue("the real message then one filler, then it stopped, sends was ${wire.sends}", wire.sends in 2..3)
+        assertEquals("the unreadable message's packet is gone, the connection closed", 0, pk.count(run))
     }
 
     /** Fix 7c: {"id","error"} means a message can't be read; its packets go and an empty filler keeps its number's place. */

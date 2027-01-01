@@ -285,7 +285,8 @@ class Queue(private val db: Db) {
             val d = JSONObject(p["data"] as String); val at = p["at"] as Long
             fun x(k: String) = d.opt(k).takeIf { it != JSONObject.NULL }
             val more = mapOf("place" to place(p["lat"], p["lon"]), "labels" to listOf("location"))
-            if (!id.startsWith("cell")) return rec("wifi.seen", id, at, mapOf("ssid" to x("ssid"), "bssid" to p["key"], "channel" to x("channel"), "dbm" to p["level"], "security" to x("security")), more)
+            // band tells 6 GHz from 5 GHz, whose distances are worked out differently; without it they come out wrong.
+            if (!id.startsWith("cell")) return rec("wifi.seen", id, at, mapOf("ssid" to x("ssid"), "bssid" to p["key"], "channel" to x("channel"), "band" to x("band"), "dbm" to p["level"], "security" to x("security")), more)
             // The server draws the tower's distance ring from the timing advance and, where the app already looked it up,
             // BeaconDB's position (kept beside the tower; no network call here). All optional: without them, no ring.
             val body = HashMap<String, Any?>()
