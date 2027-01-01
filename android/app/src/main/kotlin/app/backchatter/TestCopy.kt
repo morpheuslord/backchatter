@@ -191,11 +191,11 @@ object TestCopy {
                             return
                         }
                         runCatching { app.unregisterReceiver(this) }
-                        if (status != PackageInstaller.STATUS_SUCCESS) android.util.Log.w("Backchatter", "Install: $status ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+                        if (status != PackageInstaller.STATUS_SUCCESS) android.util.Log.w("Backchatter", "Install status $status")
                         Live.tell("copy", mapOf("pkg" to pkg, "done" to true, "ok" to (status == PackageInstaller.STATUS_SUCCESS), "why" to why(status, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), original)))
                     }
                 }
-                app.registerReceiver(hear, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED.takeIf { Build.VERSION.SDK_INT >= 33 } ?: 0)
+                androidx.core.content.ContextCompat.registerReceiver(app, hear, IntentFilter(action), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
                 try { s.commit(PendingIntent.getBroadcast(app, id, Intent(action).setPackage(app.packageName), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT).intentSender) } catch (e: Exception) { app.unregisterReceiver(hear); throw e }
                 sent = true
             } } finally { if (!sent) runCatching { pi.abandonSession(id) } }
