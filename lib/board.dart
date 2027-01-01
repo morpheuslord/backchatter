@@ -236,7 +236,7 @@ class _BoardState extends State<_Board> {
 
   List<Widget> _captures() => [
     if (files.isNotEmpty) Head('Captures', note: 'Kept for 3 months'),
-    for (final f in files) Line(icon: LucideIcons.fileDigit, title: f['name'] as String, sub: '${size(f['size'] as num)}, ${when(f['at'] as int).toLowerCase()}', onTap: () => file(f)),
+    for (final f in files) Line(icon: LucideIcons.fileDigit, title: f['name'] as String, sub: '${size(f['size'] as num)}, ${uncap(when(f['at'] as int))}', onTap: () => file(f)),
   ];
 
   List<Widget> _idle(String id) {

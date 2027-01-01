@@ -26,6 +26,9 @@ String day(int ms, {int? now}) {
   return '${d.day} ${months[d.month - 1].substring(0, 3)}${d.year == at(n).year ? '' : ' ${d.year}'}';
 }
 
+/// Today and yesterday inside a sentence. Names of months keep their capital.
+String uncap(String s) => RegExp('^(Today|Yesterday|Just)').hasMatch(s) ? s.toLowerCase() : s;
+
 String when(int ms, {int? now}) => '${day(ms, now: now)}, ${hm(ms)}';
 
 /// A length of time as a clock: 3:24 or 1:03:24.

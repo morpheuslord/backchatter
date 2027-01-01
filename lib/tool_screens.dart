@@ -110,7 +110,7 @@ class _FilesPageState extends State<FilesPage> {
 
   void show(Rec f) { final name = f['name'] as String, l = visits.where((v) => v['who'] == name).toList(); sheet(context, name, (c) => [
     Facts([('In', 'Downloads'), ('Planted', when(f['first'] as int))]),
-    for (final v in l) Line(lead: Icon(LucideIcons.eye, size: 20, color: c.t.stop), title: '${cap('${v['what']}')} ${when(v['at'] as int).toLowerCase()}', sub: (v['said'] as String?)?.isNotEmpty == true ? '${Phone.it.name(v['said'] as String)} was the last app on the screen. That doesn’t prove it was the one.' : 'Android doesn’t say by which app', lines: 2),
+    for (final v in l) Line(lead: Icon(LucideIcons.eye, size: 20, color: c.t.stop), title: '${cap('${v['what']}')} ${uncap(when(v['at'] as int))}', sub: (v['said'] as String?)?.isNotEmpty == true ? '${Phone.it.name(v['said'] as String)} was the last app on the screen. That doesn’t prove it was the one.' : 'Android doesn’t say by which app', lines: 2),
     if (l.isEmpty) say(c, 'Nothing has opened it.'),
     Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 4), child: Row(children: [Btn('Remove the file', () async { Navigator.pop(c); await attempt<void>(context, 'unplant', name); await Kit.it.load(); await load(); }, kind: Kind.stop, icon: LucideIcons.trash2, wide: true)])),
   ]); }
@@ -122,7 +122,7 @@ class _FilesPageState extends State<FilesPage> {
       if (l.isNotEmpty) Line(title: 'Watch the files', sub: on ? 'You get a warning when one is opened' : 'Off, so nothing is noticed', end: Toggle(on, (v) => Kit.it.guard(context, 'files', v), name: 'Watch the files')),
       for (final f in l) Builder(builder: (context) {
         final v = visits.where((v) => v['who'] == f['name']).firstOrNull;
-        return Line(lead: Icon(_bait(f['name'] as String), size: 20, color: v == null ? context.t.ink : context.t.stop), title: f['name'] as String, sub: v == null ? 'Untouched since ${when(f['first'] as int).toLowerCase()}' : '${cap('${v['what']}')} ${when(v['at'] as int).toLowerCase()}', subColor: v == null ? null : context.t.stop, onTap: () => show(f));
+        return Line(lead: Icon(_bait(f['name'] as String), size: 20, color: v == null ? context.t.ink : context.t.stop), title: f['name'] as String, sub: v == null ? 'Untouched since ${uncap(when(f['first'] as int))}' : '${cap('${v['what']}')} ${uncap(when(v['at'] as int))}', subColor: v == null ? null : context.t.stop, onTap: () => show(f));
       }),
       if (files != null && l.isEmpty) Empty(LucideIcons.bird, 'No files planted', 'A planted file looks worth stealing. You never open it, so when something does, an app is going through your files.', action: 'Plant a file', onAction: plant)
       else if (l.isNotEmpty) say(context, 'These files only notice. They don’t stop anyone, and Android doesn’t say which app it was. Your own file manager or a backup app can set one off too.', top: 12),
@@ -195,7 +195,7 @@ class _LinkPageState extends State<LinkPage> {
         if (code != null) ...[Head(code.$1, top: 12), say(context, code.$2, top: 0)],
         if (busy == null && r != null && (code == null || hops.isNotEmpty)) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(r!['result'] as String, style: sans(21, w: 600, c: state == 'ok' || state == 'none' ? t.ink : t.state(state!))),
-          if (c.text.trim().isEmpty || ago(r!['at'] as int) != 'Just now') Text('${d['url']}, ${ago(r!['at'] as int).toLowerCase()}', maxLines: 2, overflow: TextOverflow.ellipsis, style: sans(13, c: t.dim)),
+          if (c.text.trim().isEmpty || ago(r!['at'] as int) != 'Just now') Text('${d['url']}, ${uncap(ago(r!['at'] as int))}', maxLines: 2, overflow: TextOverflow.ellipsis, style: sans(13, c: t.dim)),
           if (d['host'] != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text.rich(TextSpan(text: 'It ends at ', children: [TextSpan(text: '${d['host']}', style: mono(15, w: 600, c: t.ink))]), style: sans(15, c: t.ink))),
         ])),
         if (busy == null) for (final s in signs) if (!'${s['text']}'.startsWith('It ends at')) sign(context, s['state'] as String, s['text'] as String),
@@ -275,7 +275,7 @@ class _NoticesPageState extends State<NoticesPage> with WidgetsBindingObserver {
         say(context, 'The days Android still remembers, 7 at most, by hour. Most come around ${top.$1}:00.', top: 0),
         Totals([('Today', '$today'), ('7 days', '${times.length}'), ('Midnight to 6', '$night')]),
         const Head('By app', top: 8),
-        for (final a in apps) Line(lead: AppIcon(a['pkg'] as String), title: Phone.it.name(a['pkg'] as String), sub: 'Last ${when(a['at'] as int).toLowerCase()}', end: figure(context, '${a['n']}'), onTap: () => context.go(AppPage(a['pkg'] as String))),
+        for (final a in apps) Line(lead: AppIcon(a['pkg'] as String), title: Phone.it.name(a['pkg'] as String), sub: 'Last ${uncap(when(a['at'] as int))}', end: figure(context, '${a['n']}'), onTap: () => context.go(AppPage(a['pkg'] as String))),
         say(context, 'Android tells only the app and the time, never the words.'),
       ],
     ]);
