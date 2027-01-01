@@ -40,8 +40,6 @@ List<Widget> bodyOf(BuildContext context, String id, Rec d) {
     'ble' => d['devices'] == null ? const [] : [BleBody(d)],
     'cell' => [CellTabs(d, live, now: d['towers'] == null ? const [] : cellBody(context, d))],
     'sat' => d['sats'] == null ? const [] : [SkyTabs(d, live, sky: SkyBody(d, live))],
-    'sound' => soundBody(context, d, live),
-    'magnet' => magnetBody(context, d, live),
     'home' => recs(d['devices']).isEmpty ? const [] : [HomeBody(d)],
     'posture' => postureBody(context, d),
     'integrity' => live ? const [] : proofBody(context, d),
@@ -297,33 +295,6 @@ class _SkyBodyState extends State<SkyBody> {
       ],
     ]);
   }
-}
-
-// ---------- sound and magnets ----------
-
-List<Widget> soundBody(BuildContext context, Rec d, bool live) {
-  final bars = [...?(d['bars'] as List?)?.cast<num>()], peak = [...?(d['peak'] as List?)?.cast<num>()], khz = (d['khz'] as num?)?.toDouble(), t = context.t;
-  if (bars.isEmpty) return const [];
-  return [
-    Fig(300, khz == null ? 'Loudness from 0 to 24 kHz' : 'Loudness, with a tone at $khz kHz', (c, s, t) => tones(c, s, bars, peak, khz, t)),
-    say(context, 'Low sounds on the left, high ones on the right.${peak.isEmpty ? '' : ' The thin line keeps the loudest moment.'}', top: 0),
-    Line(lead: Icon(khz == null ? LucideIcons.ear : LucideIcons.eye, size: 20, color: khz == null ? t.ink : t.leak), title: khz == null ? 'No beacon${live ? ' so far' : ''}' : '$khz kHz beacon nearby', sub: khz == null ? 'No clear tone above 17 kHz' : 'Shops and ads use these to follow phones', subColor: khz == null ? null : t.leak),
-    if (khz != null || !live) Facts([('Stands out by', d['over'] == null ? null : '${d['over']} dB'), ('Counts from', '18 dB, heard 3 times')]),
-    say(context, 'The sound is measured and thrown away. Nothing is recorded.'),
-  ];
-}
-
-List<Widget> magnetBody(BuildContext context, Rec d, bool live) {
-  final v = [...?(d['values'] as List?)?.cast<num>()], start = d['start'] as num?, top = d['max'] as num?, ut = live ? d['ut'] as num? : top;
-  if (v.isEmpty || ut == null) return const [];
-  final up = ut - (start ?? ut);
-  return [
-    Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text.rich(TextSpan(text: '$ut', children: [TextSpan(text: ' µT', style: sans(20, c: context.t.dim))]), style: sans(52, w: 700, c: context.t.ink, h: 1.1).copyWith(fontFeatures: const [FontFeature.tabularFigures()]))),
-    Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text(live ? (up > 60 ? 'Much stronger than where you started' : up > 15 ? 'Stronger than where you started' : up < -15 ? 'Weaker than where you started' : 'About the same as where you started') : 'The highest in this run', style: sans(15, c: context.t.ink))),
-    Fig(150, 'Field strength over time', (c, s, t) => line(c, Rect.fromLTWH(0, 8, s.width, s.height - 16), v, t)),
-    Facts([('At the start', start == null ? null : '$start µT'), ('Highest', top == null ? null : '$top µT')]),
-    say(context, live ? 'Move the top of the phone slowly along the wall or table. A sharp rise means metal, wiring or a magnet.' : 'The earth itself gives 25 to 65 µT. Much more means a magnet, iron or wiring close by.'),
-  ];
 }
 
 // ---------- home network ----------

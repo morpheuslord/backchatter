@@ -6,9 +6,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import kotlin.concurrent.thread
-import kotlin.math.PI
-import kotlin.math.roundToInt
-import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -38,25 +35,6 @@ class ToolsTest {
     @Test fun honestSitesStayClean() {
         for (s in listOf("https://www.google.com/search?q=a", "https://PayPal.com", "https://google.co.in", "https://www.amazon.de", "https://amazon.co.uk/x", "https://pineapple.com", "https://münchen.de", "https://пример.рф", "https://en.wikipedia.org/wiki/Paypal", "https://fonts.googleapis.com", "https://someone.github.io/page", "https://retail.onlinesbi.sbi", "https://sbi.bank.in", "https://uidai.gov.in", "https://news.ycombinator.com", "https://click.example.com", "https://google.com./"))
             assertEquals("$s ${signs(s)}", "ok", worst(s))
-    }
-
-    private fun tone(hz: Double, loud: Double) = DoubleArray(2048).also { sum -> repeat(10) { r -> Sensors.power(ShortArray(4096) { i -> (loud * sin(2 * PI * hz * (r * 4096 + i) / 48_000) + 40 * Math.random() - 20).roundToInt().toShort() }).forEachIndexed { i, v -> sum[i] += v } } }
-
-    @Test fun findsATone() {
-        val (khz, over) = Sensors.loudest(tone(18_600.0, 300.0), 10)
-        assertEquals(18.6, khz, .05); assertTrue("$over", over > 18)
-        assertTrue(Sensors.loudest(tone(18_600.0, 0.0), 10).second < 18)
-        // A loud tone people can hear isn't a beacon.
-        assertTrue(Sensors.loudest(tone(3_000.0, 8000.0), 10).second < 18)
-        assertEquals(18_600 * 96 / 24_000, Sensors.bars(tone(18_600.0, 300.0), 10).withIndex().maxBy { it.value }.index)
-    }
-
-    @Test fun beaconsMustComeBack() {
-        val b = Sensors.Beacon()
-        assertTrue(!b.add(18.6, 30.0) && !b.add(19.9, 40.0) && !b.add(18.6, 10.0) && !b.add(18.5, 25.0))
-        assertNull(b.khz)
-        assertTrue(b.add(18.6, 28.0))
-        assertEquals(18.6, b.khz!!, 0.0); assertEquals(30.0, b.over, 0.0)
     }
 
     @Test fun scansKeepToAndroidsLimit() {

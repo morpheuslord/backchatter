@@ -32,8 +32,6 @@ const groups = <(String, List<Tool>)>[
     Tool('ble', LucideIcons.bluetooth, 'Bluetooth', 'Which devices are near, and whether a tag follows you'),
     Tool('cell', LucideIcons.radioTower, 'Cell towers', 'Which tower you use, and whether it behaves oddly', mode: Mode.live),
     Tool('sat', LucideIcons.satellite, 'Satellites', 'What the phone hears, and whether your position is faked'),
-    Tool('sound', LucideIcons.ear, 'Sound beacons', 'Sounds above your hearing that shops and ads use to spot phones'),
-    Tool('magnet', LucideIcons.magnet, 'Magnets', 'Finds magnets and wiring behind a wall or under a table'),
   ]),
   ('Your networks', [
     Tool('home', LucideIcons.houseWifi, 'Home network', 'What is on your Wi-Fi, and which doors are open'),
@@ -316,7 +314,7 @@ class Tile extends StatelessWidget {
 // ---------- sweeps ----------
 
 const sweeps = [
-  ('New room', 'Hotel, rental or meeting room', ['wifi', 'ble', 'sound', 'cell']),
+  ('New room', 'Hotel, rental or meeting room', ['wifi', 'ble', 'cell']),
   ('Before joining a Wi-Fi', 'Copies and odd towers', ['wifi', 'cell']),
   ('Someone had my phone', 'Border, repair shop or a lost hour', ['posture', 'integrity', 'calls']),
   ('Travel day', 'Tags, towers and position', ['ble', 'cell', 'sat']),
@@ -345,7 +343,7 @@ class SweepPage extends StatefulWidget {
 }
 
 /// How long a sweep gives each scan. On its own page a scan goes on until stopped.
-const _short = {'wifi': 12, 'ble': 15, 'sound': 15, 'cell': 10, 'sat': 45, 'home': 60};
+const _short = {'wifi': 12, 'ble': 15, 'cell': 10, 'sat': 45, 'home': 60};
 
 class _SweepPageState extends State<SweepPage> {
   final done = <String, Rec?>{};

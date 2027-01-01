@@ -93,7 +93,8 @@ object TestCopy {
     private fun place(c: Context, pkg: String): File { if (!NAME.matches(pkg)) throw Cant("That app’s name isn’t valid"); return File(home(c), pkg) }
     private fun row(store: Store, pkg: String) = store.one("SELECT * FROM testcopy WHERE pkg = ?", pkg)
     private fun drop(c: Context, store: Store, pkg: String) { place(c, pkg).deleteRecursively(); store.run("DELETE FROM testcopy WHERE pkg = ?", pkg) }
-    private fun apks(d: File) = d.listFiles().orEmpty().filter { it.name.endsWith(".apk") }.sortedBy { it.name.substringBefore('.').toIntOrNull() ?: 0 }
+    /** Every kept part of an app in one folder, base first, in the order they were kept (0.apk, 1.apk, ...). For a split app this is base plus all splits, so a restore installs the whole set, not just the base. */
+    internal fun apks(d: File) = d.listFiles().orEmpty().filter { it.name.endsWith(".apk") }.sortedBy { it.name.substringBefore('.').toIntOrNull() ?: 0 }
 
     /** Where this app stands. It's read from what is installed, so a step done outside Backchatter counts too. */
     private fun state(c: Context, store: Store, pkg: String): Map<String, Any?> = synchronized(this) {
