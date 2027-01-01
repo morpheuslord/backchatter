@@ -1,0 +1,30 @@
+# One image for api, ingest, worker, ai and egress. The compose file picks the command.
+FROM golang:1.26-trixie AS age
+ENV CGO_ENABLED=0
+RUN go install -trimpath -ldflags="-s -w" filippo.io/age/cmd/age@v1.4.0 filippo.io/age/cmd/age-keygen@v1.4.0
+
+# pg_dump must not be older than the database, and Debian's own is. These come from the same release as the database image.
+FROM postgres:18-trixie AS pg
+RUN mkdir -p /out/bin /out/lib && cd /usr/lib/postgresql/18/bin && cp pg_dump pg_restore /out/bin/ \
+ && ldd pg_dump pg_restore | awk '/=> \//{print $3}' | sort -u | grep -vE '/(libc|libm|libresolv)\.so' | xargs -I{} cp -L {} /out/lib/
+
+FROM python:3.13-slim-trixie AS build
+RUN pip install --no-cache-dir uv==0.11.32
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/app
+WORKDIR /src
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+COPY backchatter ./backchatter
+RUN uv sync --locked --no-dev --no-editable
+
+FROM python:3.13-slim-trixie
+COPY --from=age /go/bin/age /go/bin/age-keygen /usr/local/bin/
+COPY --from=pg /out /opt/pg
+RUN for x in pg_dump pg_restore; do printf '#!/bin/sh\nLD_LIBRARY_PATH=/opt/pg/lib exec /opt/pg/bin/%s "$@"\n' $x > /usr/local/bin/$x; chmod 755 /usr/local/bin/$x; done \
+ && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin backchatter \
+ && install -d -o backchatter -g backchatter -m 700 /data /keys /ai-keys /backups
+COPY --from=build /app /app
+ENV PATH=/app/bin:$PATH PYTHONUNBUFFERED=1 DATA_DIR=/data KEYS_DIR=/keys AI_KEYS_DIR=/ai-keys BACKUPS_DIR=/backups
+USER backchatter
+EXPOSE 8000
+CMD ["uvicorn", "backchatter.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]

@@ -3,10 +3,10 @@
 The phone cleans first. This is the second check, so a bug on the phone doesn't put a password in the archive.
 """
 
-import hashlib
+import hmac
 import re
 
-from . import db
+from . import crypto, db
 
 SECRET_HEADERS = {
     "authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token", "x-csrf-token",
@@ -16,7 +16,7 @@ SECRET_NAMES = re.compile(
     r"(?i)^(?:.*[_\-.])?(pass(?:word|wd|phrase|code)?|secret|token|access_?token|refresh_?token|id_?token|"
     r"auth|api_?key|session_?(?:id|key|token)|sid|csrf|otp|pin|cvv|cvc|signature|sig)$"
 )
-JWT = re.compile(r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*")
+JWT = re.compile(r"(?<![\w-])eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*")
 BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w\-.~+/]{8,}=*")
 PAIR = re.compile(
     r"(?i)([?&;\s\"']|^)((?:[\w\-.]*[_\-.])?(?:password|passwd|secret|token|api_?key|session_?id|otp|cvv))"
@@ -88,7 +88,8 @@ class Cleaner:
         async with db.pool.connection() as c:
             await c.execute("SELECT pg_advisory_xact_lock(7266)")
             for kind, text in sorted(todo):
-                h = hashlib.sha256(f"{kind}:{text}".encode()).digest()
+                # Keyed, so a copy of the database alone doesn't let anyone try out every phone number.
+                h = hmac.digest(crypto.label_key(), f"{kind}:{text}".encode(), "sha256")
                 r = await (await c.execute("SELECT n FROM labels WHERE kind=%s AND hash=%s", (kind, h))).fetchone()
                 if not r:
                     r = await (

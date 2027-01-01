@@ -52,7 +52,8 @@ export function snack(t: string) {
   document.querySelector('.snack')?.remove();
   const d = document.createElement('div');
   d.className = 'snack'; d.setAttribute('role', 'status'); d.textContent = t;
-  (document.querySelector('dialog[open]') ?? document.body).append(d);
+  document.body.append(d);
+  d.popover = 'manual'; d.showPopover();  // above any open dialog, and it outlives one that closes
   setTimeout(() => d.remove(), 3600);
 }
 /** Runs something and says how it went. */

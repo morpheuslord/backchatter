@@ -51,7 +51,7 @@ td.r,th.r{text-align:right}td.mono{font-size:13.5px}tbody tr[data-k]{cursor:poin
 .bar{display:flex;align-items:center;gap:12px;padding:8px 18px;border-top:1px solid var(--line);flex:none}.bar .mono{white-space:nowrap}
 svg text{fill:var(--dim);font:12px Iosevka,monospace}svg .t{fill:var(--ink)}
 .tip{position:fixed;z-index:60;background:var(--ink);color:var(--bg);border-radius:6px;padding:5px 9px;font-size:12.5px;pointer-events:none;max-width:260px}.tip:empty{display:none}
-.snack{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:50;background:var(--ink);color:var(--bg);border-radius:8px;padding:11px 16px;font-weight:500;max-width:calc(100vw - 32px)}
+.snack{position:fixed;inset:auto auto 24px 50%;margin:0;border:0;transform:translateX(-50%);z-index:50;background:var(--ink);color:var(--bg);border-radius:8px;padding:11px 16px;font-weight:500;max-width:calc(100vw - 32px)}
 dialog{border:1px solid var(--p3);border-radius:12px;background:var(--bg);color:var(--ink);padding:22px;width:min(440px,calc(100vw - 32px))}dialog::backdrop{background:#0009}dialog h2{font-size:18px;margin-bottom:6px}
 .menu{display:none}
 @media(max-width:900px){body{overflow:auto}#app{display:block;height:auto}.top{position:sticky;top:0;background:var(--bg);z-index:20;height:56px;padding:0 10px 0 16px;gap:4px}.brand{width:auto;flex:1}.brand small,.find,.top .sp,.pill span:last-child{display:none}.menu{display:grid}.ib,.pill{min-width:44px;height:44px;justify-content:center}

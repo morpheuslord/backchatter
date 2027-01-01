@@ -23,7 +23,7 @@ export function MapView(p: P) {
     return () => { dead = true; h.current?.end(); h.current = null; };
   }, []); // eslint-disable-line
   useEffect(() => { h.current?.redraw(); if (!p.world && h.current && !fitted.current && p.at?.length) { fit(h.current.m, p.at); fitted.current = true; } });
-  useEffect(() => { h.current?.m.setProjection({type: p.globe ? 'globe' : 'mercator'}); }, [p.globe]);
+  useEffect(() => { const m: (Map_ & {ready?: boolean}) | undefined = h.current?.m, go = () => m?.setProjection({type: now.current.globe ? 'globe' : 'mercator'}); if (m?.ready) go(); else m?.once('style.load', go); }, [p.globe]);
   useEffect(() => { if (p.go && h.current) h.current.m.easeTo({center: p.go, zoom: p.world ? undefined : Math.max(h.current.m.getZoom(), p.goZoom ?? 14), duration: matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 700}); }, [p.go?.[0], p.go?.[1]]); // eslint-disable-line
   return <div className="map"><div className="gl" ref={box} />{p.children}{note && <div className="key" style={{position: 'absolute', right: 12, bottom: 40, maxWidth: 300, zIndex: 3}}>{note}</div>}</div>;
 }

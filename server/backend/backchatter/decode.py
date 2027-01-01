@@ -366,10 +366,22 @@ def apply(b: bytes, fields: list[dict], name: str, value) -> bytes:
     return bytes(out)
 
 
+def seal() -> None:
+    """From here on this process can't open a file, make a connection or start a program, so a hostile recording gains nothing."""
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_NOFILE, (0, 0))
+
+
 def main(argv: list[str]) -> dict:
     command, path, form = argv[:3]
     with open(path, "rb") as fh:
         data = fh.read(64_000_000)
+    if form not in ("pcap", "ndef"):
+        import numpy.fft  # noqa: F401 - while they can still be opened
+        import numpy.ma.extras  # noqa: F401
+    out = open(argv[4], "wb") if command == "edit" else None  # noqa: SIM115
+    seal()
     if command == "summary":
         return summary(data, form, float(argv[3]))
     i = int(argv[3])
@@ -393,8 +405,8 @@ def main(argv: list[str]) -> dict:
         data = data[:pos - 8] + sizes + new + data[pos + len(b):]
     else:
         data = new
-    with open(argv[4], "wb") as fh:
-        fh.write(data)
+    out.write(data)
+    out.close()
     return {"ok": True}
 
 

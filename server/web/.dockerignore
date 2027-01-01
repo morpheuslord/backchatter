@@ -1,0 +1,6 @@
+node_modules
+.next
+public/maplibre
+public/maps
+*.tsbuildinfo
+next-env.d.ts

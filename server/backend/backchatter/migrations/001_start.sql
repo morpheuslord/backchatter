@@ -238,6 +238,7 @@ CREATE TABLE browsers (
   secret       bytea NOT NULL,
   previous     bytea,
   rotated      timestamptz NOT NULL DEFAULT now(),
+  confirmed    timestamptz DEFAULT now(),  -- when the newest secret was first used
   passkey      bytea REFERENCES passkeys(id) ON DELETE CASCADE,
   name         text NOT NULL,
   trusted_days integer,                      -- null: ends with the browser, or after 1 hour idle
