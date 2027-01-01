@@ -27,11 +27,13 @@ code() {
   #   non-literal-regexp: built from three fixed words
   #   exported_activity: guardrails.py checks every open part, with one explained exception
   #   use-of-md5: our own kotlin-weak-crypto finds it too, and knows the one place where Android asks for it
+  #   tainted-url-host: takes any text with the Host header for a request to it. CodeQL's SSRF query follows real requests
   #   missing-user: Trivy checks the same, with the two exceptions explained in trivyignore.yaml
   local skip=(c/lang/security/insecure-use-memset python/lang/security/use-defused-xml python/lang/security/use-defused-xml-parse
     python/lang/security/audit/dangerous-asyncio-create-exec-audit kotlin/lang/security/unencrypted-socket
     java/lang/security/audit/crypto/unencrypted-socket javascript/lang/security/audit/detect-non-literal-regexp
-    java/android/security/exported_activity kotlin/lang/security/use-of-md5 dockerfile/security/missing-user)
+    java/android/security/exported_activity kotlin/lang/security/use-of-md5
+    python/django/security/injection/tainted-url-host dockerfile/security/missing-user)
   # Deleted from the copy, because Semgrep's own option needs a rule name that changes with the folder.
   (cd "$cache" && rm -f "${skip[@]/%/.yaml}")
   semgrep scan --error --quiet --severity ERROR --severity WARNING "${from[@]}" \
