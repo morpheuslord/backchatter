@@ -139,6 +139,8 @@ class App implements Comparable<App> {
   int? get used => r['used'] as int?;
   List<int> get hours => (r['hours'] as List?)?.cast<int>() ?? List.filled(24, 0);
   String? get changed => r['changed'] as String?;
+  /// Made by Backchatter for testing, in place of the original.
+  bool get copy => r['copy'] == true && !removed;
   bool get real => r.containsKey('version');
   String? get installer => r['installer'] as String?;
   bool get fromStore => const {'com.android.vending', 'org.fdroid.fdroid', 'org.fdroid.basic', 'app.accrescent.client'}.contains(installer);
@@ -148,6 +150,7 @@ class App implements Comparable<App> {
   /// What most needs saying about this app, and how serious it is.
   (String, String?) sub({int? now, bool usage = true}) {
     if (removed) return ('Uninstalled ${when(r['removed'] as int, now: now)}', null);
+    if (copy) return ('Test copy made by Backchatter', 'wait');
     if (changed == 'signer') return ('Its signing key changed', 'stop');
     if (trackers.isNotEmpty && trackers.length == {for (final h in hosts) tracker(h) ?? h}.length) return ('Only contacts trackers', 'leak');
     if (trackers.isNotEmpty) return (trackers.length == 1 ? 'Talks to ${trackers.first}' : 'Talks to ${trackers.length} trackers', 'leak');

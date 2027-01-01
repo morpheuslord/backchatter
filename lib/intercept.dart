@@ -10,6 +10,7 @@ import 'certs.dart';
 import 'figures.dart';
 import 'home.dart';
 import 'phone.dart';
+import 'testcopy.dart';
 import 'traffic.dart';
 import 'ui.dart';
 import 'words.dart';
@@ -203,6 +204,7 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
           ]),
         ),
         Line(lead: StepNumber(1, done: target != null && ok), title: 'Target', sub: target == null ? 'Pick the one app to read' : '${p.name(target)}. ${can?['why'] ?? ''}', lines: 2, subColor: can != null && !ok ? t.stop : null, onTap: r != null ? null : pick, end: target == null ? null : AppIcon(target)),
+        if (target != null && can?['can'] == 'no') CopyLine(target, then: check),
         Line(lead: StepNumber(2, done: installed), title: 'Certificate', lines: 2, sub: installed ? 'Installed, works until ${day(until!)}' : 'Android only lets you add it by hand', rule: false),
         if (!installed) Padding(
           padding: const EdgeInsets.fromLTRB(52, 0, 16, 12),

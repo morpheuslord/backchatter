@@ -141,6 +141,7 @@ class Store private constructor(private val context: Context) :
         CREATE TABLE notice(at INTEGER, pkg TEXT, loud INTEGER);
         CREATE INDEX notice_at ON notice(at);
         CREATE TABLE cert(host TEXT PRIMARY KEY, port INTEGER, first INTEGER, at INTEGER, sent INTEGER, chain TEXT, trusted INTEGER, why TEXT, was TEXT, changed INTEGER);
+        CREATE TABLE testcopy(pkg TEXT PRIMARY KEY, label TEXT, at INTEGER, version TEXT, signer TEXT, used INTEGER);
         CREATE TABLE usage(capture INTEGER, at INTEGER, pkg TEXT, what TEXT);
         """.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         @Volatile private var it: Store? = null
