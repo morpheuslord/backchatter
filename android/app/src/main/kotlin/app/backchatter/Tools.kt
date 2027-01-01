@@ -132,7 +132,10 @@ object Tools {
     fun saw(store: Store, kind: String, key: String, now: Long, at: Location?, level: Int?, data: Map<String, Any?>): Boolean {
         val was = store.one("SELECT first, n FROM seen WHERE kind = ? AND key = ?", kind, key)
         store.put("seen", "kind" to kind, "key" to key, "first" to (was?.get("first") ?: now), "last" to now, "n" to ((was?.get("n") as Long? ?: 0) + 1), "lat" to at?.latitude, "lon" to at?.longitude, "data" to json(data).toString())
-        if (at != null) store.put("place", "kind" to kind, "key" to key, "at" to now, "lat" to at.latitude, "lon" to at.longitude, "level" to level)
+        // A phone that stays put adds a place every 10 minutes, so months of watching stay small.
+        val last = if (at == null) null else store.one("SELECT at, lat, lon FROM place WHERE kind = ? AND key = ? ORDER BY at DESC LIMIT 1", kind, key)
+        val moved = last == null || now - (last["at"] as Long) > 600_000 || FloatArray(1).also { Location.distanceBetween(last["lat"] as Double, last["lon"] as Double, at!!.latitude, at.longitude, it) }[0] > 100
+        if (at != null && moved) store.put("place", "kind" to kind, "key" to key, "at" to now, "lat" to at.latitude, "lon" to at.longitude, "level" to level)
         return was == null
     }
 }
