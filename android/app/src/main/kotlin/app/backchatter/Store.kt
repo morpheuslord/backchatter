@@ -77,6 +77,8 @@ class Store private constructor(private val context: Context) :
         run("DELETE FROM place WHERE kind = 'ble' AND at < ?", now - 86_400_000L)
         // Bluetooth readings sent over time are other people's devices too, so one day like the rest of Bluetooth.
         run("DELETE FROM ble_seen WHERE at < ?", now - 86_400_000L)
+        // The copy waiting in the outbox to reach the server expires with it, even if the server was never reachable.
+        run("DELETE FROM outbox WHERE kind IN ('ble', 'refused:ble') AND at < ?", now - 86_400_000L)
         // Networks you joined are connection history, like flows.
         run("DELETE FROM wifi_link WHERE left > 0 AND left < ?", now - 90 * 86_400_000L)
         // Offline packets live at most seven days, whether or not the server ever took them.
