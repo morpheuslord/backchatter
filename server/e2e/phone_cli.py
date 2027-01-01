@@ -49,11 +49,33 @@ def load() -> Phone:
     return p
 
 
-def flow(t, pkg, version="2.1.0", screen=True):
+def flow(t, pkg, version="2.1.0", screen=True, **more):
     host, tracker = R.choice(HOSTS[pkg])
     return rec("flow", {"app": pkg, "version": version, "host": host, "ip": f"203.0.113.{R.randrange(1, 250)}", "port": 443, "proto": "tcp", "tls": "1.3", "out": R.randrange(300, 9000),
                         "in": R.randrange(900, 200_000), "ms": R.randrange(40, 4000), "screen": screen, **({"tracker": tracker} if tracker else {}),
-                        **({"browser": True} if "chrome" in pkg else {})}, t)
+                        **({"browser": True} if "chrome" in pkg else {}), **more}, t)
+
+
+def joined(t, left=None, ident=None, rev=1, until=None, **body) -> dict:
+    """One time on a Wi-Fi network, with a reading every 10 seconds."""
+    signal = [[x, -52 - (x // 10_000 * 7) % 9 - (x // MIN) % 12] for x in range(t, left or until or now(), 10_000)]
+    return rec("wifi.link", {"bssid": "02:11:22:33:01:01", "security": "WPA2", "channel": 6, "joined": t, "signal": signal[-2000:], **({"left": left, "why": "lost"} if left else {}), **body},
+               t, rev=rev, place={"lat": 12.9352, "lon": 77.6245}) | ({"id": ident} if ident else {})
+
+
+def online(t: int) -> list[dict]:
+    """Yesterday evening in a cafe and at home, mobile data in between, and on the lab's network now."""
+    pkg = lambda: R.choice(APPS)[0]  # noqa: E731
+    spells = [(t - 26 * HOUR, t - 25 * HOUR, {"ssid": "Cafe Guest", "bssid": "02:11:22:33:00:00", "security": "Open", "channel": 1, "why": "changed"}),
+              (t - 24 * HOUR, t - 20 * HOUR, {"ssid": "HomeNet-5G", "bssid": "02:11:22:33:02:02", "security": "WPA3", "channel": 36}),
+              (t - 40 * MIN, None, {"ssid": "TestLab"})]
+    out = []
+    for a, b, more in spells:
+        link, end = joined(a, b, **more), b or t
+        out += [link, *(flow(a + R.randrange(end - a), pkg(), link=link["id"], **({"blocked": True, "out": 0, "in": 0} if i % 9 == 4 else {})) for i in range(40))]
+        at, app, host = a + (end - a) // 2, "com.shop.app", "api.shop.example"
+        out += [flow(at, app, link=link["id"], host=host, ms=20_000, tracker=False, browser=False), rec("http", {"app": app, "version": "2.1.0", "host": host, "method": "GET", "path": "/v2/user/me", "status": 200, "out": 300, "in": 900, "ms": 70}, at + 2000)]
+    return out + [flow(t - R.randrange(2 * DAY), pkg(), link="mobile") for _ in range(60)]
 
 
 def b64(h: str) -> str:
@@ -143,7 +165,7 @@ def records(p: Phone) -> list[dict]:
             rec("event", {"title": "Interception started", "detail": "Corner Shop", "app": "com.shop.app"}, t - 52 * MIN),
             rec("tool.run", {"tool": "posture", "title": "Posture check", "detail": "2 of 14 need attention", "new": 1, "gone": 0}, t - 3 * HOUR),
             rec("board.job", {"name": "Wi-Fi survey", "title": "Survey finished", "detail": "13 channels"}, t - 6 * HOUR)]
-    out += nearby(t)
+    out += nearby(t) + online(t)
     zig = [bytes.fromhex("6188") + bytes([i]) + bytes.fromhex("621affff000048020000") + bytes([0x1E, i]) + bytes(8) for i in range(30)]
     for name, form, blob, more in (("Wi-Fi, channel 6", "pcap", pcap(105, [BEACON] * 40), {"channel": 6, "source": "ESP32-P4 board", "frames": 40, "ms": 40_000}),
                                    ("Zigbee, channel 15", "pcap", pcap(195, zig), {"channel": 15, "source": "ESP32-P4 board", "frames": 30, "ms": 30_000}),
@@ -159,9 +181,11 @@ async def live(p: Phone, seconds: int, scan: bool = False):
     url = str(p.http.base_url).replace("http", "ws", 1).rstrip("/") + "/ingest/v1/live"
     ctx = ssl.create_default_context(cafile=os.environ.get("BC_CA"))
     ident, when = str(uuid.uuid4()), now()
+    link, since = uuid7(), now() - 5 * MIN
     async with websockets.connect(url, ssl=ctx if url.startswith("wss") else None, additional_headers=p.headers("live", ident, when)) as ws:
         for i in range(seconds * 2):
-            ident, when, body = p.batch(scans(i) if scan else [flow(now(), R.choice(APPS)[0]) for _ in range(R.randrange(1, 4))], purpose="live")
+            ident, when, body = p.batch(scans(i) if scan else [joined(since, ident=link, rev=i + 1, until=now() + 1, ssid="TestLab"),
+                                                                      *(flow(now(), R.choice(APPS)[0], link=link) for _ in range(R.randrange(1, 4)))], purpose="live")
             head = json.dumps({"id": ident, "time": when, "sig": p.sign("live", ident, when, body)}).encode()
             await ws.send(struct.pack(">H", len(head)) + head + body)
             a = json.loads(await ws.recv())

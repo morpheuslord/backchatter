@@ -11,15 +11,15 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import ble, crypto, db, taps
+from . import ble, crypto, db, links, taps
 from .cleaning import Cleaner
 
 KINDS = {
     "app", "app.change", "app.use", "finding", "cert", "server", "flow", "http", "tower.seen", "tower.alert",
     "sat.seen", "sat.fix", "sat.alert", "wifi.seen", "wifi.alert", "nfc.read", "nfc.reader", "nfc.tag", "capture",
-    "board.job", "event", "tool.run", "alert", "session", ble.KIND,
+    "board.job", "event", "tool.run", "alert", "session", ble.KIND, links.KIND,
 }
-CHANGING = {"session", "finding", "app", "nfc.tag"}
+CHANGING = {"session", "finding", "app", "nfc.tag", links.KIND}
 LABELS = {"location", "personal", "contents", "stranger"}
 MAX_BODY = 256 * 1024
 MAX_SEALED = 8 * 1024 * 1024
@@ -87,7 +87,7 @@ def plain(v):
 def check(raw: dict, device: str) -> dict:
     """Turn one line from a phone into a row, or say why not."""
     try:
-        ident = uuid.UUID(str(raw["id"]))
+        ident = uuid.UUID((raw["kind"] == links.KIND and links.name(raw["id"], device)) or str(raw["id"]))
         kind, at, body = raw["kind"], raw["at"], raw["body"]
     except (KeyError, ValueError) as e:
         raise Refused("id, kind, at or body is missing or wrong") from e
@@ -115,6 +115,11 @@ def check(raw: dict, device: str) -> dict:
             ble.check(body, when)
         elif kind == "nfc.read":
             bank = taps.check(body)
+        elif kind == links.KIND:
+            links.check(body)
+        elif kind == "flow" and "link" in body:
+            if (link := links.name(body.pop("link"), device)):
+                body["link"] = link
     except ValueError as e:
         raise (Late if isinstance(e, ble.Late) else Refused)(str(e)) from e
     if bank:  # only the type and the time stay

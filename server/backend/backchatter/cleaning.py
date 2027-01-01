@@ -65,7 +65,7 @@ KEEP_GROUPS = {
     "App records": (["app", "app.change", "cert", "server"], None),
     "Towers": (["tower.seen", "tower.alert"], None),
     "Satellites": (["sat.seen", "sat.fix", "sat.alert"], None),
-    "Wi-Fi networks": (["wifi.seen", "wifi.alert"], None),
+    "Wi-Fi networks": (["wifi.seen", "wifi.link", "wifi.alert"], None),
     "NFC reads": (["nfc.read", "nfc.reader"], None),
     "Radio recordings": (["capture"], 730),
     "Capture sequences": (["session", "app.use"], 365),

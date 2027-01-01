@@ -67,12 +67,12 @@ Sending the same batch again gives the same answer. Don't send a refused record 
     {"id":"<UUIDv7>","kind":"flow","v":1,"rev":0,"at":1798781095646,"session":"<uuid>","labels":["location"],
      "place":{"lat":52.52,"lon":13.40,"rounded_m":1000},"body":{...},"files":["sha256:<hex>"],"sealed":"<standard base64>"}
 
-Only `id`, `kind`, `at` and `body` are required. A body is at most 256 KB. `session`, `finding`, `app` and `nfc.tag` may change: send the same `id` with a
-higher `rev`, and the newer one replaces the older.
+Only `id`, `kind`, `at` and `body` are required. A body is at most 256 KB. `session`, `finding`, `app`, `nfc.tag` and `wifi.link` may change: send the same
+`id` with a higher `rev`, and the newer one replaces the older.
 
 | Kind | Fields of `body` (bold: required) |
 |---|---|
-| `flow` | **app**, version, host, ip, port, proto, tls, out, in (bytes), ms, screen (true when on), tracker (its name), browser (true for a browser) |
+| `flow` | **app**, version, host, ip, port, proto, tls, out, in (bytes), ms, screen (true when on), tracker (its name), browser (true for a browser), blocked, link (see [Wi-Fi connections](#wi-fi-connections)) |
 | `http` | **app**, **host**, **method**, version, path, status, type, out, in, ms, browser, tracker, category |
 | `app` | **pkg**, name, version, signer, installer, permissions, trackers, category |
 | `app.change` | pkg, what, from, to, version |
@@ -81,6 +81,7 @@ higher `rev`, and the newer one replaces the older.
 | `server` | host, ip, country, owner, tls |
 | `tower.seen` | radio, mcc, mnc, tac, cid, dbm, operator, ta (timing advance in steps, LTE and GSM), cell_lat, cell_lon (only when the cell sends its position, or another source knows it), cell_m (its circle in metres), cell_from (who says so, such as `BeaconDB`) |
 | `wifi.seen` | ssid, bssid, channel, dbm, security |
+| `wifi.link` | ssid, bssid, security, channel, joined, left, why, signal, portal. See [Wi-Fi connections](#wi-fi-connections) |
 | `ble.seen` | **address**, name, dbm, tx, company, type, own, tag, raw (standard base64), fields, unknown. See [Bluetooth](#bluetooth) |
 | `sat.seen` | sats: a list of {system, svid, cn0, az, el, used}. `system` is `GPS`, `GLONASS`, `Galileo`, `BeiDou`, `QZSS` or `SBAS` |
 | `sat.fix` | accuracy_m, ttff_ms, satellites |
@@ -96,6 +97,26 @@ higher `rev`, and the newer one replaces the older.
 | `finding` | **title**, detail, severity (`stop`, `leak`, `wait`, `ok`), area, app, target, state, by, model, tool, facts, next, evidence |
 
 Send a boolean as a boolean and a number as a number. Extra fields are kept and shown.
+
+### Wi-Fi connections
+
+One `wifi.link` for each time the phone is joined to an access point, sent when it joins, again whenever something changed, and a last time when it leaves:
+
+    {"id":"<uuid>","kind":"wifi.link","rev":4,"at":1798781095646,"place":{...},"body":{"ssid":"TestLab","bssid":"02:11:22:33:44:55","security":"WPA2","channel":6,
+     "joined":1798781095646,"left":1798784695646,"why":"lost","signal":[[1798781095646,-52],[1798781105650,-54]]}}
+
+- `at` is `joined`, and both stay the same. Each time send the whole record, with all of `signal`: pairs of time and dBm, about every 10 seconds, at most 2,000.
+- `left` and `why` (`lost`, or `changed` for another access point) are there only once it ended. After 5 minutes without a reading, or when a newer connection
+  of the same phone exists, the server says "last heard of" and not "connected now".
+- `security` is `Open`, `Enhanced open`, `WEP`, `WPA2`, `WPA3`, `Enterprise` or `unknown`. `portal` is true when the network asked for a sign-in, and may be left out.
+
+`link` in a `flow` is the `id` of the `wifi.link` it ran over, or `"mobile"`. Take it when the flow opens, because a flow often ends just after its network is
+gone. Leave it out when the phone doesn't know. Such a flow is shown as "Not known", and the server never works it out from the time.
+
+The phone may use its own row number in place of a UUID: `"id":"wifi:12"` for the record, and `12` (or `"12"`, or `"wifi:12"`) in a flow. The server makes the same
+id from the device and the number for both, and its receipt names the record as the phone did. A number must never be used twice on one device.
+
+AI packs hold no `wifi.link` and no `link`.
 
 ### Bluetooth
 

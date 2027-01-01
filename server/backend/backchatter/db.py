@@ -40,9 +40,9 @@ async def migrate() -> None:
                 await c.execute("INSERT INTO migrations (name) VALUES (%s)", (f.name,))
 
 
-async def rows(sql: str, *args) -> list[dict]:
+async def rows(sql: str, *args, **named) -> list[dict]:
     async with pool.connection() as c:
-        return await (await c.execute(sql, args or None)).fetchall()
+        return await (await c.execute(sql, args or named or None)).fetchall()
 
 
 async def row(sql: str, *args) -> dict | None:
