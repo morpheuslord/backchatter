@@ -118,6 +118,49 @@ void main() {
     expect(walk([at(-100, 0, 128.06, -70), at(0, 0, 80, -70), at(100, 0, 128.06, -70)]), isNull);
   });
 
+  test('Bluetooth distance uses the advertised transmit power when it has one', () {
+    // No tx power: the same one-metre figure Wi-Fi uses on 2.4 GHz.
+    expect(bleAt1m(null), -40);
+    // A beacon that transmits louder reads as farther off for the same strength.
+    expect(bleAt1m(4), -36);
+    expect(rssiMetres(-70, at1m: bleAt1m(4)), greaterThan(rssiMetres(-70, at1m: bleAt1m(null))));
+    // The field comes off the air, so it's bounded.
+    expect(bleAt1m(9999), -20);
+    expect(bleAt1m(-9999), -100);
+  });
+
+  test('Bluetooth readings feed the shared walk: placed from three spots, never from one or from standing still', () async {
+    // A device's stable id, each reading's dBm and the spot it was heard from, fed through the same Ground.walk path.
+    final places = [
+      // Heard from three spots about 100 m apart, each reading a distance of about 100 m: it sits in the middle.
+      for (final p in const [[1.5009, 2.5], [1.5, 2.5009], [1.4991, 2.5]]) {'key': 'walked', 'at': 1, 'lat': p[0], 'lon': p[1], 'level': -100},
+      // Heard from one spot only.
+      {'key': 'onespot', 'at': 1, 'lat': 1.5, 'lon': 2.5, 'level': -90},
+      // Three readings, but the phone never moved: one spot seen three times.
+      for (var i = 0; i < 3; i++) {'key': 'still', 'at': i, 'lat': 1.5, 'lon': 2.5, 'level': -90},
+    ];
+    final seen = {
+      'walked': {'kind': 'Phone', 'name': 'A walked phone', 'tag': false},
+      'onespot': {'kind': 'Headphones', 'name': null, 'tag': false},
+      'still': {'kind': 'Tracking tag', 'name': null, 'tag': true},
+    };
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger.setMockMethodCallHandler(Phone.api, (m) async => switch (m.method) {
+      'seen' when m.arguments == 'ble' => [for (final e in seen.entries) {'key': e.key, 'first': 1, 'last': 2, 'n': 3, 'data': jsonEncode(e.value)}],
+      'map.places' when m.arguments == 'ble' => places,
+      _ => const [],
+    });
+    final g = await Ground.load('ble');
+    // Placed in the middle, with a sane uncertainty circle (never a false exact point).
+    final at = g.guesses['walked'];
+    expect(at, isNotNull);
+    expect(metres(at!.lat, at.lon, 1.5, 2.5), lessThan(40));
+    expect(at.off, inInclusiveRange(25, 300));
+    // The movement-detection decision: one spot, or the same spot seen again, can't triangulate, so neither is placed.
+    expect(g.guesses.containsKey('onespot'), isFalse);
+    expect(g.guesses.containsKey('still'), isFalse);
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger.setMockMethodCallHandler(Phone.api, null);
+  });
+
   group('the map', () {
     final asked = <String>[];
     final tower = {'gen': '4G', 'own': true, 'mcc': '001', 'mnc': '01', 'area': 12, 'cell': 39007, 'operator': 'A test operator with a long name', 'level': -80};
@@ -190,6 +233,31 @@ void main() {
       // Tapping it opens its details with the distance and the walk hint.
       await t.tap(find.text('OneSpot').first); await settle(t);
       expect(find.textContaining('direction isn’t known', findRichText: true), findsOneWidget);
+    });
+
+    testWidgets('the Bluetooth map places a walked device and asks you to walk for the rest', (t) async {
+      final devs = [
+        {'key': 'de:ad:be:ef:00:01', 'kind': 'Phone', 'name': 'A walked phone', 'level': -100, 'tag': false, 'follows': false},
+        {'key': 'de:ad:be:ef:00:02', 'kind': 'Headphones', 'name': null, 'level': -80, 'tag': false, 'follows': false},
+      ];
+      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger.setMockMethodCallHandler(Phone.api, (m) async => switch (m.method) {
+        'seen' when m.arguments == 'ble' => [for (final d in devs) {'key': d['key'], 'first': 1, 'last': 2, 'n': 3, 'data': jsonEncode({'kind': d['kind'], 'name': d['name'], 'tag': d['tag']})}],
+        'map.places' when m.arguments == 'ble' => [
+          for (final p in const [[1.5009, 2.5], [1.5, 2.5009], [1.4991, 2.5]]) {'key': 'de:ad:be:ef:00:01', 'at': 1, 'lat': p[0], 'lon': p[1], 'level': -100},
+          {'key': 'de:ad:be:ef:00:02', 'at': 1, 'lat': 1.5, 'lon': 2.5, 'level': -80},
+        ],
+        'map.here' => {'lat': 1.5, 'lon': 2.5, 'accuracy': 20.0, 'at': 2},
+        _ => const [],
+      });
+      await show(t, PlacesMap('ble', now: devs, here: const (lat: 1.5, lon: 2.5, off: 20), full: false));
+      expect(find.text('Walk around to place them'), findsOneWidget);
+      expect(find.text('By distance'), findsOneWidget);
+      // The placed device shows as a marker you can open; the one-spot device stays a rough distance, never a point.
+      expect(find.textContaining('about', findRichText: true), findsWidgets);
+      // Tapping the one-spot device opens its details with the walk hint that only its sheet carries.
+      await t.ensureVisible(find.text('Headphones').first); await settle(t);
+      await t.tap(find.text('Headphones').first); await settle(t);
+      expect(find.textContaining('Backchatter can place it on the map', findRichText: true), findsOneWidget);
     });
 
     testWidgets('the globe fits a narrow screen with large text', (t) async {
