@@ -37,6 +37,9 @@ object Readable {
         return "no" to "This app only trusts Android’s own certificates"
     }
 
+    /** Also works for an app that is gone, by its name alone. */
+    fun isPrivate(c: Context, pkg: String) = WORDS.containsMatchIn(pkg.lowercase()) || runCatching { private(c, c.packageManager.getApplicationInfo(pkg, 0)) }.getOrNull() != null
+
     /** Money, passwords, codes and health are never read, and there is no switch for it. */
     private fun private(c: Context, a: ApplicationInfo): String? {
         val pm = c.packageManager
