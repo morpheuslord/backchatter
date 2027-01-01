@@ -3,10 +3,15 @@
 
   server/backend/.venv/bin/python -I security/device/together.py FOLDER
 
-Needs a booted emulator with the app and android/probe installed, the server's containers running with the `lab` extra, and
-these on the machine, all set up in together.yml: 10.0.2.2 and 10.77.0.1 as addresses of its own, and the names below in
-/etc/hosts. 10.0.2.2 is how an emulator reaches the machine it runs on. It makes the server's owner and deletes nothing, so
-never run it on a server you use.
+Runs on a machine of your own, never on GitHub. Needs a booted emulator (Android 15, google_apis) with the release app and
+android/probe installed, the server's containers running with DOMAIN=backchatter.test, COMPOSE_PROFILES=lab and
+STREET_MAP=false, and these on the machine:
+
+  sudo ip address add 10.0.2.2/32 dev lo; sudo ip address add 10.77.0.1/32 dev lo
+  /etc/hosts: 10.0.2.2 backchatter.test, and 10.77.0.1 for before, home, domain, cut, down, reopened, after, live, removed (.shop.test)
+
+10.0.2.2 is how an emulator reaches the machine it runs on. It makes the server's owner and deletes nothing, so never run it
+on a server you use.
 
 What counts as the truth is a small web server here: it counts each request that the other app on the phone really made.
 """
@@ -475,7 +480,8 @@ def main() -> int:
     ca = t.OUT / "ca.crt"
     wait(lambda: compose("cp", "lab:/data/caddy/pki/authorities/local/root.crt", str(ca)) and ca.exists(), 30)
     try:
-        run(ca)
+        if t.ready():
+            run(ca)
     except Exception as e:
         check("The test ran to its end", False, repr(e))
     if t.failed:
@@ -490,4 +496,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    finally:
+        t.tidy()
