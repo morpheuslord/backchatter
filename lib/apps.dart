@@ -1,6 +1,7 @@
 import 'figures.dart';
 import 'intercept.dart';
 import 'phone.dart';
+import 'tool_screens.dart';
 import 'traffic.dart';
 import 'ui.dart';
 import 'words.dart';
@@ -100,6 +101,7 @@ class _AppPageState extends State<AppPage> {
           Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: LayoutBuilder(builder: (_, b) => HoursFigure(a.hours, width: b.maxWidth, height: 56))),
           Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Row(children: [Text('24 h ago', style: sans(12, c: t.dim)), const Spacer(), Text('Now', style: sans(12, c: t.dim))])),
           if (a.real && !a.removed) AppNetwork(a.pkg),
+          if (a.real && !a.removed) Line(icon: LucideIcons.packageOpen, title: 'Look inside', sub: 'Trackers, permissions, signer and open doors', onTap: () => context.go(InspectPage(pkg: a.pkg))),
           if (servers.isNotEmpty) ...[
             Head('Servers', link: 'All ${servers.length}', onLink: () => setState(() => tab = 1)),
             for (final s in servers.take(4)) ServerLine(s),

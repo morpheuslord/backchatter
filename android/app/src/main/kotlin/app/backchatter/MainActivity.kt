@@ -52,6 +52,9 @@ class MainActivity : FlutterActivity() {
                     else prove("Open the Lab for 15 minutes") { ok -> if (ok) labUntil = android.os.SystemClock.elapsedRealtime() + 15 * 60_000; result.success(lab) }
                 } else { labUntil = 0; result.success(0L) }
                 "allowVpn" -> allowVpn(result)
+                "pickFile" -> pickFile(call.arguments as? String ?: "*/*", result)
+                "qr" -> own(result) { Qr.read(this, call.arguments as String) }
+                "shared" -> result.success(ShareActivity.take())
                 "minute" -> result.success(Live.minute())
                 "settings" -> result.success(settings(call.arguments as String))
                 "launch" -> result.success(packageManager.getLaunchIntentForPackage(call.arguments as String)?.let { startActivity(it); true } ?: false)
@@ -125,6 +128,17 @@ class MainActivity : FlutterActivity() {
         @Suppress("DEPRECATION") startActivityForResult(ask, 1)
     }
 
+    /** Lets the owner pick one file, and answers with its address. Backchatter sees no other file. */
+    private var picking: MethodChannel.Result? = null
+    private fun pickFile(types: String, result: MethodChannel.Result) {
+        picking?.success(null)
+        picking = result
+        val l = types.split(' ')
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(if (l.size == 1) l[0] else "*/*")
+        if (l.size > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, l.toTypedArray())
+        @Suppress("DEPRECATION") runCatching { startActivityForResult(i, 4) }.onFailure { picking = null; result.error("cant", "This phone has no file picker", null) }
+    }
+
     override fun onRequestPermissionsResult(request: Int, names: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(request, names, grants)
         if (request == 3) { allowed?.success(Tools.missing(this, allowing).isEmpty()); allowed = null }
@@ -134,6 +148,7 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(request: Int, code: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(request, code, data)
         if (request == 1) { asked?.success(code == Activity.RESULT_OK); asked = null }
+        if (request == 4) { picking?.success(data?.data?.takeIf { code == Activity.RESULT_OK }?.toString()); picking = null }
     }
 
     @SuppressLint("BatteryLife")
@@ -258,6 +273,7 @@ class MainActivity : FlutterActivity() {
             "planted" -> GuardService.planted(store)
             "plant" -> GuardService.plant(this, store, call.arguments as String)
             "unplant" -> { GuardService.unplant(this, store, call.arguments as String); null }
+            "here" -> mapOf("wifi" to (Lan.wifi(this) != null), "listening" to GuardService.listening, "android" to Build.VERSION.SDK_INT, "release" to Build.VERSION.RELEASE)
             "notices" -> mapOf("on" to getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(android.content.ComponentName(this, NoticeLog::class.java)),
                 "apps" to store.all("SELECT pkg, COUNT(*) AS n, SUM(loud) AS loud, MAX(at) AS at FROM notice WHERE at > ? GROUP BY pkg ORDER BY n DESC", now - 7 * 86_400_000),
                 "times" to store.all("SELECT at FROM notice WHERE at > ?", now - 7 * 86_400_000).map { it["at"] })
