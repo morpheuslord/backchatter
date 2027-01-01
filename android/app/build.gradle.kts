@@ -63,4 +63,5 @@ dependencies {
     testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
     // Android's own JSON classes are empty shells in tests on a computer.
     testImplementation("org.json:json:20250517")
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
 }
