@@ -97,7 +97,7 @@ class HomePage extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Text(p.on ? 'No app has contacted a server yet. They show up here as they do.' : 'Contacts show up here once it’s on.', style: sans(13.5, c: t.dim)),
         ),
-        Head('Always on', link: 'Change', onLink: () => Shell.open(context, 3)),
+        Head('Always on', link: 'Change', onLink: () => context.go(const AlwaysOnPage())),
         Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 0), child: Text(always.isEmpty ? 'Nothing runs in the background.' : '${always.join(', ')}.', style: sans(13.5, c: t.dim, h: 1.45))),
       ],
     );

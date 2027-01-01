@@ -205,7 +205,7 @@ class Conn {
   int get down => r['down'] as int? ?? 0;
   bool get failed => r['failed'] == 1;
   bool get blocked => r['blocked'] == 1;
-  String? get track => tracker(host);
+  late final String? track = tracker(host);
 
   /// A guess from the port, which is all an encrypted connection shows.
   String get kind => switch (port) {

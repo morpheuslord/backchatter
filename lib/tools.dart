@@ -68,8 +68,13 @@ class Kit extends ChangeNotifier {
 
   /// What tiles of tools with a page of their own draw, read only while the grid is open.
   final side = <String, Rec>{};
+  Rec _notices = const {};
+  DateTime? _asked;
   Future<void> pictures() async {
-    final l = await Future.wait([Phone.rows('visits', 'honey'), Phone.rows('planted'), Phone.rows('visits', 'files'), Phone.rows('nfc.list')]), n = await Phone.row('notices') ?? const <String, Object?>{};
+    final l = await Future.wait([Phone.rows('visits', 'honey'), Phone.rows('planted'), Phone.rows('visits', 'files'), Phone.rows('nfc.list')]);
+    // Android takes its time over a week of events, so they are read at most every 5 minutes.
+    if (_asked == null || DateTime.now().difference(_asked!).inMinutes >= 5) { _asked = DateTime.now(); _notices = await Phone.row('notices') ?? const {}; }
+    final n = _notices;
     final now = DateTime.now(), from = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch, times = [for (final x in n['times'] as List? ?? const []) if ((x as int) >= from) x];
     side
       ..['honey'] = {'visits': l[0], 'n': l[0].where((v) => (v['at'] as int) > now.millisecondsSinceEpoch - 86400000).length}
