@@ -2,10 +2,6 @@
 
 The phone forgets connections after 7 days. The server keeps the long history, draws it on maps, and lets you search and compare. You run it, on a machine at home.
 
-<div class="shots screen">
-<figure><img class="in-light" src="../assets/shots/server/towers-light.webp" alt="Map with cell towers along a route, one of them marked with an alert" width="1600" height="1000" loading="lazy"><img class="in-dark" src="../assets/shots/server/towers-dark.webp" alt="Map with cell towers along a route, one of them marked with an alert" width="1600" height="1000" loading="lazy"><figcaption>Towers, with made-up data. The red one dropped the phone to 2G</figcaption></figure>
-</div>
-
 !!! note "Not tried with a real phone yet"
 
     Server and app are both written and tested, but a real phone and a real server haven't been paired so far.
