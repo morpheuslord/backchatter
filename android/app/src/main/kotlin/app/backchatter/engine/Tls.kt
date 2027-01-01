@@ -67,10 +67,11 @@ object Tls {
 
     /**
      * The key block for a TLS 1.2 AEAD suite. AEAD suites carry no MAC key, so the block is just the two write keys and
-     * the two 4-byte fixed ivs (RFC 5288). The seed for key expansion is server_random || client_random.
+     * the two fixed ivs. For AES-GCM the iv is 4 bytes (RFC 5288); for ChaCha20-Poly1305 it is the whole 12-byte write
+     * iv (RFC 7905), which there is no explicit per-record nonce. The seed for key expansion is server||client random.
      */
     fun keys12(master: ByteArray, clientRandom: ByteArray, serverRandom: ByteArray, suite: Suite): Keys12 {
-        val fixedIv = 4
+        val fixedIv = if (suite.chacha) 12 else 4
         val need = suite.keyLen * 2 + fixedIv * 2
         val block = prf12(master, "key expansion", serverRandom + clientRandom, need, suite.hash)
         var o = 0
@@ -140,18 +141,24 @@ object Tls {
     } catch (_: Exception) { null }
 
     /**
-     * Opens one TLS 1.2 AEAD record fragment. The fragment is `explicit_nonce(8) || ciphertext || tag(16)`; the nonce
-     * is the 4-byte fixed iv followed by the explicit nonce, and the AAD is seq || type || version || plaintext length.
+     * Opens one TLS 1.2 AEAD record fragment, with the seq/type/version/plaintext-length AAD both constructions share.
+     *
+     * AES-GCM (RFC 5288): the fragment is `explicit_nonce(8) || ciphertext || tag(16)`, and the nonce is the 4-byte
+     * fixed iv followed by that explicit nonce.
+     *
+     * ChaCha20-Poly1305 (RFC 7905): there is NO explicit nonce, so the fragment is `ciphertext || tag(16)`, and the
+     * 12-byte nonce is the 12-byte write iv XORed with the record sequence number (big-endian, left-padded to 12).
      */
     fun open12(suite: Suite, key: ByteArray, fixedIv: ByteArray, seq: Long, type: Int, version: Int, fragment: ByteArray): ByteArray? {
-        if (fragment.size < 8 + 16) return null
-        val nonce = fixedIv + fragment.copyOfRange(0, 8)
-        val plainLen = fragment.size - 8 - 16
+        val explicit = if (suite.chacha) 0 else 8
+        if (fragment.size < explicit + 16) return null
+        val nonce = if (suite.chacha) nonce(fixedIv, seq) else fixedIv + fragment.copyOfRange(0, 8)
+        val plainLen = fragment.size - explicit - 16
         val aad = ByteArray(13)
         for (i in 0 until 8) aad[7 - i] = ((seq ushr (8 * i)) and 0xff).toByte()
         aad[8] = type.toByte(); aad[9] = (version ushr 8).toByte(); aad[10] = version.toByte()
         aad[11] = (plainLen ushr 8).toByte(); aad[12] = plainLen.toByte()
-        return open(suite.chacha, key, nonce, aad, fragment, 8, fragment.size - 8)
+        return open(suite.chacha, key, nonce, aad, fragment, explicit, fragment.size - explicit)
     }
 
     /**
