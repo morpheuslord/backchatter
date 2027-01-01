@@ -2,7 +2,6 @@
   "device": "ph_test",
   "id": "11111111-2222-3333-4444-555555555555",
   "time": 1798781095646,
-  "server_key": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
   "answers": {
     "live": {
       "json": "{\"id\": \"11111111-2222-3333-4444-555555555555\", \"stored\": 1, \"duplicate\": 0, \"refused\": []}",
