@@ -31,10 +31,10 @@ Backchatter recognises the apps it must never read by name, by the permissions i
 Open **Interception** on the Home screen.
 
 1. **Target:** pick one app from the list under **Can be read**.
-2. **Certificate:** tap **Save certificate to Downloads**. In Android's settings, search for "CA certificate", tap **Install anyway** and pick that file.
-3. **Decrypt:** tap the button, then use the app you picked.
+2. **Certificate:** tap **Save**, which puts a file in Downloads. In Android's settings, search for "CA certificate", tap **Install anyway** and pick that file.
+3. **Decrypt:** tap **Start decrypting**, then use the app you picked.
 
-Reading ends after 15 minutes, when the screen locks, or when you tap **Stop reading**. Meanwhile HTTP/3 is blocked for that app, so it falls back to a connection that can be read. All other apps connect as usual.
+Reading ends after 15 minutes, when the screen locks, or when you tap **Stop**. Meanwhile HTTP/3 is blocked for that app, so it falls back to a connection that can be read. All other apps connect as usual.
 
 ## The certificate
 
@@ -52,7 +52,7 @@ Decrypted requests appear under **Traffic**.
 
 | Tab | What you do there |
 |---|---|
-| Requests | Search and read requests and answers. **Change and resend** sends one again with your edits |
+| Requests | Search and read requests and answers. **Resend** sends one again with your edits |
 | Held | Stop messages on their way, then edit, drop or send them on. After 5 minutes they go on unchanged |
 | Endpoints | See each address an app calls, and how often |
 | Personal | See which personal data went out, and to which servers |
