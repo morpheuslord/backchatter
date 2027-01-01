@@ -34,7 +34,7 @@ jobs:
         run: |
           [ -n "$TAG" ] || exit 0
           v="${TAG#v}"
-          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::Name the tag like v1.0.0, not $TAG"; exit 1; }
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]] || { echo "::error::Name the tag like v1.0.0, not $TAG"; exit 1; }
           echo "name=$v" >> "$GITHUB_OUTPUT"
 
   # The whole server, started the way the README says, with a throwaway name.
@@ -76,7 +76,6 @@ jobs:
 
   build:
     needs: version
-    if: needs.version.outputs.name
     strategy:
       matrix:
         part: [backend, web, caddy, reader]
@@ -92,21 +91,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.TAG || github.sha }}
           persist-credentials: false
       - name: Sign in to ghcr.io
+        if: needs.version.outputs.name
         env:
           TOKEN: ${{ github.token }}
         run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Build and push, without a name yet
         run: |
           docker buildx create --use
+          if [ -z "$TAG" ]; then docker buildx build "server/$PART"; exit; fi
           docker buildx build "server/$PART" --provenance=false \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.version=${TAG#v}" \
             --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" --metadata-file meta.json
           mkdir digests
           jq -r '."containerimage.digest"' meta.json > "digests/$PART-$RUNNER_ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.version.outputs.name
         with:
           name: digest-${{ matrix.part }}-${{ matrix.machine }}
           path: digests
@@ -115,6 +117,7 @@ jobs:
   # Versions get their names only when every part was built and the whole server has started.
   publish:
     needs: [version, start, build]
+    if: needs.version.outputs.name
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -136,6 +139,7 @@ jobs:
       - name: Name the containers
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # A pre-release gets only its own version, never "latest".
           newest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name || true)
           for part in backend web caddy reader; do
             image="ghcr.io/$GITHUB_REPOSITORY-${part/reader/nfc}"
