@@ -115,6 +115,29 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('the RFID page builds with a recording running, without a blank page', (t) async {
+    // Regression: the running recording is loaded in full, so its item count is a list, not a number.
+    full = true; recording = true;
+    await show(t, 'rfid-recording', const RfidPage(), keep: true);
+    expect(t.takeException(), isNull);
+    expect(find.text('RFID and radio'), findsOneWidget);
+    recording = false;
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a screen that throws shows the error page, not a blank one', (t) async {
+    final prev = ErrorWidget.builder;
+    ErrorWidget.builder = (d) => FailPage(d, Tones.day);
+    await t.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: look(Tones.day), home: Builder(builder: (_) => throw StateError('boom on screen'))));
+    await t.pump();
+    expect(find.text('Stopped'), findsOneWidget);
+    expect(find.textContaining('Something went wrong on this screen'), findsOneWidget);
+    expect(find.textContaining('boom on screen'), findsOneWidget);
+    expect(t.takeException(), isNotNull);
+    ErrorWidget.builder = prev;
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a tag that was read shows itself, also while recording', (t) async {
     full = true; recording = false;
     await show(t, 'got', const NfcPage(tab: 1), keep: true);

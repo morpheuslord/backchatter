@@ -60,8 +60,10 @@ class _RfidPageState extends State<RfidPage> with WidgetsBindingObserver {
   Future<void> load() async {
     final b = await Phone.row('nfc.bands');
     final l = await Phone.rows('nfc.recs');
+    // The list rows carry a count in 'items'; the running recording is loaded in full, so 'items' is its list.
+    final run = l.where((r) => r['ended'] == 0).firstOrNull, now = run == null ? null : await Phone.row('nfc.rec', {'id': run['id']});
     if (!mounted) return;
-    setState(() { bands = b ?? const {}; recordings = l; rec = l.where((r) => r['ended'] == 0).firstOrNull; });
+    setState(() { bands = b ?? const {}; recordings = l; rec = now; });
     Kit.it.load();
   }
 
@@ -150,6 +152,12 @@ class _RfidPageState extends State<RfidPage> with WidgetsBindingObserver {
       _needs(LucideIcons.radio, 'UHF RFID', '860 to 960 MHz', null, 'Shop labels, parking stickers and toll tags answer from metres away. The phone has no reader for it, and Backchatter 1.0.0 has no UHF reader driver yet.', null),
       _needs(LucideIcons.radioReceiver, 'Remotes, meters and sensors', '433 to 915 MHz', plugged('sdr') ? 'A software radio is plugged in' : null, 'Gate remotes, weather stations, smart meters and long range networks talk here. That takes a software radio, such as an RTL-SDR stick. Backchatter 1.0.0 recognises one but can’t use it yet.', null),
       const Note('The phone only listens. To read a 13.56 MHz tag it does send the small field that wakes the tag up.'),
+      const Head('Writing and sending'),
+      Line(icon: LucideIcons.nfc, title: '13.56 MHz tags and cards', lines: 2, sub: 'Write a saved tag to a blank one, or show it from this phone, on the Library tab. Only what’s yours or yours to test.', onTap: () => setState(() => tab = 2)),
+      _needs(LucideIcons.keyboard, 'Door cards', '125 and 134 kHz', plugged('keys') ? 'A USB reader is plugged in' : null, 'Writing or copying one needs a USB reader that also writes. The phone can’t write these.', () => away(() => context.go(const UsbReaderPage()))),
+      Line(icon: LucideIcons.radio, title: 'UHF RFID  ·  860 to 960 MHz', lines: 2, sub: 'Writing needs a UHF reader and writer. The phone can’t, and Backchatter 1.0.0 has no UHF driver yet.'),
+      Line(icon: LucideIcons.radioReceiver, title: 'Remotes, meters and sensors  ·  433 to 915 MHz', lines: 2, sub: 'A software radio only listens here. Sending needs hardware that transmits, which Backchatter doesn’t do.'),
+      const Note('Bank cards are shown by kind only. Backchatter never changes one or stands in for one.', icon: LucideIcons.shieldCheck),
       Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Row(children: [Btn('See the whole spectrum', () => away(() => context.go(const BandsPage())), icon: LucideIcons.chartNoAxesColumn, kind: Kind.outline)])),
       const Note('Reading at 13.56 MHz hasn’t been tried with a real phone and tag yet. Check a tag that matters with a second phone.'),
     ];

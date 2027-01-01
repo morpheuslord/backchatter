@@ -83,6 +83,42 @@ ThemeData look(Tones t) {
   );
 }
 
+/// Shown in place of a screen whose build threw, so a crash leaves a plain page, not a blank one.
+/// Wired app-wide through [ErrorWidget.builder]. [t] comes in because the broken subtree may have
+/// no theme above it. A tap goes back where there is somewhere to go.
+class FailPage extends StatelessWidget {
+  const FailPage(this.error, this.t, {super.key});
+  final FlutterErrorDetails error;
+  final Tones t;
+
+  @override
+  Widget build(BuildContext context) {
+    final nav = Navigator.maybeOf(context);
+    var why = error.exceptionAsString();
+    if (why.length > 300) why = '${why.substring(0, 300)}…';
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Material(color: t.bg, child: SafeArea(child: Center(child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(LucideIcons.circleAlert, size: 22, color: t.stop), const SizedBox(width: 8),
+            Text('Stopped', style: sans(15, w: 700, c: t.stop)),
+          ]),
+          const SizedBox(height: 10),
+          Text('Something went wrong on this screen. The rest of the app still works.', textAlign: TextAlign.center, style: sans(14, c: t.dim)),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(color: t.p1, borderRadius: BorderRadius.circular(8)), padding: const EdgeInsets.all(12),
+            child: Text(why, style: mono(12, c: t.dim)),
+          ),
+          if (nav?.canPop() ?? false) Padding(padding: const EdgeInsets.only(top: 18), child: Row(children: [Btn('Go back', () => nav!.maybePop(), icon: LucideIcons.arrowLeft, wide: true)])),
+        ]),
+      )))),
+    );
+  }
+}
+
 /// A page with a title bar, optional underline tabs and an optional action bar at the bottom.
 class Page extends StatelessWidget {
   const Page({super.key, required this.title, required this.children, this.actions = const [], this.tabs, this.bottom, this.refresh, this.root = false, this.scroll, this.lead, this.head, this.data = false, this.pill});
