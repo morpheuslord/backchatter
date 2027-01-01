@@ -119,12 +119,18 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun prove(title: String, then: (Boolean) -> Unit) {
-        android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(title)
-            .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-            .build().authenticate(android.os.CancellationSignal(), mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(r: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) = then(true)
-                override fun onAuthenticationError(code: Int, why: CharSequence) = then(false)
-            })
+        val work = Unlock.begin()
+        val heard = object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(r: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                val ok = work == null || Unlock.done(r.cryptoObject?.cipher)
+                if (!ok) Unlock.forget() // a fresh key for the next try
+                then(ok)
+            }
+            override fun onAuthenticationError(code: Int, why: CharSequence) = then(false)
+        }
+        val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(title).setAllowedAuthenticators(Unlock.WHO).build()
+        if (work != null) prompt.authenticate(android.hardware.biometrics.BiometricPrompt.CryptoObject(work), android.os.CancellationSignal(), mainExecutor, heard)
+        else prompt.authenticate(android.os.CancellationSignal(), mainExecutor, heard)
     }
 
     override fun onDestroy() { unregisterReceiver(dark); worker.shutdown(); tools.shutdown(); super.onDestroy() }
