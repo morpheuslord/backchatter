@@ -115,14 +115,14 @@ class Store private constructor(private val context: Context) :
 
     companion object {
         const val KEEP_DAYS = 7
-        /** Goes up whenever [TABLES] changes. */
-        private const val VERSION = 8
+        /** Goes up whenever [TABLES] changes. Raised 8 -> 9 to add flow.state (the decrypt disposition of a connection). */
+        private const val VERSION = 9
         internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
         CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
         CREATE INDEX change_pkg ON change(pkg, at);
         CREATE TABLE server(pkg TEXT, host TEXT, first INTEGER, last INTEGER, n INTEGER, up INTEGER, down INTEGER, PRIMARY KEY(pkg, host));
-        CREATE TABLE flow(id INTEGER PRIMARY KEY, at INTEGER, ended INTEGER, pkg TEXT, proto INTEGER, ip TEXT, port INTEGER, host TEXT, up INTEGER, down INTEGER, failed INTEGER, blocked INTEGER);
+        CREATE TABLE flow(id INTEGER PRIMARY KEY, at INTEGER, ended INTEGER, pkg TEXT, proto INTEGER, ip TEXT, port INTEGER, host TEXT, up INTEGER, down INTEGER, failed INTEGER, blocked INTEGER, state TEXT);
         CREATE INDEX flow_at ON flow(at);
         CREATE INDEX flow_pkg ON flow(pkg, at);
         CREATE TABLE capture(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER, pkgs TEXT, minutes INTEGER, steps TEXT, step INTEGER, step_at INTEGER, alive INTEGER, how TEXT, packets INTEGER);

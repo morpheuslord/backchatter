@@ -99,6 +99,27 @@ object Readable {
     }
 }
 
+/** The disposition of a connection while a decrypt session targets its app, recorded on the flow so a screen can say it. */
+object Conns {
+    const val READING = "reading"
+    const val REFUSED = "refused"
+    const val THROUGH = "through"
+    const val HTTP3 = "http3"
+
+    /**
+     * What happened to one connection of the app being decrypted. Pure, so the decision can be checked on its own.
+     * [blockedByRule] is a block the owner’s own rule caused (shown as blocked, not a decrypt state, so null here).
+     * [wanted] is whether the interceptor read it; [refusedCert] whether the app already refused the certificate for it.
+     */
+    fun state(udp: Boolean, port: Int, wanted: Boolean, refusedCert: Boolean, blockedByRule: Boolean): String? = when {
+        blockedByRule -> null
+        udp && port == 443 -> HTTP3
+        !udp && wanted -> READING
+        !udp && refusedCert -> REFUSED
+        else -> THROUGH
+    }
+}
+
 /** Decides about each new connection: decrypt it, block it, or let it go. */
 class Rules(private val c: Context, private val store: Store, private val ownerOf: (Int) -> String) : Policy {
     class Rule(val mode: String, val until: Long)
@@ -126,10 +147,12 @@ class Rules(private val c: Context, private val store: Store, private val ownerO
     override fun open(flow: Flow): Policy.Go {
         val s = Decrypt.session
         if (s != null && s.uid == flow.uid) {
-            // Without HTTP/3 the app falls back to a connection that can be read.
-            if (flow.protocol == UDP && flow.port == 443) return Policy.Go.Block
+            // Without HTTP/3 the app falls back to a connection that can be read. Marked so the screen says why, not "blocked by a rule".
+            if (flow.protocol == UDP && flow.port == 443) { flow.state = Conns.HTTP3; return Policy.Go.Block }
             val to = InetSocketAddress(flow.remote, flow.port)
-            if (flow.protocol != UDP && s.proxy.wants(flow.uid, flow.port, flow.host, flow.remote.hostAddress!!)) return Policy.Go.Via(s.proxy.address) { s.proxy.expect(it, flow.uid, to, flow.host) }
+            if (flow.protocol != UDP && s.proxy.wants(flow.uid, flow.port, flow.host, flow.remote.hostAddress!!)) { flow.state = Conns.READING; return Policy.Go.Via(s.proxy.address) { s.proxy.expect(it, flow.uid, to, flow.host) } }
+            // A target connection that isn’t read passes through unread. Say whether the app refused the certificate or it was simply not a target this time. A rule block (below) stays blocked, not marked.
+            if (allowed(flow)) { flow.state = if (flow.protocol != UDP && s.proxy.refusedCert(flow.uid, flow.host, flow.remote.hostAddress)) Conns.REFUSED else Conns.THROUGH; return Policy.Go.Out }
         }
         val b = ToBurp.session
         if (b != null && b.uid == flow.uid) {

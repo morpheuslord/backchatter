@@ -19,7 +19,17 @@ class FlowLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final (text, color, icon) = f.blocked ? ('Blocked by your rule', t.stop, LucideIcons.ban) : f.failed ? ('No answer', t.stop, LucideIcons.x) : f.track != null ? ('${f.track}, tracker', t.leak, LucideIcons.eye) : f.plain ? (f.kind, t.wait, LucideIcons.lockOpen) : (f.kind, null, null);
+    final (text, color, icon) = switch (f) {
+      _ when f.state == 'http3' => ('HTTP/3 blocked so the app uses a readable connection', null, LucideIcons.arrowDown),
+      _ when f.blocked => ('Blocked by your rule', t.stop, LucideIcons.ban),
+      _ when f.failed => ('No answer', t.stop, LucideIcons.x),
+      _ when f.state == 'reading' => ('Reading its contents', t.read, LucideIcons.lockOpen),
+      _ when f.state == 'refused' => ('Refused your certificate, passed through unread', t.wait, LucideIcons.lock),
+      _ when f.state == 'through' => ('Passed through unread', null, LucideIcons.lock),
+      _ when f.track != null => ('${f.track}, tracker', t.leak, LucideIcons.eye),
+      _ when f.plain => (f.kind, t.wait, LucideIcons.lockOpen),
+      _ => (f.kind, null, null),
+    };
     return Line(
       key: ValueKey(f.id), lead: app ? AppIcon(f.pkg, size: 22) : null, title: f.server, data: true, sub: app ? '${Phone.it.name(f.pkg)}  ·  $text' : text, subColor: color, subIcon: icon,
       onTap: () => context.go(FlowPage(f)),
@@ -98,7 +108,7 @@ class _FlowsPageState extends State<FlowsPage> {
         // A live list must show its true state, so a quiet or stopped capture can’t look live.
         if (widget.to == null) CaptureBar(flows.firstOrNull?.at),
         Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 8), child: Field(hint: widget.pkg == null ? 'Server, address or app' : 'Server or address', icon: LucideIcons.search, onChanged: (v) { find = v.trim(); flows = []; load(); })),
-        TimeFigure([for (final f in flows) (f.at, f.failed || f.blocked ? 'stop' : f.track != null ? 'leak' : null)]),
+        TimeFigure([for (final f in flows) (f.at, (f.failed || f.blocked) && f.state != 'http3' ? 'stop' : f.track != null ? 'leak' : null)]),
         Chips(const {'all': 'All', 'leak': 'Trackers', 'plain': 'Not encrypted', 'open': 'Open now', 'bad': 'No answer', 'cut': 'Blocked'}, show, (v) => setState(() => show = v), pad: 12),
         const SizedBox(height: 6),
         for (final f in list) Fresh(key: ValueKey(f.id), on: f.id > known, child: FlowLine(f, app: widget.pkg == null)),
@@ -118,10 +128,14 @@ class FlowPage extends StatelessWidget {
     Line(icon: f.track == null ? LucideIcons.server : LucideIcons.eye, title: f.server, data: true, sub: f.track == null ? 'Server' : 'Tracker by ${f.track}', subColor: f.track == null ? null : context.t.leak, onTap: () => context.go(ServerPage(f.server))),
     Totals([('Sent', size(f.up)), ('Received', size(f.down)), ('Lasted', f.open ? 'Still open' : clock(f.ended - f.at))]),
     Facts([('Started', '${day(f.at)}, ${hms(f.at)}'), ('Address', f.ip), ('Port', '${f.port}'), ('Protocol', f.udp ? 'UDP' : 'TCP'), ('Looks like', f.kind)]),
-    if (f.blocked) const Note('Your rule for this app stopped it.', state: 'stop', icon: LucideIcons.ban),
+    if (f.state == 'http3') const Note('This app’s HTTP/3 was blocked so it falls back to a connection that can be read. You set no rule for this.', state: 'wait', icon: LucideIcons.arrowDown),
+    if (f.state != 'http3' && f.blocked) const Note('Your rule for this app stopped it.', state: 'stop', icon: LucideIcons.ban),
     if (f.failed) const Note('The server refused the connection or never answered.', state: 'stop'),
     if (f.plain) const Note('Anyone on the network path can read this connection.', state: 'wait', icon: LucideIcons.lockOpen),
-    if (!f.plain && !f.failed && !f.blocked) const Note('The contents are encrypted. Only the app and the server can read them.', icon: LucideIcons.lock),
+    if (f.state == 'reading') const Note('Backchatter read this connection’s contents while decrypting this app.', state: 'read', icon: LucideIcons.lockOpen),
+    if (f.state == 'refused') const Note('The app refused your certificate, so this connection passed through unread. Its contents stay encrypted.', state: 'wait', icon: LucideIcons.lock),
+    if (f.state == 'through') const Note('This connection passed through unread while decrypting this app. Its contents are encrypted.', icon: LucideIcons.lock),
+    if (!f.plain && !f.failed && !f.blocked && f.state == null) const Note('The contents are encrypted. Only the app and the server can read them.', icon: LucideIcons.lock),
     if (f.host == null) const Note('This connection gave no server name, so only the address is known.'),
   ]);
 }

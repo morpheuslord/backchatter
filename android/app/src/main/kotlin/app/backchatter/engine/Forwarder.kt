@@ -25,6 +25,8 @@ class Flow(
     @Volatile var failed = false
     /** Stopped by a rule. */
     @Volatile var blocked = false
+    /** While a decrypt session targets this app: what happened to this connection. One of Rules.Conns, or null. */
+    @Volatile var state: String? = null
 }
 
 interface FlowSink {
