@@ -27,7 +27,7 @@ class Tool {
 const groups = <(String, List<Tool>)>[
   ('Around you', [
     Tool('nfc', LucideIcons.nfc, 'NFC tags and cards', 'Hold one to the phone to read and keep it', mode: Mode.open),
-    Tool('rfid', LucideIcons.radio, 'RFID and radio', 'Every band, and what this phone hears on it', mode: Mode.open),
+    Tool('rfid', LucideIcons.radio, 'RFID and radio', 'Read 13.56 MHz tags and cards, and what each band needs', mode: Mode.open),
     Tool('wifi', LucideIcons.wifi, 'Wi-Fi', 'Which networks are near, and which ones copy another’s name'),
     Tool('ble', LucideIcons.bluetooth, 'Bluetooth', 'Which devices are near, and whether a tag follows you'),
     Tool('cell', LucideIcons.radioTower, 'Cell towers', 'Which tower you use, and whether it behaves oddly', mode: Mode.live),
@@ -76,6 +76,7 @@ class Kit extends ChangeNotifier {
   DateTime? _asked;
   Future<void> pictures() async {
     final l = await Future.wait([Phone.rows('visits', 'honey'), Phone.rows('planted'), Phone.rows('visits', 'files'), Phone.rows('nfc.list')]);
+    final read = await Phone.row('nfc.latest').catchError((_) => null);
     // Android takes its time over a week of events, so they are read at most every 5 minutes.
     if (_asked == null || DateTime.now().difference(_asked!).inMinutes >= 5) { _asked = DateTime.now(); _notices = await Phone.row('notices') ?? const {}; }
     final n = _notices;
@@ -85,6 +86,8 @@ class Kit extends ChangeNotifier {
       ..['files'] = {'files': l[1], 'visits': l[2], 'n': l[1].length}
       ..['notif'] = {'times': times, 'n': times.length, 'on': n['on']};
     if (l[3].isNotEmpty) side['nfc'] = {'n': l[3].length};
+    // The RFID tile draws its real latest 13.56 MHz read, and counts the shared library.
+    side['rfid'] = {'n': l[3].length, if (read?['mark'] != null) 'mark': read!['mark'], if (read?['map'] != null) 'map': read!['map']};
     notifyListeners();
   }
 
