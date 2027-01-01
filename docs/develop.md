@@ -70,21 +70,31 @@ PATH=~/scanners:$PATH security/scan.sh
 
 Name a part to run only that one, such as `security/scan.sh secrets`. The parts are `rules`, `code`, `secrets`, `deps`, `workflows` and `guardrails`.
 
+## Emulator tests
+
+These run only on your own machine, not on GitHub. Start an emulator with Android 12 or 15, and install the APKs named at the top of each script. `FOLDER` receives pictures and the log.
+
+```sh
+# The app, checked from the outside
+python3 -I security/device/test.py FOLDER
+
+# The app linked to a running server
+server/backend/.venv/bin/python -I security/device/together.py FOLDER
+```
+
+Add `tour` to the first one to open every page, or `soak` to look for a freeze. The second needs the server's containers with the `lab` extra, and the addresses listed at the top of its file.
+
 ## On GitHub
 
 | Workflow | Runs when | Does |
 |---|---|---|
 | App | The app changes | Dart analysis and tests, Kotlin tests, permission check, library vulnerabilities |
-| Device | The app changes | Runs the app in Android 12 and 15 emulators and checks it from the outside |
 | Server | The server changes | Backend tests on real Postgres and Redis, USB reader tests, web build |
 | Firmware | The firmware changes | Tests in the simulator, then a build for both chips |
 | Security | Every push, and Mondays | See [Security](security.md#what-github-checks) |
 | Docs | Every push | Builds this site and publishes it |
-| App and server together | Every week | Links the app in an emulator to a whole server, and checks that everything arrives |
 | Release server | A release is published | Builds the containers for Intel and ARM, starts them once, then publishes them on ghcr.io |
 | Release app | A release is published | Builds the signed APK and adds it to the release |
-
-Started by hand, **Device** has two options: `pictures` photographs every page, and `soak` uses the app for 20 minutes to look for a freeze.
 
 Name release tags like `v1.0.0`. The release build needs two repository secrets: `ANDROID_KEYSTORE_BASE64`, the signing key file as Base64, and `ANDROID_KEYSTORE_PASSWORD`.
 
