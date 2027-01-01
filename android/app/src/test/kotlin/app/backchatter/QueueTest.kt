@@ -46,16 +46,16 @@ class QueueTest {
         db.put("http", "id" to 5, "at" to t0 + 900, "pkg" to "com.example.a", "host" to "x.tracker.io", "method" to "POST", "path" to "/a?token=abc&m=me@example.com", "status" to 200, "type" to "application/json", "up" to 1, "down" to 2, "ms" to 3,
             "qh" to "POST /a HTTP/1.1\r\nAuthorization: Bearer verysecret\r\nContent-Type: application/json\r\n", "qb" to "{\"password\":\"hunter2\",\"mail\":\"me@example.com\"}".toByteArray(), "rh" to "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n", "rb" to byteArrayOf(1, 2, 3))
         db.put("personal", "http" to 5, "at" to t0, "kind" to "Location")
-        db.put("seen", "kind" to "cell", "key" to "404-45-7-99", "last" to t0, "data" to "{\"gen\":\"4G\",\"mcc\":\"404\",\"mnc\":\"45\",\"area\":7,\"cell\":99,\"operator\":\"Op\"}")
-        for (i in 0..2) db.put("place", "kind" to "cell", "key" to "404-45-7-99", "at" to t0 / 600_000 * 600_000 + i, "lat" to 12.97167, "lon" to 77.59456, "level" to -90)
+        db.put("seen", "kind" to "cell", "key" to "234-15-7-99", "last" to t0, "data" to "{\"gen\":\"4G\",\"mcc\":\"234\",\"mnc\":\"15\",\"area\":7,\"cell\":99,\"operator\":\"Op\"}")
+        for (i in 0..2) db.put("place", "kind" to "cell", "key" to "234-15-7-99", "at" to t0 / 600_000 * 600_000 + i, "lat" to 51.48167, "lon" to -0.01456, "level" to -90)
         db.put("seen", "kind" to "wifi", "key" to "aa:bb:cc:dd:ee:ff", "last" to t0, "data" to "{\"ssid\":\"Cafe\",\"channel\":6,\"band\":\"6 GHz\",\"security\":\"Open\"}")
-        db.put("place", "kind" to "wifi", "key" to "aa:bb:cc:dd:ee:ff", "at" to t0, "lat" to 12.9, "lon" to 77.5, "level" to -60)
+        db.put("place", "kind" to "wifi", "key" to "aa:bb:cc:dd:ee:ff", "at" to t0, "lat" to 51.47, "lon" to -0.02, "level" to -60)
         db.put("seen", "kind" to "ble", "key" to "11:22:33:44:55:66", "last" to t0, "data" to "{}"); db.put("place", "kind" to "ble", "key" to "11:22:33:44:55:66", "at" to t0, "lat" to 1.0, "lon" to 1.0, "level" to -50)
-        db.put("run", "id" to 1, "tool" to "sat", "at" to t0, "state" to "ok", "result" to "No spoofing", "data" to "{\"sats\":[{\"sys\":\"GPS\",\"id\":7,\"az\":10.5,\"el\":40,\"db\":33.1,\"used\":true},{\"sys\":\"NavIC\",\"id\":2,\"db\":30}],\"lat\":12.9,\"lon\":77.5,\"accuracy\":4.2}")
+        db.put("run", "id" to 1, "tool" to "sat", "at" to t0, "state" to "ok", "result" to "No spoofing", "data" to "{\"sats\":[{\"sys\":\"GPS\",\"id\":7,\"az\":10.5,\"el\":40,\"db\":33.1,\"used\":true},{\"sys\":\"NavIC\",\"id\":2,\"db\":30}],\"lat\":51.47,\"lon\":-0.02,\"accuracy\":4.2}")
         db.put("run", "id" to 2, "tool" to "ble", "at" to t0, "state" to "ok", "result" to "3 near", "data" to "{}")
         db.put("run", "id" to 3, "tool" to "posture", "at" to t0, "state" to "ok", "result" to "Nothing to fix", "data" to "{\"checks\":[]}")
         db.put("run", "id" to 4, "tool" to "aux", "at" to t0, "state" to "ok", "result" to "Done", "data" to "{\"op\":\"wifi.capture\",\"name\":\"\",\"ms\":9000,\"file\":\"a.pcap\",\"frames\":3,\"args\":{\"channel\":6}}")
-        db.put("finding", "key" to "cell:404-45-7-99", "tool" to "cell", "first" to t0, "last" to t0, "state" to "stop", "title" to "Tower 99 looks odd", "detail" to "d", "advice" to "a")
+        db.put("finding", "key" to "cell:234-15-7-99", "tool" to "cell", "first" to t0, "last" to t0, "state" to "stop", "title" to "Tower 99 looks odd", "detail" to "d", "advice" to "a")
         db.put("finding", "key" to "ble:1", "tool" to "ble", "first" to t0, "last" to t0, "state" to "stop", "title" to "Tag", "detail" to "d", "advice" to "a")
         db.put("tag", "id" to "0193f0c2-0000-7000-8000-000000000009", "name" to "Door", "type" to "url", "ndef" to byteArrayOf(1, 2), "made" to t0, "changed" to t0, "rev" to 3, "lock" to 0, "written" to 1)
     }
@@ -81,7 +81,7 @@ class QueueTest {
         val l = recs(); val by = l.groupBy { it.getString("kind") }
         assertEquals(setOf("app", "app.change", "server", "flow", "http", "session", "app.use", "tower.seen", "wifi.seen", "sat.seen", "sat.fix", "tool.run", "board.job", "finding", "tower.alert", "nfc.tag"), by.keys)
         assertEquals("one reading of a tower in ten minutes", 1, by["tower.seen"]!!.size)
-        by["tower.seen"]!![0].let { assertEquals("LTE", it.getJSONObject("body").getString("radio")); assertEquals(-90, it.getJSONObject("body").getInt("dbm")); assertEquals(12.97167, it.getJSONObject("place").getDouble("lat"), 0.0) }
+        by["tower.seen"]!![0].let { assertEquals("LTE", it.getJSONObject("body").getString("radio")); assertEquals(-90, it.getJSONObject("body").getInt("dbm")); assertEquals(51.48167, it.getJSONObject("place").getDouble("lat"), 0.0) }
         // Fix 7: the band rides along, so the server tells 6 GHz networks from 5 GHz ones.
         by["wifi.seen"]!![0].let { assertEquals("6 GHz", it.getJSONObject("body").getString("band")); assertEquals("aa:bb:cc:dd:ee:ff", it.getJSONObject("body").getString("bssid")) }
         by["flow"]!!.sortedBy { it.getLong("at") }.map { it.getJSONObject("body").getString("version") }.let { assertEquals("the version it had then", listOf("1", "2"), it) }
@@ -167,14 +167,14 @@ class QueueTest {
     }
 
     @Test fun `a tower carries its timing advance and the open map's position`() {
-        db.put("seen", "kind" to "cell", "key" to "404-45-7-42", "last" to t0, "data" to "{\"gen\":\"4G\",\"mcc\":\"404\",\"mnc\":\"45\",\"area\":7,\"cell\":42,\"operator\":\"Op\",\"ta\":11}")
-        db.put("place", "kind" to "cell", "key" to "404-45-7-42", "at" to t0 / 600_000 * 600_000, "lat" to 12.9, "lon" to 77.5, "level" to -85)
-        db.put("seen", "kind" to "mast", "key" to "404-45-7-42", "first" to t0, "last" to t0, "n" to 1, "lat" to 12.91, "lon" to 77.51, "data" to "{\"radius\":1200.0}")
+        db.put("seen", "kind" to "cell", "key" to "234-15-7-42", "last" to t0, "data" to "{\"gen\":\"4G\",\"mcc\":\"234\",\"mnc\":\"15\",\"area\":7,\"cell\":42,\"operator\":\"Op\",\"ta\":11}")
+        db.put("place", "kind" to "cell", "key" to "234-15-7-42", "at" to t0 / 600_000 * 600_000, "lat" to 51.47, "lon" to -0.02, "level" to -85)
+        db.put("seen", "kind" to "mast", "key" to "234-15-7-42", "first" to t0, "last" to t0, "n" to 1, "lat" to 51.48, "lon" to -0.01, "data" to "{\"radius\":1200.0}")
         q.enable("cell")
         val tower = recs().first { it.getString("kind") == "tower.seen" }.getJSONObject("body")
         assertEquals("timing advance, for the distance ring", 11, tower.getInt("ta"))
-        assertEquals(12.91, tower.getDouble("cell_lat"), 0.0)
-        assertEquals(77.51, tower.getDouble("cell_lon"), 0.0)
+        assertEquals(51.48, tower.getDouble("cell_lat"), 0.0)
+        assertEquals(-0.01, tower.getDouble("cell_lon"), 0.0)
         assertEquals(1200.0, tower.getDouble("cell_m"), 0.0)
         assertEquals("BeaconDB", tower.getString("cell_from"))
     }

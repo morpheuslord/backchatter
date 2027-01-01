@@ -21,7 +21,7 @@ class ScansTest {
             mapOf("sys" to "GPS", "id" to 7, "az" to 10.5, "el" to 40.0, "db" to 33.1, "used" to true),
             mapOf("sys" to "NavIC", "id" to 2, "az" to 1.0, "el" to 2.0, "db" to 30.0, "used" to false),
             mapOf("sys" to "GPS", "id" to 9, "az" to 5.0, "el" to 6.0, "db" to 0.0, "used" to false),
-        ), "lat" to 12.97167, "lon" to 77.59456, "accuracy" to 4.2))
+        ), "lat" to 51.48167, "lon" to -0.01456, "accuracy" to 4.2))
 
     @Test fun `satellite line matches the sat_seen items`() {
         sat()
@@ -30,17 +30,17 @@ class ScansTest {
         val sats = o.getJSONObject("body").getJSONArray("sats")
         assertEquals("only GPS and no zero-signal or other systems", 1, sats.length())
         sats.getJSONObject(0).let { assertEquals("GPS", it.getString("system")); assertEquals(7, it.getInt("svid")); assertEquals(33.1, it.getDouble("cn0"), 0.0); assertEquals(40.0, it.getDouble("el"), 0.0); assertTrue(it.getBoolean("used")) }
-        o.getJSONObject("place").let { assertEquals(12.97167, it.getDouble("lat"), 0.0); assertFalse(it.has("rounded_m")) }
+        o.getJSONObject("place").let { assertEquals(51.48167, it.getDouble("lat"), 0.0); assertFalse(it.has("rounded_m")) }
     }
 
     @Test fun `tower line matches tower_seen, gone towers left out`() {
         Scans.saw("cell", mapOf("towers" to listOf(
-            mapOf("gen" to "4G", "mcc" to "404", "mnc" to "45", "area" to 7, "cell" to 99L, "operator" to "Op", "level" to -90, "gone" to false),
-            mapOf("gen" to "2G", "mcc" to "404", "mnc" to "45", "area" to 8, "cell" to 5L, "operator" to "Op", "level" to -100, "gone" to true),
-        ), "lat" to 12.9, "lon" to 77.5))
+            mapOf("gen" to "4G", "mcc" to "234", "mnc" to "15", "area" to 7, "cell" to 99L, "operator" to "Op", "level" to -90, "gone" to false),
+            mapOf("gen" to "2G", "mcc" to "234", "mnc" to "15", "area" to 8, "cell" to 5L, "operator" to "Op", "level" to -100, "gone" to true),
+        ), "lat" to 51.47, "lon" to -0.02))
         val cells = one().getJSONObject("body").getJSONArray("cells")
         assertEquals(1, cells.length())
-        cells.getJSONObject(0).let { assertEquals("LTE", it.getString("radio")); assertEquals("404", it.getString("mcc")); assertEquals(7, it.getInt("tac")); assertEquals(99, it.getInt("cid")); assertEquals(-90, it.getInt("dbm")); assertEquals("Op", it.getString("operator")) }
+        cells.getJSONObject(0).let { assertEquals("LTE", it.getString("radio")); assertEquals("234", it.getString("mcc")); assertEquals(7, it.getInt("tac")); assertEquals(99, it.getInt("cid")); assertEquals(-90, it.getInt("dbm")); assertEquals("Op", it.getString("operator")) }
     }
 
     @Test fun `wifi line matches wifi_seen`() {
@@ -88,9 +88,9 @@ class ScansTest {
 
     @Test fun `switches choose which tools go, and rounding rounds the place`() {
         sat()
-        Scans.saw("cell", mapOf("towers" to listOf(mapOf("gen" to "4G", "cell" to 1L, "level" to -90, "gone" to false)), "lat" to 12.0, "lon" to 77.0))
+        Scans.saw("cell", mapOf("towers" to listOf(mapOf("gen" to "4G", "cell" to 1L, "level" to -90, "gone" to false)), "lat" to 51.4, "lon" to -0.1))
         assertEquals(listOf("sat"), lines(on = { it == "sat" }).map { it.getString("tool") })
         Scans.clear(); sat()
-        one(round = true).getJSONObject("place").let { assertEquals(12.97, it.getDouble("lat"), 0.0); assertEquals(1000, it.getInt("rounded_m")) }
+        one(round = true).getJSONObject("place").let { assertEquals(51.48, it.getDouble("lat"), 0.0); assertEquals(1000, it.getInt("rounded_m")) }
     }
 }
