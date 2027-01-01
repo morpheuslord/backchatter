@@ -14,7 +14,7 @@ Some things can't be done on a phone without root. Others can, and were left out
 ## What Backchatter won't do
 
 - Ask for accessibility access. It could read and tap every screen, and so could anyone who found a bug.
-- Use ADB, Shizuku or root. Developer options can stay off.
+- Need ADB, Shizuku or root. Developer options can stay off. One optional method, the [system certificate](../methods/certificates.md#system-certificate), uses root if the phone has it.
 - Decrypt more than one app at a time, or for longer than 15 minutes.
 - Jam, disconnect or imitate other people's devices.
 - Track other people's phones.

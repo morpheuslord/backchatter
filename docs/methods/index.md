@@ -36,7 +36,9 @@ Server methods were tested in running containers, with made-up data. None of the
 | [Personal data search](interception.md#personal-data-search) | Which personal data leaves the phone | <span class="is-wait">Code tests</span> |
 | [Secret hiding](interception.md#secret-hiding) | Keeps passwords and tokens off the screen | <span class="is-wait">Code tests</span> |
 | [Decode](interception.md#decode) | What an encoded value says | <span class="is-wait">Written</span> |
-| [TLS key log](interception.md#tls-key-log) | Opens decrypted traffic in Wireshark | <span class="is-no">Planned</span> |
+| [Forward to Burp](interception.md#forward-to-burp) | Hands one app's traffic to your own proxy | <span class="is-wait">Code tests</span> |
+| [Rebuilt packet file](interception.md#rebuilt-packet-file) | Opens decrypted requests in Wireshark | <span class="is-wait">Code tests</span> |
+| [TLS key log](interception.md#tls-key-log) | Opens the original packets in Wireshark | <span class="is-no">Planned</span> |
 
 ## Certificates and app files
 
@@ -49,6 +51,7 @@ Server methods were tested in running containers, with made-up data. None of the
 | [Pin confirmation](certificates.md#pin-confirmation) | Which certificate a pin belongs to | <span class="is-wait">Code tests</span> |
 | [Test copy](certificates.md#test-copy) | Makes an app accept your certificate | <span class="is-wait">Phone, in part</span> |
 | [Clone](certificates.md#clone) | The same, beside the original | <span class="is-wait">Code tests</span> |
+| [System certificate](certificates.md#system-certificate) | Makes system-trusting apps accept yours, on a rooted phone | <span class="is-no">Never run on one</span> |
 | [Package analysis](certificates.md#package-analysis) | Trackers, permissions, open parts, signer | <span class="is-wait">Code tests</span> |
 | [Signer and version history](certificates.md#signer-and-version-history) | Whether an app was replaced | <span class="is-wait">Written</span> |
 | [App export](certificates.md#app-export) | The APK, for tools on a computer | <span class="is-wait">Written</span> |

@@ -15,6 +15,14 @@ After the passkey, the browser shows a number. Your paired phone shows three, an
 
 Choose how long to trust the browser: 7, 30 or 90 days. Without that, it is signed out after an hour without use.
 
+## On your own network
+
+At the plain address, such as `http://192.168.1.5:3333`, browsers don't allow passkeys. Your paired phone signs you in alone, with the same three numbers. A recovery code works too.
+
+This sign-in counts only there, and only for the same device. Setup, pairing, passkeys, new recovery codes and decrypted contents need your [domain](install.md#at-home-and-from-outside).
+
+Nothing is encrypted at that address, so others on the network could listen.
+
 ## Extra steps for sensitive things
 
 | Action | Needs |
@@ -27,4 +35,4 @@ The server can't open decrypted contents by itself. Their key is locked with you
 
 ## Locked out
 
-Use a recovery code. Each works once. With `SETUP_ON_LAB_ONLY=true`, they work on your own network only. Then add a new passkey under **Access**, where you can also sign out browsers you don't know.
+Use a recovery code. Each works once. With `SETUP_ON_LAB_ONLY=true`, they don't work through the tunnel. Then open your domain and add a new passkey under **Access**, where you can also sign out browsers you don't know.

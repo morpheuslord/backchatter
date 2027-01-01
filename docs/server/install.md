@@ -1,16 +1,14 @@
 # Install the server
 
-You need a Linux machine that stays on, Docker with Compose, a domain at Cloudflare, and a Cloudflare Tunnel. The server opens no port on the machine: everything comes in through the tunnel.
+You need a Linux machine that stays on, Docker with Compose, a domain at Cloudflare, and a Cloudflare Tunnel. The server answers at one plain address on your network, and the tunnel points to that same address.
 
 !!! note "No release yet"
 
-    Until version 1.0.0 is published, [build the containers yourself](#before-the-first-release). The server hasn't been run on ARM machines or behind a real Cloudflare Tunnel yet.
+    Until version 1.0.0 is published, [build the containers yourself](#before-the-first-release). The pre-release `v1.0.0-dev1` works through the tunnel, but doesn't have the address on your network described here. The server hasn't been run on ARM machines yet.
 
 ## Start it
 
-1. In Cloudflare, create a tunnel and copy its token. Add your domain as its public hostname, with the service `http://caddy:8080`.
-
-2. Download `backchatter-server-<version>.tar.gz` from the [releases page](https://github.com/morpheuslord/backchatter/releases) and unpack it:
+1. Download `backchatter-server-<version>.tar.gz` from the [releases page](https://github.com/morpheuslord/backchatter/releases) and unpack it:
 
     ```sh
     tar -xzf backchatter-server-1.0.0.tar.gz
@@ -18,34 +16,67 @@ You need a Linux machine that stays on, Docker with Compose, a domain at Cloudfl
     cp .env.example .env
     ```
 
-3. Open `.env` and fill in two values:
+2. Open `.env` and set `DOMAIN` to the name you will open in the browser, such as `chatter.example.com`. Passkeys are tied to it, so choose once.
 
-    | Variable | Value |
-    |---|---|
-    | `DOMAIN` | The name you will open in the browser, such as `chatter.example.com`. Passkeys are tied to it, so choose once |
-    | `TUNNEL_TOKEN` | The tunnel's token |
-
-4. Start the server and read the setup code:
+3. Start the server and read the setup code:
 
     ```sh
     docker compose up -d
     docker compose logs api | grep "Setup code"
     ```
 
-5. Open `https://` and your domain, and [create your passkey](sign-in.md#first-time).
+    It now answers at port 3333 of the machine, for example `http://192.168.1.5:3333`.
 
-The containers make the passwords they use among themselves. Anyone who finds the address sees only the sign-in page.
+4. In your Cloudflare Tunnel, add a public hostname:
 
-## What Cloudflare can see
+    | Field | Value |
+    |---|---|
+    | Hostname | Your domain |
+    | Service | `http://192.168.1.5:3333`, with your machine's address |
 
-Cloudflare ends the browser's encryption at its edge, so it can see the pages you open. Records from the phone are encrypted to your server first, and Cloudflare can't read those on their way in.
+    Use the address, not a container's name, and `http`, not `https`.
+
+5. Open `https://` and your domain, and [create your passkey](sign-in.md#first-time). Then [pair your phone](index.md#pair-your-phone).
+
+The containers make the passwords they use among themselves.
+
+!!! tip "No cloudflared yet?"
+
+    Put a tunnel's token in `TUNNEL_TOKEN`, and the server runs its own. Leave it empty if cloudflared already runs somewhere. Don't reuse the token of a tunnel that runs elsewhere: Cloudflare would spread all its sites over both machines.
+
+## At home and from outside
+
+Both addresses work at the same time and show the same data.
+
+| | Your domain | `http://192.168.1.5:3333` |
+|---|---|---|
+| Sign in with | Passkey, then the phone for a new browser | The paired phone, or a recovery code |
+| First setup, new passkeys, new phones, AI keys, new recovery codes | <span class="is-ok">Yes</span> | <span class="is-no">No</span> |
+| Decrypted contents | <span class="is-ok">Yes,</span> unless `CONTENTS_THROUGH_TUNNEL` is `false` | <span class="is-no">No</span> |
+| Everything else | <span class="is-ok">Yes</span> | <span class="is-ok">Yes</span> |
+
+Browsers allow passkeys only at a name with https, so at the plain address the phone signs you in.
+
+!!! danger "Don't forward port 3333 to the internet"
+
+    The plain address is meant for your own network. From outside, use the domain.
+
+## Who can read what
+
+| Way | Who can read along |
+|---|---|
+| Your domain, through the tunnel | Cloudflare. It ends the encryption at its edge, so it can read every page you open, including decrypted contents |
+| The plain address | Anyone who can listen on your network. Nothing is encrypted there |
+| What the phone sends | Only your server. It is encrypted and signed before it leaves the phone |
+
+Someone who listens at the plain address could also use your session while posing as your device. That session doesn't work at the domain, and it can't add a passkey or a phone. Other web services on the same machine receive its cookie too. On a network you don't trust, use the domain.
 
 `CONTENTS_THROUGH_TUNNEL` decides about decrypted app traffic:
 
 | Value | Effect |
 |---|---|
-| `true`, as in `.env.example` | You can open it through the tunnel. Cloudflare could read what you open |
-| `false`, or not set | It opens only on your own network, which needs the [lab extra](#your-own-network) |
+| `true`, as in `.env.example` | You can open it at your domain. Cloudflare could read what you open |
+| `false`, or not set | It opens only with the [lab extra](#your-domain-at-home) |
 
 ## Before the first release
 
@@ -57,7 +88,7 @@ cd backchatter/server
 cp .env.example .env
 ```
 
-Fill in `.env` as in step 3, start with `docker compose up -d --build`, then read the setup code.
+Set `DOMAIN` as in step 2, start with `docker compose up -d --build`, then go on from the setup code in step 3.
 
 ## With Komodo
 
@@ -72,10 +103,10 @@ Name them in `COMPOSE_PROFILES`, separated by commas, such as `ai,lab`. Then run
 | Extra | What it adds |
 |---|---|
 | `ai` | [AI analysis](ai.md). Off unless you name it here |
-| `lab` | The server on your own network too, without Cloudflare in between |
+| `lab` | Your domain on your own network too, with a certificate. Passkeys and decrypted contents then work at home without Cloudflare |
 | `nfc` | A USB NFC reader on this machine. Not tried with a real reader yet |
 
-### Your own network
+### Your domain at home
 
 The `lab` extra opens ports 80 and 443. Point the domain to this machine in your router or home DNS, then choose a certificate:
 
@@ -90,7 +121,7 @@ Fetch the `internal` one to install it on your devices:
 docker compose cp lab:/data/caddy/pki/authorities/local/root.crt .
 ```
 
-With `SETUP_ON_LAB_ONLY=true`, the first setup and recovery codes work only on this network.
+With `SETUP_ON_LAB_ONLY=true`, the first setup and recovery codes work only this way.
 
 ### Cloudflare Access
 
@@ -127,7 +158,8 @@ docker compose pull && docker compose up -d
 | `BACKUP_RECIPIENT` | Turns on [backups](data.md#backups) |
 | `OLLAMA_URL` | Your Ollama server. On this same machine: `http://host.docker.internal:11434` |
 | `OLLAMA_CONTEXT` | Tokens the model may hold at once. Default `64000`. Lower it if the model doesn't fit in video memory |
-| `BIND` | With `lab`: listen on one address of this machine only |
+| `PORT` | The port on your network. Default `3333` |
+| `BIND` | Listen on one address of this machine only, such as `192.168.1.5` |
 
 After any change to `.env`, run `docker compose up -d` again.
 

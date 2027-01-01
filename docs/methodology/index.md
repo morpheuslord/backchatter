@@ -49,6 +49,7 @@ Check the app under [Readable apps](../methods/certificates.md#readable-apps), t
 | Needs a copy | Make a [clone](../methods/certificates.md#clone) or a [test copy](../methods/certificates.md#test-copy), and use that in step 5 |
 | Built with Unity | Try a copy. Whether it opens depends on the app |
 | Flutter, pins in code, or native TLS | Stop here on the phone. Keep the results of steps 2 and 3, or continue on a separate rooted test phone with other tools |
+| Protected by Google Play | The same. A copy opens Play's licence page |
 | Checks its own signature | The same. Backchatter doesn't work around such checks |
 
 An app that refuses your certificate behaves correctly. That isn't a finding.
@@ -58,7 +59,8 @@ An app that refuses your certificate behaves correctly. That isn't a finding.
 1. Install the certificate and [start decrypting](../app/decryption.md#decrypt-an-app).
 2. Go through the app's functions one at a time: sign up, sign in, change something, pay, sign out.
 3. Open **Endpoints** for a map of its addresses, and **Personal** for the data that leaves.
-4. Read **What happened last time**. A server missing from your list may have refused the certificate.
+4. To use Burp instead, [forward the app to it](../app/decryption.md#send-an-app-to-burp).
+5. Read **What happened last time**. A server missing from your list may have refused the certificate.
 
 Questions to answer for each request:
 
