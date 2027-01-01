@@ -51,6 +51,47 @@ class ToolsTest {
         assertEquals(18_600 * 96 / 24_000, Sensors.bars(tone(18_600.0, 300.0), 10).withIndex().maxBy { it.value }.index)
     }
 
+    @Test fun beaconsMustComeBack() {
+        val b = Sensors.Beacon()
+        assertTrue(!b.add(18.6, 30.0) && !b.add(19.9, 40.0) && !b.add(18.6, 10.0) && !b.add(18.5, 25.0))
+        assertNull(b.khz)
+        assertTrue(b.add(18.6, 28.0))
+        assertEquals(18.6, b.khz!!, 0.0); assertEquals(30.0, b.over, 0.0)
+    }
+
+    @Test fun scansKeepToAndroidsLimit() {
+        // 10 minutes of asking as soon as allowed: never more than 4 in any 2 minutes, and never a long silence.
+        val l = ArrayList<Long>()
+        for (t in 1_000L..600_000L step 250) if (Pace.next(l, t, 4, 121_000, if (l.count { t - it < 121_000 } < 2) 10_000 else 30_000) <= t) l += t
+        for (t in l) assertTrue(l.count { it in t until t + 120_000 } <= 4)
+        assertTrue("$l", l.size in 17..21 && l[1] - l[0] == 10_000L && l.zipWithNext { a, b -> b - a }.all { it <= 52_000 })
+        // After a clock that went back, or a long pause, it may start at once.
+        assertEquals(5_000, Pace.next(listOf(900_000), 5_000, 4, 121_000, 30_000)); assertEquals(999_000, Pace.next(l.take(4), 999_000, 4, 121_000, 30_000))
+        // Bluetooth has no spacing, only the limit.
+        assertEquals(31_003, Pace.next(listOf(3L, 4L, 5L, 6L), 10, 4, 31_000, 0))
+    }
+
+    @Test fun strengthFollowsWithoutFlicker() {
+        // Jumps of 10 dB around -60, 5 times a second, move the number by little.
+        var v = -60.0; var low = 0.0; var high = -200.0
+        for (i in 1..50) { v = Pace.smooth(v, if (i % 2 == 0) -65 else -55, 200); low = minOf(low, v); high = maxOf(high, v) }
+        assertTrue("$low $high", low > -62 && high < -58)
+        // A real change is there after 5 seconds.
+        for (i in 1..25) v = Pace.smooth(v, -80, 200)
+        assertEquals(-80.0, v, 1.0)
+        assertEquals(listOf(4, 8, 12), Pace.thin((1..12).toList(), 3)); assertEquals(listOf(1, 2), Pace.thin(listOf(1, 2), 3))
+    }
+
+    @Test fun changesOfTower() {
+        fun t(gen: String, cell: Long?, area: Int?) = mapOf("gen" to gen, "cell" to cell, "area" to area)
+        val a = t("4G", 1, 10)
+        assertNull(Radio.move(a, a)); assertNull(Radio.move(null, null)); assertNull(Radio.move(a, t("4G", null, null)))
+        assertEquals("none" to "Moved to 4G 2", Radio.move(a, t("4G", 2, 10)))
+        assertEquals("none" to "Moved to 4G 2, in area 11", Radio.move(a, t("4G", 2, 11)))
+        assertEquals("stop" to "From 4G to 2G 9", Radio.move(a, t("2G", 9, 10)))
+        assertEquals("wait", Radio.move(a, t("4G", 1, 77))!!.first); assertEquals("wait", Radio.move(a, null)!!.first)
+    }
+
     @Test fun operatorsWords() {
         assertEquals("+919876543210", Calls.to("Call forwarding unconditional: Voice forwarded to +919876543210"))
         assertEquals("+919876543210", Calls.to("Voice: +919876543210. Data: Not forwarded. Active"))

@@ -20,42 +20,65 @@ object Sensors {
     private const val RATE = 48_000
     private const val N = 4096
 
-    /** Listens above what people hear, for beacons. Sound is measured and thrown away, never kept. */
+    /** Listens above what people hear, for beacons, until stopped. Sound is measured and thrown away, never kept. */
     @SuppressLint("MissingPermission")
-    fun sound(c: Context, job: Job): Outcome {
+    fun sound(c: Context, store: Store, job: Job): Outcome {
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), N * 4)
         // Unprocessed keeps the high tones. Phones without it get the next plainest source.
         val r = listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC).firstNotNullOfOrNull { from ->
             AudioRecord(from, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size).let { if (it.state == AudioRecord.STATE_INITIALIZED) it else { it.release(); null } }
         } ?: throw Cant("The microphone is in use")
-        val sum = DoubleArray(N / 2)
-        var n = 0
-        var silent = true
+        val sum = DoubleArray(N / 2); var n = 0
+        // Judged in pieces of 3 seconds, so that a beacon that plays for a moment isn't lost in a long quiet evening.
+        val piece = DoubleArray(N / 2); var m = 0
+        val now = DoubleArray(N / 2); var k = 0
+        val ear = Beacon(); var peak: List<Int>? = null; var silent = 0
         try {
             r.startRecording()
             val b = ShortArray(N)
-            val end = System.currentTimeMillis() + 15_000
-            while (!job.stopped && System.currentTimeMillis() < end) {
+            while (job.on) {
                 var got = 0
-                while (got < N) { val k = r.read(b, got, N - got); if (k <= 0) break; got += k }
-                if (got < N) break
-                if (silent) silent = b.all { it.toInt() == 0 }
+                while (got < N) { val x = r.read(b, got, N - got); if (x <= 0) break; got += x }
+                if (got < N) { if (n == 0) break; job.end("It ended because another app took the microphone"); break }
+                // Android hands out pure silence when the microphone is switched off or Backchatter isn't open. That must not count as quiet.
+                if (b.all { it.toInt() == 0 }) { if (++silent == 24) job.say(mapOf("now" to "The microphone gives only silence")); continue }
+                silent = 0
                 val p = power(b)
-                for (i in p.indices) sum[i] += p[i]
-                n++
-                if (n % 3 == 0) job.say(mapOf("part" to 1 - (end - System.currentTimeMillis()) / 15_000.0, "bars" to bars(p, 1)))
+                for (i in p.indices) { sum[i] += p[i]; piece[i] += p[i]; now[i] += p[i] }
+                n++; m++; k++
+                if (k == 3) {
+                    val bars = bars(now, k); now.fill(0.0); k = 0
+                    peak = peak?.zip(bars, ::maxOf) ?: bars
+                    job.say(mapOf("bars" to bars, "peak" to peak, "khz" to ear.khz, "over" to ear.over.roundToInt(), "now" to if (ear.khz == null) "Nothing above 17 kHz so far" else "A tone you can’t hear"))
+                }
+                if (m == 35) { val (hz, over) = loudest(piece, m); piece.fill(0.0); m = 0; if (ear.add(hz, over)) job.find(store, finding(ear)) }
             }
         } finally { runCatching { r.stop() }; r.release() }
-        if (n == 0) throw Cant("The microphone gave no sound")
-        // Android hands out pure silence when the microphone is switched off. That must not count as quiet.
-        if (silent) throw Cant("The microphone gives only silence. Turn on microphone access in Android’s quick settings.")
-        val (khz, over) = loudest(sum, n)
-        val beacon = over > 18
+        if (n == 0) throw Cant(if (silent > 0) "The microphone gives only silence. Turn on microphone access in Android’s quick settings." else "The microphone gave no sound")
+        val khz = ear.khz
         return Outcome(
-            if (beacon) "leak" else "ok", if (beacon) "Beacon at $khz kHz" else "Quiet above 17 kHz",
-            mapOf("bars" to bars(sum, n), "khz" to if (beacon) khz else null, "over" to over.roundToInt()),
-            if (beacon) listOf(Finding("sound:${khz.roundToInt()}", "leak", "Something plays a sound you can’t hear", "$khz kHz, ${over.roundToInt()} dB over the noise.", "Shops and ads use such sounds to recognise phones. Take the microphone away from apps that don’t need it.")) else emptyList(),
+            if (khz != null) "leak" else "ok", if (khz != null) "Beacon at $khz kHz" else "Quiet above 17 kHz",
+            mapOf("bars" to bars(sum, n), "peak" to peak, "khz" to khz, "over" to (if (khz != null) ear.over else loudest(sum, n).second).roundToInt()), if (khz != null) listOf(finding(ear)) else emptyList(),
         )
+    }
+
+    private fun finding(e: Beacon) = Finding("sound:${e.khz!!.roundToInt()}", "leak", "Something plays a sound you can’t hear", "${e.khz} kHz, ${e.over.roundToInt()} dB over the noise.", "Shops and ads use such sounds to recognise phones. Take the microphone away from apps that don’t need it.")
+
+    /** Says beacon once the same high tone stood out in 3 pieces. A jingling key does it in one. */
+    internal class Beacon {
+        private val loud = ArrayList<Pair<Double, Double>>()
+        var khz: Double? = null; private set
+        var over = 0.0; private set
+        /** True when this piece settles it, or makes it clearer. */
+        fun add(hz: Double, by: Double): Boolean {
+            if (by <= 18) return false
+            loud += hz to by
+            if (loud.size > 1000) loud.removeAt(0)
+            val same = loud.filter { kotlin.math.abs(it.first - hz) < .25 }
+            if (same.size < 3 || by < over) return false
+            khz = same.maxBy { it.second }.first; over = same.maxOf { it.second }
+            return true
+        }
     }
 
     private fun db(v: Double, n: Int) = 10 * log10(v / n + 1e-9)
@@ -99,7 +122,9 @@ object Sensors {
     fun magnet(c: Context, job: Job): Outcome {
         val sm = c.getSystemService(SensorManager::class.java)
         val s = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) ?: throw Cant("This phone has no magnetometer")
-        val all = ArrayList<Int>()
+        val lately = ArrayDeque<Int>(); val first = ArrayList<Int>()
+        // The whole run in at most 1000 points: each keeps the highest of its stretch, so no peak is lost.
+        val all = ArrayList<Int>(); var every = 1; var n = 0; var top = 0; var max = 0
         val l = object : SensorEventListener {
             var last = 0L
             override fun onAccuracyChanged(s: Sensor, a: Int) = Unit
@@ -107,16 +132,22 @@ object Sensors {
                 if (e.timestamp - last < 100_000_000) return
                 last = e.timestamp
                 val v = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]).roundToInt()
-                val recent = synchronized(all) { if (all.size < 3100) all += v; all.takeLast(150) }
-                job.say(mapOf("ut" to v, "values" to recent, "start" to synchronized(all) { all.take(10).average().roundToInt() }))
+                synchronized(all) {
+                    lately += v; if (lately.size > 150) lately.removeFirst()
+                    if (first.size < 10) first += v
+                    max = maxOf(max, v); top = maxOf(top, v)
+                    if (++n == every) { all += top; n = 0; top = 0 }
+                    if (all.size >= 1000) { val half = all.chunked(2) { it.max() }; all.clear(); all += half; every *= 2 }
+                    job.say(mapOf("ut" to v, "values" to lately.toList(), "start" to first.average().roundToInt(), "max" to max))
+                }
             }
         }
         sm.registerListener(l, s, SensorManager.SENSOR_DELAY_UI)
-        job.rest(300_000)
-        sm.unregisterListener(l)
-        val v = synchronized(all) { all.toList() }
-        if (v.isEmpty()) throw Cant("The magnetometer gave nothing")
-        val start = v.take(10).average().roundToInt()
-        return Outcome("none", "Highest ${v.max()} µT", mapOf("values" to v, "start" to start, "max" to v.max()))
+        try { while (job.rest(1000)) { /* the listener does the work */ } } finally { sm.unregisterListener(l) }
+        return synchronized(all) {
+            if (n > 0) all += top
+            if (all.isEmpty()) throw Cant("The magnetometer gave nothing")
+            Outcome("none", "Highest $max µT", mapOf("values" to all.toList(), "start" to first.average().roundToInt(), "max" to max))
+        }
     }
 }
