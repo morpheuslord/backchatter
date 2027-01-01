@@ -79,7 +79,7 @@ higher `rev`, and the newer one replaces the older.
 | `app.use` | **action** (`opened`, `closed`, `screen_on`, `screen_off`), app |
 | `cert` | host, app, subject, issuer, from, to, sha256, pinned |
 | `server` | host, ip, country, owner, tls |
-| `tower.seen` | radio, mcc, mnc, tac, cid, dbm, operator, cell_lat, cell_lon (only when the cell sends its position) |
+| `tower.seen` | radio, mcc, mnc, tac, cid, dbm, operator, ta (timing advance in steps, LTE and GSM), cell_lat, cell_lon (only when the cell sends its position, or another source knows it), cell_m (its circle in metres), cell_from (who says so, such as `BeaconDB`) |
 | `wifi.seen` | ssid, bssid, channel, dbm, security |
 | `ble.seen` | **address**, name, dbm, tx, company, type, own, tag, raw (standard base64), fields, unknown. See [Bluetooth](#bluetooth) |
 | `sat.seen` | sats: a list of {system, svid, cn0, az, el, used}. `system` is `GPS`, `GLONASS`, `Galileo`, `BeiDou`, `QZSS` or `SBAS` |

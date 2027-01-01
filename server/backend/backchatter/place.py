@@ -17,13 +17,17 @@ def metres(la: float, lo: float, lb: float, ob: float) -> float:
     return 12742000 * math.asin(math.sqrt(min(1, a)))
 
 
+def square(lat: float, lon: float, grid: float) -> tuple[int, int]:
+    return math.floor(lat * 111320 / grid), math.floor(lon * 111320 * math.cos(math.radians(lat)) / grid)
+
+
 def guess(heard: Iterable[tuple[float, float, int]], grid: float, need: int, wide: float, floor: float) -> dict | None:
     """heard: (lat, lon, dBm). Places within `grid` metres count as one, with their strongest reading. None while there are
     fewer than `need` places, or while they lie within `wide` metres. `off` is the radius it should lie in, `places` how many count."""
     cells: dict[tuple, tuple] = {}
     for h in heard:
         if -140 < h[2] < 0:
-            k = math.floor(h[0] * 111320 / grid), math.floor(h[1] * 111320 * math.cos(math.radians(h[0])) / grid)
+            k = square(h[0], h[1], grid)
             if k not in cells or h[2] > cells[k][2]:
                 cells[k] = h
     spots = list(cells.values())

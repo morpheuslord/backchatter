@@ -114,8 +114,9 @@ def test_history(owner, data):
 
 def test_maps(owner, data):
     t = owner.get("/api/towers").json()
-    assert abs(t["cells"][0]["lat"] - 52.52) < 1e-6 and not t["cells"][0]["known"]
-    assert owner.get("/api/wifi").json()["networks"][0]["ssid"] == "TestLab"
+    c = next(x for x in t["cells"] if x["cid"] == "77")
+    assert c["place"] == {"places": 1, "phones": 1, "rounded": False, "placed": False} and not c["known"]  # one spot tells no place
+    assert "TestLab" in [x["ssid"] for x in owner.get("/api/wifi").json()["networks"]]
 
 
 def test_wifi_recording_is_translated_and_edited(owner, data):

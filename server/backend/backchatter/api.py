@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import (
-    ai_api, auth, ble, cleaning, config, crypto, db, export, keylog, packet_store, packets, radio, sites, sky, street, taps,
+    ai_api, auth, ble, cleaning, config, crypto, db, export, keylog, packet_store, packets, places, radio, sites, sky, street, taps,
 )
 from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
@@ -45,6 +45,7 @@ app.include_router(packets.router, dependencies=[Depends(signed_in)])
 app.include_router(keylog.router, dependencies=[Depends(signed_in)])
 app.include_router(ble.router, dependencies=[Depends(signed_in)])
 app.include_router(taps.router, dependencies=[Depends(signed_in)])
+app.include_router(places.router, dependencies=[Depends(signed_in)])
 In = Depends(signed_in)
 KIND_OF = {k: name for name, (kinds, _) in cleaning.KEEP_GROUPS.items() for k in kinds}
 
@@ -334,7 +335,7 @@ async def timeline(day: datetime, device: str | None = None, b=In):
 
 @app.get("/api/towers")
 async def towers(device: str | None = None, since: datetime | None = None, until: datetime | None = None, b=In):
-    """Cells grouped by tower. The position is an estimate from the strongest readings, unless the phone sent one."""
+    """Cells grouped by tower. `place` is worked out from all stored readings, also older ones, and `known` is what another source says."""
     w, a = where(**{"device": device, "at>=%s": since, "at<%s": until})
     w = w.replace(" WHERE ", " AND ")
     cells = await db.rows(
@@ -342,16 +343,16 @@ async def towers(device: str | None = None, since: datetime | None = None, until
               body->>'mnc' AS mnc, body->>'tac' AS tac, body->>'cid' AS cid, max(body->>'radio') AS radio,
               max(body->>'operator') AS operator, count(*) AS n, min(at) AS first, max(at) AS last,
               max((body->>'dbm')::int) AS best, avg((body->>'dbm')::int)::int AS mean,
-              coalesce(max((body->>'cell_lat')::float), sum(lat*power(10,(body->>'dbm')::float/20))/nullif(sum(power(10,(body->>'dbm')::float/20)) FILTER (WHERE lat IS NOT NULL),0)) AS lat,
-              coalesce(max((body->>'cell_lon')::float), sum(lon*power(10,(body->>'dbm')::float/20))/nullif(sum(power(10,(body->>'dbm')::float/20)) FILTER (WHERE lat IS NOT NULL),0)) AS lon,
-              bool_or(body ? 'cell_lat') AS known, coalesce(greatest((max(lat)-min(lat))*111320, (max(lon)-min(lon))*111320*cos(radians(avg(lat)))),0)::int AS spread
+              (array_agg(id ORDER BY at DESC))[1] AS id, (array_agg(jsonb_build_object('lat', body->'cell_lat', 'lon', body->'cell_lon', 'off', body->'cell_m',
+                'from', body->'cell_from') ORDER BY at DESC) FILTER (WHERE jsonb_typeof(body->'cell_lat')='number' AND jsonb_typeof(body->'cell_lon')='number'))[1] AS known
             FROM records WHERE kind='tower.seen' AND body->>'dbm' ~ '^-?[0-9]+$' {w} GROUP BY 1,2,3,4,5 ORDER BY n DESC LIMIT 3000""", *a)
     points = await db.rows(
         f"""SELECT at, lat, lon, rounded_m, (body->>'dbm')::int AS dbm, body->>'radio' AS radio,
               concat_ws('-', body->>'mcc', body->>'mnc', body->>'tac', body->>'cid') AS cell FROM records
             WHERE kind='tower.seen' AND lat IS NOT NULL AND body->>'dbm' ~ '^-?[0-9]+$' {w} ORDER BY at DESC LIMIT 5000""", *a)
     alerts = await db.rows(f"SELECT {COLS} FROM records WHERE kind='tower.alert' {w} ORDER BY at DESC LIMIT 100", *a)
-    return {"cells": cells, "readings": points, "alerts": alerts}
+    at = await places.places("tower", device)
+    return {"cells": [c | {"place": at.get(c["cell"])} for c in cells], "readings": points, "alerts": alerts}
 
 
 @app.get("/api/wifi")
@@ -362,15 +363,11 @@ async def wifi(device: str | None = None, b=In):
         f"""SELECT body->>'bssid' AS bssid, (array_agg(body->>'ssid' ORDER BY at DESC))[1] AS ssid,
               (array_agg(body->>'security' ORDER BY at DESC))[1] AS security, (array_agg((body->>'channel')::int ORDER BY at DESC))[1] AS channel,
               max((body->>'dbm')::int) AS best, count(*) AS n, min(at) AS first, max(at) AS last,
-              (array_agg(lat ORDER BY (body->>'dbm')::int DESC) FILTER (WHERE lat IS NOT NULL))[1] AS lat,
-              (array_agg(lon ORDER BY (body->>'dbm')::int DESC) FILTER (WHERE lat IS NOT NULL))[1] AS lon,
-              max(rounded_m) AS rounded_m, count(DISTINCT (round(lat::numeric,4),round(lon::numeric,4))) FILTER (WHERE lat IS NOT NULL) AS spots,
-              sum(lat*power(10,(body->>'dbm')::float/20))/nullif(sum(power(10,(body->>'dbm')::float/20)) FILTER (WHERE lat IS NOT NULL),0) AS mid_lat,
-              sum(lon*power(10,(body->>'dbm')::float/20))/nullif(sum(power(10,(body->>'dbm')::float/20)) FILTER (WHERE lat IS NOT NULL),0) AS mid_lon,
-              coalesce(greatest((max(lat)-min(lat))*111320, (max(lon)-min(lon))*111320*cos(radians(avg(lat)))),0)::int AS spread
+              (array_agg(id ORDER BY at DESC))[1] AS id
             FROM records WHERE kind='wifi.seen' AND body->>'channel' ~ '^[0-9]+$' AND body->>'dbm' ~ '^-?[0-9]+$' {w}
             GROUP BY 1 ORDER BY last DESC LIMIT 2000""", *a)
-    return {"networks": nets, "alerts": await db.rows(f"SELECT {COLS} FROM records WHERE kind='wifi.alert' {w} ORDER BY at DESC LIMIT 100", *a)}
+    at = await places.places("wifi", device)
+    return {"networks": [n | {"place": at.get(n["bssid"])} for n in nets], "alerts": await db.rows(f"SELECT {COLS} FROM records WHERE kind='wifi.alert' {w} ORDER BY at DESC LIMIT 100", *a)}
 
 
 # Capture sequences and what arrives now ------------------------------------------------------------
