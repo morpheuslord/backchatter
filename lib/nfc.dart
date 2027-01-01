@@ -294,7 +294,7 @@ class _Held extends CustomPainter {
 /// Everything that was read from a tag, for the page that reads and for its history.
 /// [item] is its row in a recording, if it comes from there.
 List<Widget> tagRead(BuildContext context, Rec d, int? run, int at, {Key? key, int? item, required Future<void> Function(Future<void> Function()) go}) {
-  final t = context.t, pairs = [for (final k in ['says', 'facts']) for (final p in d[k] as List? ?? const []) ('${(p as List)[0]}', '${p[1]}')], apps = recs(d['apps']), signs = recs(d['signs']), wrote = d['wrote'] == true, records = recs(d['records']), used = d['used'] as int? ?? 0, about = d['about'] as String?;
+  final t = context.t, pairs = [for (final k in ['says', 'facts']) for (final p in d[k] as List? ?? const []) ('${(p as List)[0]}', '${p[1]}')], apps = recs(d['apps']), signs = recs(d['signs']), wrote = d['wrote'] == true, records = recs(d['records']), steps = recs(d['steps']), used = d['used'] as int? ?? 0, about = d['about'] as String?;
   return [
     Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(wrote ? 'Written' : '${d['kind']}', style: sans(21, w: 600, c: t.ink)),
@@ -313,8 +313,16 @@ List<Widget> tagRead(BuildContext context, Rec d, int? run, int at, {Key? key, i
       Head(d['kind'] == 'Tag' || wrote ? 'The tag itself' : 'The card itself'),
       Facts([
         ('Name', d['name'] as String?), ('Type', d['type'] as String?), ('Chip', d['chip'] as String?), ('Room', d['size'] == null ? null : '${d['size']} bytes'), ('Used', d['size'] == null && !wrote ? null : '$used bytes'),
-        ('Can be changed', d['locked'] == null ? null : d['locked'] == true ? 'No, it’s locked' : 'Yes'), ('ID', d['uid'] as String?), ('ATQA', d['atqa'] as String?), ('SAK', d['sak'] as String?), ('Historical bytes', d['hist'] as String?), ...pairs, ('Radio', (d['techs'] as List?)?.join(', ')),
+        ('Can be changed', d['locked'] == null ? null : d['locked'] == true ? 'No, it’s locked' : 'Yes'), ('ID', d['uid'] as String?), ('ATQA', d['atqa'] as String?), ('SAK', d['sak'] as String?), ('Historical bytes', d['hist'] as String?), ('Held for', d['dwell'] == null ? null : '${d['dwell']} ms'), ...pairs, ('Radio', (d['techs'] as List?)?.join(', ')),
       ]),
+      if (steps.isNotEmpty) ...[
+        Head('What it sent', note: '${steps.length}'),
+        for (final s in steps) Line(
+          icon: s['ok'] == true ? LucideIcons.check : LucideIcons.triangleAlert, title: '${s['name']}', lines: 3, data: true,
+          subColor: s['ok'] == true ? null : t.stop,
+          sub: [if (s['sent'] != null) 'sent ${s['sent']}', if (s['got'] != null) 'got ${s['got']}', '${s['ms']} ms'].join('   '),
+        ),
+      ],
     ],
     if (d['save'] == true || used > 0) Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Wrap(spacing: 8, runSpacing: 8, children: [
       if (d['save'] == true) Btn('Save to library', () => go(() async {
