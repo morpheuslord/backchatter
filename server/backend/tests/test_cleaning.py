@@ -10,7 +10,8 @@ from backchatter.cleaning import Cleaner
 SECRETS = {"mpin": "482911", "upiPin": "771122", "accessToken": "k3yk3yk3y", "accountNumber": "50100234567890", "TPIN": "9911", "userPassword": "hunter2x",
            "pass phrase": "correct horse battery", "panNumber": "ABCDE1234F", "aadhaarNo": "234123412346", "ifscCode": "HDFC0001234", "cvv2": "737", "CVC": "737",
            "securityAnswer": "Rex the dog", "seed": "abandon ability able", "mnemonic": "abandon ability able", "loginOTP": "664422", "new_pin": "4455",
-           "refresh-token": "r3fr3sh", "sessionId": "s3ss10n", "X-Api-Key": "apik3y", "cardPin": "1357", "acct_no": "9988776655", "useraccesstoken": "zzz999zzz"}
+           "refresh-token": "r3fr3sh", "sessionId": "s3ss10n", "X-Api-Key": "apik3y", "cardPin": "1357", "acct_no": "9988776655", "useraccesstoken": "zzz999zzz", "accNo": "9988776655",
+           "backupCode": "55443322"}
 HARMLESS = {"spin": "fast", "japan": "Tokyo", "pinned": "yes please", "company": "Acme", "tokens_used": "512 in total", "passenger": "Ana",
             "author": "Ana", "amount": "1500.00", "accountType": "savings", "design": "plain", "shipping": "express"}
 
@@ -27,7 +28,11 @@ SHAPES = {
     "cut off": lambda d: json.dumps(d)[:-2],
     "escaped in a log line": lambda d: "sent " + json.dumps(json.dumps(d)),
     "json lines": lambda d: json.dumps(d) + "\n" + json.dumps(d),
-    "list": lambda d: [{"name": k, "value": v} for k, v in d.items()],
+    **{f"{a} and {b}": (lambda d, a=a, b=b: [{a: k, b: v} for k, v in d.items()])
+       for a, b in (("name", "value"), ("key", "value"), ("id", "value"), ("field", "value"), ("type", "value"), ("name", "val"), ("Key", "Value"))},
+    "list, cut off": lambda d: json.dumps([{"key": k, "value": v} for k, v in d.items()])[:-3],
+    "list, escaped": lambda d: "x " + json.dumps(json.dumps([{"key": k, "value": v} for k, v in d.items()])),
+    "tags": lambda d: "".join(f'<input name="{k}" value="{v}"/>' for k, v in d.items()),
 }
 
 
@@ -63,6 +68,6 @@ def test_harmless_stays(clean):
 
 def test_hostile_shapes_are_quick(clean):
     t = time.monotonic()
-    for part in ('a="', "a='", 'a=\\"', "a:", 'name="', 'name="a"\r\n', '{"a":', "[", "a=\"b='", "%22", "a=%22", "a" * 64 + "=", "\\", "pin_", "aA", "<a", "<a ", "<a>", "a[", "https://a:"):
+    for part in ('a="', "a='", 'a=\\"', "a:", 'name="', 'name="a"\r\n', '{"a":', "[", "a=\"b='", "%22", "a=%22", "a" * 64 + "=", "\\", "pin_", "aA", "<a", "<a ", "<a>", "a[", "https://a:", 'key="a" ', 'key="', '"key":"a",'):
         clean.value(part * (256_000 // len(part)))
     assert time.monotonic() - t < 4
