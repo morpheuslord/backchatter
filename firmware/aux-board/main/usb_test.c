@@ -67,7 +67,7 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
     } else if (!s) {
         return NULL;
     } else {
-        for (n = 0; s[n] && n < 32; n++) {
+        for (n = 0; n < 32 && s[n]; n++) {
             d[n + 1] = (uint8_t)s[n];
         }
     }
