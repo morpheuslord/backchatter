@@ -88,6 +88,7 @@
 .md-typeset .shots img{display:block;width:100%;height:auto;border-radius:.9rem;box-shadow:0 0 0 1px var(--line)}
 .md-typeset .shots figcaption{max-width:none;margin:.5rem 0 0;font-style:normal;font-size:.7rem;text-align:left;color:var(--dim)}
 [data-md-color-scheme=default] .shots .in-dark,[data-md-color-scheme=slate] .shots .in-light{display:none}
+.shots.screen{max-width:none;--n:1!important}.md-typeset .shots.screen img{border-radius:.5rem}
 
 /* Front page */
 .front{max-width:61rem;margin:0 auto;padding:3.2rem .8rem 4rem}
