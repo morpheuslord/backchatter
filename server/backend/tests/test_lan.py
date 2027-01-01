@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import uuid
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -210,6 +211,28 @@ def test_numbers_no_page_can_read_are_refused(phone):
             records.check(row, "x")
     r = phone.send([{"id": str(uuid.uuid4()), "kind": "event", "at": float("nan"), "body": {"name": "x"}}])
     assert r.json()["refused"] == 1
+
+
+def test_numbers_that_pages_add_up(phone, owner):
+    flow = lambda **b: {"id": str(uuid.uuid4()), "kind": "flow", "at": now(), "body": {"app": "com.odd", "host": "odd.example", "link": "mobile", **b}}  # noqa: E731
+    wifi = lambda v: {"id": str(uuid.uuid4()), "kind": "wifi.seen", "at": now(), "body": {"ssid": "odd", "bssid": "02:00:00:00:0d:0d", "security": "WPA2", "dbm": v, "channel": "6"}}  # noqa: E731
+    sent = [flow(out=2**52, **{"in": "9" * 15}), flow(out=2**52, ms=-5), flow(out=[1], ms=True), flow(out=10.6),
+            wifi("9" * 400), wifi(-60.4), wifi("-61"), wifi(10**9), wifi({}), wifi(None)]
+    r = phone.send([*sent, flow(out=1.7e308), flow(ms=-1.7e308)]).json()
+    assert [x["is"] for x in r["records"]] == ["stored"] * 10 + ["refused"] * 2
+    body = [owner.get(f"/api/records/{x['id']}").json()["body"] for x in sent]
+    assert [b.get("out") for b in body[:4]] == [2**52, 2**52, None, 11] and "ms" not in body[1] and "ms" not in body[2]
+    assert [b.get("dbm") for b in body[4:]] == [None, -60, -61, None, None, None] and body[4]["channel"] == 6
+    for page in ("wifi", "wifi/links", "apps", "apps/com.odd", "overview", "towers"):
+        assert owner.get(f"/api/{page}").status_code == 200, page
+
+
+def test_odd_questions_are_refused(owner):
+    for page in ("records?device=%00", "records?q=a%00", "wifi/links?zone=%00", "track/wifi/%00", "wifi/links/%00", "wifi?device=%00"):
+        assert owner.get(f"/api/{page}").status_code in (400, 404, 422), page
+    day = next((x["key"] for x in owner.get("/api/wifi/links").json()["links"] if "mobile" in x["key"]), None)
+    if day:
+        assert owner.get(f"/api/wifi/links/{day.replace(str(datetime.now(UTC).date()), '9999-12-31')}").status_code in (400, 404)
 
 
 def test_one_odd_record_never_holds_up_the_others(phone, owner):

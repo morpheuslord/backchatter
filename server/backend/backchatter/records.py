@@ -3,7 +3,6 @@
 import base64
 import json
 import logging
-import math
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -25,6 +24,9 @@ MAX_BODY = 256 * 1024
 MAX_SEALED = 8 * 1024 * 1024
 
 
+# What the pages add up or compare, and the range it can really have
+NUMBERS = {"wifi.seen": {"dbm": (-200, 100), "channel": (0, 1000)}, "tower.seen": {"dbm": (-200, 100), "ta": (0, 9999)},
+           "flow": dict.fromkeys(("in", "out", "ms"), (0, 2**53)), "http": {**dict.fromkeys(("in", "out", "ms"), (0, 2**53)), "status": (0, 999)}}
 log = logging.getLogger("records")
 
 
@@ -37,15 +39,15 @@ class Late(Refused):
 
 
 def _whole(text: str) -> int:
-    if len(text) > 19:
+    if len(text) > 17 or abs(int(text)) > 2**53:  # beyond this, browsers can't hold it either
         raise ValueError("a number is too large")
     return int(text)
 
 
 def _finite(text: str) -> float:
     n = float(text)
-    if not math.isfinite(n):  # NaN, Infinity and 1e999 aren't JSON, and would break every page that reads them
-        raise ValueError("a number isn't finite")
+    if not abs(n) <= 2**53:  # also NaN, Infinity and 1e999, which aren't JSON and would break every page that reads them
+        raise ValueError("a number is too large")
     return n
 
 
@@ -125,6 +127,14 @@ def check(raw: dict, device: str) -> dict:
     if bank:  # only the type and the time stay
         raw = {k: raw[k] for k in ("id", "kind", "at", "v") if k in raw}
         size = len(json.dumps(body))
+
+    for k, (low, high) in NUMBERS.get(kind, {}).items():
+        if k in body:
+            n = body[k]
+            if isinstance(n, str) and re.fullmatch(r"-?[0-9]{1,16}", n):
+                n = int(n)
+            good = isinstance(n, int | float) and not isinstance(n, bool) and low <= n <= high
+            body = {**body, k: round(n)} if good else {x: v for x, v in body.items() if x != k}
 
     app = _text(body.get("app") if kind != "app" and kind != "app.change" else body.get("pkg"))
     host = _text(body.get("host"))
