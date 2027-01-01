@@ -136,14 +136,13 @@ object Tools {
         "ble" to listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
         "cell" to listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.READ_PHONE_STATE),
         "sat" to listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-        "sound" to listOf(Manifest.permission.RECORD_AUDIO),
         "calls" to listOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE),
     )
 
     fun missing(c: Context, tool: String) = NEEDS[tool].orEmpty().filter { c.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
     /** Tools that go on until they are stopped. The others look once. */
-    private val SCANS = setOf("wifi", "ble", "cell", "sat", "sound", "magnet", "home")
+    private val SCANS = setOf("wifi", "ble", "cell", "sat", "home")
 
     /** "wifi" ends it for the owner. "wifi left" ends it because its page was closed long ago. */
     fun stop(what: String) { jobs[what.substringBefore(' ')]?.run { if (what.endsWith(" left")) end("It ended by itself 3 minutes after you left its page") else stopped = true } }
@@ -163,8 +162,6 @@ object Tools {
                 "ble" -> Radio.ble(c, store, job)
                 "cell" -> Radio.cell(c, store, job)
                 "sat" -> Radio.sky(c, store, job)
-                "sound" -> Sensors.sound(c, store, job)
-                "magnet" -> Sensors.magnet(c, job)
                 "home" -> Lan.scan(c, store, job)
                 "link" -> Links.check(job)
                 "posture" -> posture(c, store, job)

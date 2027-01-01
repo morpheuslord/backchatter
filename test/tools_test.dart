@@ -22,8 +22,6 @@ final found = <String, Rec>{
   'ble': {'devices': [dev('Find My tag', -60, 1.1, tag: true, follows: true), dev('Samsung SmartTag', -70, 2.8, tag: true), dev('Headphones', -50, .4, name: 'A very long name that someone gave to their headphones'), dev('Unknown device', -90, 17.4)], 'located': false},
   'cell': {'towers': [tower('5G', 40131, -84, own: true), tower('4G', 39007, -70, odd: true), tower('4G', null, -140)], 'lat': null, 'lon': null},
   'sat': {'sats': [for (var i = 0; i < 18; i++) {'sys': ['GPS', 'Galileo', 'GLONASS', 'BeiDou', 'NavIC'][i % 5], 'id': i + 1, 'az': i * 47.0 % 360, 'el': 8.0 + i * 4, 'db': i == 3 ? 0.0 : 20.0 + i, 'used': i.isEven, 'l5': false}], 'signs': ['All signals are equally strong, as from one transmitter', 'Satellite time is 40 s off the phone’s'], 'lat': 1.5, 'lon': 2.5, 'accuracy': 3.4},
-  'sound': {'bars': [for (var i = 0; i < 96; i++) i == 74 ? 62 : 50 - i ~/ 3], 'khz': 18.6, 'over': 31},
-  'magnet': {'values': [for (var i = 0; i < 80; i++) 45 + (i > 40 ? (i - 40) * 3 : i % 3)], 'start': 45, 'max': 162},
   'home': {'gate': '192.168.1.1', 'devices': [for (final (i, k) in ['Router', 'Camera', 'Computer', 'TV or speaker', 'Printer', 'Smart home device', 'Apple device', 'Device', 'Device', 'Device', 'Device', 'This phone'].indexed) {'ip': '192.168.1.${i + 1}', 'name': i == 2 ? 'Laptop with a long name' : null, 'kind': k, 'ports': [if (i == 1) ...[{'port': 23, 'name': 'Telnet'}, {'port': 554, 'name': 'Live video'}]], 'offers': ['_http._tcp'], 'new': i == 4}], 'maps': [{'out': '8080', 'to': '192.168.1.2:80', 'what': 'camera', 'proto': 'TCP'}]},
   'posture': {'checks': [for (final (i, s) in ['stop', 'wait', 'ok', 'ok', 'ok', 'ok', 'unknown', 'ok', 'ok', 'ok', 'ok'].indexed) {'id': '$i', 'name': 'Check number $i', 'state': s, 'found': 'What was found in this phone’s settings', 'settings': s == 'unknown' ? null : 'x'}]},
   'integrity': {'steps': [for (final (n, s) in [('Key', 'ok'), ('Start', 'ok'), ('System', 'ok'), ('Update', 'wait')]) {'name': n, 'state': s, 'text': 'The bootloader is locked'}], 'chain': [{'name': 'CN=Key', 'to': now}, {'name': 'CN=Root', 'to': now}], 'bootKey': 'ab' * 32},
@@ -31,7 +29,7 @@ final found = <String, Rec>{
   'link': {'url': 'https://short.example/a', 'end': 'https://arnazon.example/login?x=1', 'host': 'arnazon.example', 'hops': [{'url': 'https://short.example/a', 'code': 301, 'type': '', 'note': null}, {'url': 'https://arnazon.example/login?x=1', 'code': 200, 'type': 'text/html', 'note': null}], 'signs': [{'state': 'stop', 'text': 'It looks like amazon.com, but isn’t'}, {'state': 'wait', 'text': 'The page asks for a password'}]},
   'inspect': {'pkg': 'org.example.app', 'label': 'Example', 'version': '1.2', 'target': 28, 'min': 21, 'size': 12345678, 'installed': true, 'sha': 'ab' * 32, 'signer': 'CN=Example', 'notes': [{'state': 'stop', 'text': 'Built for testing, so other tools can open its data'}, {'state': 'leak', 'text': '2 tracking companies inside'}, {'state': 'none', 'text': 'Its data can be part of a backup'}], 'strong': ['Use the camera'], 'permissions': ['android.permission.CAMERA'], 'doors': ['Screen: .Main', 'Data: .Files'], 'trackers': ['Adjust', 'Branch'], 'libs': ['libx.so (arm64-v8a)'], 'hosts': ['api.example.com', 'app.adjust.com'], 'file': 'cd' * 32},
 };
-const states = {'wifi': 'stop', 'ble': 'stop', 'cell': 'stop', 'sat': 'stop', 'link': 'stop', 'sound': 'leak', 'posture': 'stop', 'inspect': 'stop', 'calls': 'wait', 'integrity': 'wait'};
+const states = {'wifi': 'stop', 'ble': 'stop', 'cell': 'stop', 'sat': 'stop', 'link': 'stop', 'posture': 'stop', 'inspect': 'stop', 'calls': 'wait', 'integrity': 'wait'};
 bool full = true;
 
 Object? answer(MethodCall m) => switch (m.method) {
@@ -83,7 +81,7 @@ void main() {
   });
 
   Map<String, Widget> pages() => {
-    for (final id in ['wifi', 'ble', 'cell', 'sat', 'sound', 'magnet', 'home', 'posture', 'integrity', 'calls']) id: RunPage(toolOf(id)),
+    for (final id in ['wifi', 'ble', 'cell', 'sat', 'home', 'posture', 'integrity', 'calls']) id: RunPage(toolOf(id)),
     'honey': const HoneyPage(), 'files': const FilesPage(), 'link': const LinkPage(), 'notif': const NoticesPage(), 'inspect': const InspectPage(), 'quarantine': const QuarantinePage(), 'console': const ConsolePage(),
   };
 
@@ -105,8 +103,6 @@ void main() {
       'wifi': [{}, {'nets': const [], 'n': 0, 'scanned': 0, 'next': now, 'scanning': true, 'limited': true}, {'nets': nets, 'n': 4, 'scanned': now - 9000, 'next': now + 21000, 'scanning': false, 'limited': true}, {'nets': nets, 'n': 4, 'scanned': now, 'next': now, 'limited': false, 'paused': 40}],
       'ble': [{}, {'n': 0, 'devices': const []}, {'n': 4, 'all': 9, 'devices': devs}],
       'sat': [{'now': 'Waiting for the first satellite'}, {'sats': const [], 'signs': const []}, {'sats': found['sat']!['sats'], 'n': 17, 'signs': const [], 'fix': 23400, 'lat': 1.5, 'lon': 2.5, 'accuracy': 4.0}],
-      'sound': [{}, {'bars': found['sound']!['bars'], 'peak': [for (final b in found['sound']!['bars'] as List) (b as int) + 4], 'khz': null, 'over': 4}, {'bars': found['sound']!['bars'], 'khz': 18.6, 'over': 31}],
-      'magnet': [{}, {'ut': 50, 'values': [45, 50], 'start': 45, 'max': 50}],
       'cell': [{'now': 'No towers heard. Is a SIM in, and airplane mode off?'}, {'towers': towers, 'n': 2, 'shown': '5G', 'lines': {'t0': [for (var i = 0; i < 60; i++) [i * 2, -84 - i % 7]], 't1': [[0, -70], [90, -75]]}, 'steps': [[0, '4G'], [40, '2G'], [60, null], [70, '5G']], 'changes': [{'at': now, 'state': 'stop', 'text': 'From 4G to 2G 39007'}, {'at': now, 'state': 'none', 'text': 'Moved to 5G 40131'}]}],
       'home': [{'part': .2, 'n': 0, 'devices': const []}, {'n': 12, 'gate': '192.168.1.1', 'partial': true, 'part': .6, 'now': 'Asked 120 of 253 addresses', 'devices': [for (final (i, h) in homes.indexed) {...h as Rec, 'seen': now - 90000, 'gone': i == 5}], 'events': [{'at': now, 'text': 'Laptop joined'}], 'maps': null}],
       'calls': [{'now': 'When busy', 'answers': (found['calls']!['answers'] as List).take(1).toList()}], 'posture': [{'checks': (found['posture']!['checks'] as List).take(3).toList()}], 'integrity': [{'now': 'The chip is signing its answer'}],
