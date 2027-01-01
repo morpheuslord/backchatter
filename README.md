@@ -7,6 +7,12 @@ Nobody opened Idle Quest for ten days, yet it contacted its servers 96 times yes
 
 Backchatter is an Android app that records which servers every app on your phone contacts, when, and how much it sends. No root, no ADB, no account.
 
+[![App](https://github.com/morpheuslord/backchatter/actions/workflows/app.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/app.yml)
+[![Server](https://github.com/morpheuslord/backchatter/actions/workflows/server.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/server.yml)
+[![Firmware](https://github.com/morpheuslord/backchatter/actions/workflows/firmware.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/firmware.yml)
+[![Security](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml)
+[![Docs](https://github.com/morpheuslord/backchatter/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/docs.yml)
+
 **[Install](docs/app/index.md)** &nbsp; **[First capture](docs/app/captures.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
 
 > [!NOTE]
@@ -31,7 +37,7 @@ It records through Android's VPN slot, on the phone itself. Your traffic still g
 
 | | What it does | Needs |
 |---|---|---|
-| **App** | Records connections and captures, keeps app records, checks 11 phone settings | Android 12 or newer |
+| **App** | Records connections and captures, keeps app records, blocks what you choose, and runs [checks](docs/app/tools.md) on your phone and what is around it | Android 12 or newer |
 | **[Server](docs/server/index.md)** | Keeps the long history, draws maps, decodes radio recordings, lets a model of your choice look for problems | A machine at home |
 | **[Add-on board](docs/board/index.md)** | Captures 2.4 GHz Wi-Fi and Zigbee, tests whether a computer blocks unknown USB devices | An ESP32-P4-NANO |
 
@@ -54,7 +60,7 @@ flutter pub get
 flutter run
 ```
 
-You need Flutter with Dart 3.14.4 or newer, JDK 17 and the Android SDK. [Build from source](docs/develop.md) covers the server, the firmware and the tests.
+You need the Flutter version named in `.flutter-version`, JDK 17 or newer and the Android SDK. [Build from source](docs/develop.md) covers the server, the firmware, the tests and the security scans.
 
 To read the docs as a website:
 
