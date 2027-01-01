@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       pictures:
-        description: Print the pictures into the log as base64 (made-up data only)
+        description: Open every page too, and print the pictures into the log as base64 (made-up data only)
         type: boolean
         default: false
 
@@ -52,7 +52,7 @@ jobs:
           script: |
             adb install -g build/app/outputs/flutter-apk/app-debug.apk
             adb install -g "$(find build android -name 'probe-debug.apk' | head -1)"
-            python3 -I security/device/test.py "$RUNNER_TEMP/seen"
+            python3 -I security/device/test.py "$RUNNER_TEMP/seen" ${{ inputs.pictures && 'tour' || '' }}
       - if: always() && inputs.pictures && matrix.api == 35
         run: |
           for f in "$RUNNER_TEMP"/seen/*.png; do echo "PICTURE $(basename "$f") $(base64 -w0 "$f")"; done
