@@ -28,6 +28,17 @@ Future<T?> _try<T>(BuildContext context, Future<T?> Function() ask) async {
   try { return await ask(); } on PlatformException catch (e) { if (context.mounted) context.say(e.code == 'cant' ? e.message! : 'It didn’t work: ${e.message ?? 'no reason given'}'); return null; }
 }
 
+/// Before writing or standing in for a tag, the owner confirms it’s theirs or theirs to test.
+Future<bool> _mine(BuildContext context, String title, String text) async =>
+    await sheet<bool>(context, title, (c) => [
+      Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text(text, style: sans(14, c: c.t.dim))),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 18, 16, 4), child: Row(spacing: 8, children: [
+        Btn('Cancel', () => Navigator.pop(c, false), kind: Kind.outline, wide: true),
+        Btn('It’s mine to test', () => Navigator.pop(c, true), wide: true),
+      ])),
+    ]) ??
+    false;
+
 /// Opens the Lab with a fingerprint, or says why not.
 Future<bool> _lab(BuildContext context) async {
   final left = await _try(context, () => Phone.ask<int>('lab', 'open')) ?? 0;
@@ -668,6 +679,7 @@ Future<void> writeTag(BuildContext context, {String? id, int? run, bool lock = f
     ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: const Text('NFC is off'), persist: false, action: SnackBarAction(label: 'Settings', onPressed: () => Phone.ask('settings', 'android.settings.NFC_SETTINGS'))));
     return;
   }
+  if (!await _mine(context, 'Is this tag yours?', 'Only write to a blank tag or a card that is yours, or that you may test. Writing changes what it holds. Bank cards can’t be written.') || !context.mounted) return;
   if (!await _lab(context) || !context.mounted) return;
   await sheet(context, 'Write to a tag', (_) => [_Writer(id, run, lock, copy)]);
   await Phone.ask('nfc.stop');
@@ -759,6 +771,7 @@ class _ShowTagPageState extends State<ShowTagPage> with WidgetsBindingObserver, 
   void again() { if (!busy) { setState(() => on = false); look(); } }
 
   Future<void> start() async {
+    if (!await _mine(context, 'Is this yours to show?', 'Only stand in for a tag or card that is yours, or that you may test. Your bank cards aren’t part of this.') || !mounted) return;
     setState(() => busy = true);
     if (await _lab(context) && mounted) {
       final ok = await _try(context, () async { await Phone.ask('nfc.show', {'id': widget.tag['id']}); return true; });
