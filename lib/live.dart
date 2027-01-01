@@ -9,7 +9,7 @@ import 'ui.dart';
 import 'words.dart';
 
 /// Tools that go on until stopped. The others look once.
-const scans = {'wifi', 'ble', 'cell', 'sat', 'sound', 'magnet', 'home'};
+const scans = {'wifi', 'ble', 'cell', 'sat', 'home'};
 int stamp() => DateTime.now().millisecondsSinceEpoch;
 String since(int ms) { final s = max(0, stamp() - ms) ~/ 1000; return s < 90 ? '$s s ago' : s < 5400 ? '${(s / 60).round()} min ago' : when(ms); }
 
@@ -43,9 +43,9 @@ class _TickState extends State<Tick> {
 }
 
 /// How much a running tool has, in two words.
-String haul(String id, Rec d) => d['n'] == null && id != 'magnet' && id != 'sound' ? '' : switch (id) {
+String haul(String id, Rec d) => d['n'] == null ? '' : switch (id) {
   'wifi' || 'ble' => '${d['n']} near', 'cell' || 'sat' => '${d['n']} heard', 'home' => many(d['n'] as int, 'device'),
-  'magnet' => d['ut'] == null ? '' : '${d['ut']} µT', 'sound' => d['khz'] == null ? '' : '${d['khz']} kHz', _ => '${d['n']}',
+  _ => '${d['n']}',
 };
 
 /// What a running tool is doing this moment.
@@ -58,7 +58,7 @@ String doing(String id, Rec d) {
   if (d['now'] is String) return d['now'] as String;
   return switch (id) {
     'ble' => d['devices'] == null ? 'Starting to listen' : 'Listening. ${d['all'] ?? 0} heard so far',
-    'cell' => d['shown'] != null && '${d['shown']}'.startsWith('5') ? '5G runs on top of a 4G tower' : 'Listening for changes', 'magnet' => 'Measuring 10 times a second', 'sound' => 'Listening', _ => 'Looking',
+    'cell' => d['shown'] != null && '${d['shown']}'.startsWith('5') ? '5G runs on top of a 4G tower' : 'Listening for changes', _ => 'Looking',
   };
 }
 
@@ -89,7 +89,7 @@ class LiveBar extends StatelessWidget {
 List<Widget> dock(BuildContext context, Tool tool, String sub, Widget button) => [
   Padding(padding: const EdgeInsets.only(left: 6, right: 2), child: Icon(tool.icon, size: 20)),
   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Text(const {'wifi': 'Wi-Fi radio', 'ble': 'Bluetooth radio', 'cell': 'Mobile radio', 'sat': 'Satellite receiver', 'sound': 'Microphone', 'magnet': 'Compass', 'home': 'Your Wi-Fi'}[tool.id] ?? tool.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14, w: 600, c: context.t.ink)),
+    Text(const {'wifi': 'Wi-Fi radio', 'ble': 'Bluetooth radio', 'cell': 'Mobile radio', 'sat': 'Satellite receiver', 'home': 'Your Wi-Fi'}[tool.id] ?? tool.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14, w: 600, c: context.t.ink)),
     Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(12.5, c: context.t.dim)),
   ])),
   button,
@@ -242,17 +242,4 @@ void steps(Canvas c, Size s, List<List> l, int end, Tones t) {
     if (i > 0) c.drawLine(Offset(a, y(l[i - 1][1])), Offset(a, y(p[1])), Paint()..color = bad ? t.stop : t.ink..strokeWidth = 1.6);
     c.drawLine(Offset(a, y(p[1])), Offset(b, y(p[1])), k);
   }
-}
-
-/// Loudness by pitch. The thin line above the bars keeps the loudest moment of each.
-void tones(Canvas c, Size s, List<num> bars, List<num> peak, double? khz, Tones t) {
-  if (bars.isEmpty) return;
-  final base = s.height - 22, top = [...bars, ...peak].reduce(max), low = (peak.isEmpty ? bars : peak).reduce(min) - 12, hi = max(top, low + 40), w = s.width / bars.length;
-  double x(num k) => k / 24 * s.width;
-  double y(num v) => base - ((v - low) / (hi - low)).clamp(.01, 1) * (base - 30);
-  c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x(17.5), 0, s.width, base), const Radius.circular(6)), Paint()..color = t.p1);
-  text(c, 'You can’t hear this', Offset(s.width - 8, 4), sans(12.5, c: t.dim), right: true);
-  for (final (i, b) in bars.indexed) { final hot = khz != null && ((i + .5) / bars.length * 24 - khz).abs() < .3; c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(i * w, y(b), (i + 1) * w - min(1.4, w * .3), base), const Radius.circular(1)), Paint()..color = hot ? t.leak : t.ink); }
-  if (peak.length == bars.length) { final p = Path(); for (final (i, b) in peak.indexed) { i == 0 ? p.moveTo(w / 2, y(b)) : p.lineTo((i + .5) * w, y(b)); } c.drawPath(p, Paint()..color = t.faint..style = PaintingStyle.stroke..strokeWidth = 1.1); }
-  for (final k in const [0, 5, 10, 15, 20]) { text(c, k == 20 ? '20 kHz' : '$k', Offset(x(k), base + 4), sans(12.5, c: t.dim), center: k > 0); }
 }

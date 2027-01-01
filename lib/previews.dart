@@ -33,8 +33,6 @@ class Preview extends CustomPainter {
         sky(c, Offset(r + 14, h / 2), r, l, t);
         text(c, '${l.where((s) => s['used'] == true).length}', Offset(r * 2 + 28, h / 2 - 24), sans(27, w: 700, c: t.ink));
         text(c, 'in use', Offset(r * 2 + 28, h / 2 + 8), sans(12.5, c: t.dim));
-      case 'sound': spectrum(c, Rect.fromLTWH(10, 8, w - 20, h - 12), [...?(d['bars'] as List?)?.cast<num>()], (d['khz'] as num?)?.toDouble(), t, small: true);
-      case 'magnet': if (none) { c.drawLine(Offset(10, h - 12), Offset(w - 10, h - 12), thin); dashes(c, Offset(10, h / 2), Offset(w - 10, h / 2), t.p3); } else { line(c, Rect.fromLTWH(10, 12, w - 20, h - 24), [...?(d['values'] as List?)?.cast<num>()], t); }
       case 'home':
         if (none) { for (var i = 0; i < 8; i++) { cell(w / 4 * (i % 4 + .5), h / 2 * (i ~/ 4 + .5), 24, 24, 5); } return; }
         final l = recs(d['devices']);
@@ -212,17 +210,6 @@ void sky(Canvas c, Offset o, double r, List<Rec> l, Tones t, {bool names = false
     }
   }
   if (names) { for (final (s, d) in const [('N', Offset(0, -1)), ('E', Offset(1, 0)), ('S', Offset(0, 1)), ('W', Offset(-1, 0))]) { text(c, s, o + d * (r + 11) - const Offset(0, 9), sans(12.5, w: 600, c: t.dim), center: true); } }
-}
-
-/// Loudness from 0 to 24 kHz. People hear up to about 17.
-void spectrum(Canvas c, Rect r, List<num> bars, double? khz, Tones t, {bool small = false}) {
-  if (bars.isEmpty) { final y = r.bottom - 17; c.drawRect(Rect.fromLTRB(r.left + r.width * 17 / 24, r.top, r.right, y), Paint()..color = t.p2); c.drawLine(Offset(r.left, y), Offset(r.right, y), Paint()..color = t.p3); text(c, '0', Offset(r.left, y + 2), sans(12, c: t.dim)); text(c, '24 kHz', Offset(r.right, y + 2), sans(12, c: t.dim), right: true); return; }
-  final base = r.bottom - 17, lo = bars.reduce(min).toDouble(), hi = max(bars.reduce(max).toDouble(), lo + 30), w = r.width / bars.length;
-  c.drawRect(Rect.fromLTRB(r.left + r.width * 17 / 24, r.top, r.right, base), Paint()..color = t.p2);
-  for (final (i, b) in bars.indexed) { final f = i / bars.length * 24, k = khz != null && (f - khz).abs() < .4 ? t.leak : t.dim; final h = max(1.5, (b - lo) / (hi - lo) * (base - r.top)); c.drawRect(Rect.fromLTWH(r.left + i * w, base - h, max(1, w - (small ? .6 : 1.2)), h), Paint()..color = k); }
-  c.drawLine(Offset(r.left, base), Offset(r.right, base), Paint()..color = t.p3);
-  text(c, '0', Offset(r.left, base + 2), sans(12, c: t.dim));
-  text(c, khz == null ? '24 kHz' : '$khz kHz', Offset(r.right, base + 2), sans(12, w: khz == null ? 400 : 600, c: khz == null ? t.dim : t.leak), right: true);
 }
 
 void line(Canvas c, Rect r, List<num> v, Tones t) {
