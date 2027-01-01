@@ -13,14 +13,9 @@ class Welcome extends StatefulWidget {
   State<Welcome> createState() => _WelcomeState();
 }
 
-class _WelcomeState extends State<Welcome> with WidgetsBindingObserver {
-  @override
-  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); }
-  @override
-  void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.refresh(); }
-
+class _WelcomeState extends State<Welcome> {
+  // Returning to the foreground is handled once at the top (Backchatter), which calls Phone.it.wake(); the
+  // ListenableBuilder below then rebuilds with the fresh state. That covers the lock here too, before Shell exists.
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: Phone.it, builder: (context, _) {
     final t = context.t, p = Phone.it;

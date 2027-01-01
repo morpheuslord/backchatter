@@ -82,27 +82,39 @@ class Phone extends ChangeNotifier {
 
   Future<void> unlock() async { if (await ask<bool>('unlock') == true) { locked = false; notifyListeners(); await refresh(); } }
 
-  /// Only the switches and the running capture, which is quick.
+  /// Only the switches and the running capture, which is quick. A "locked" answer from the phone is not an error:
+  /// it just means the screen lock came on, so set locked and let LockPage show instead of throwing.
   Future<void> glance() async {
-    final s = await row('status') ?? {};
-    lock = s['lock'] == true; secure = s['secure'] == true; on = s['on'] == true; vpn = s['vpn'] == true; usage = s['usage'] == true; battery = s['battery'] == true;
-    running = s['running'] == null ? null : Capture(Rec.from(s['running'] as Map));
-    reading = s['reading'] == null ? null : Reading(Rec.from(s['reading'] as Map));
-    burp = s['burp'] == null ? null : Burp(Rec.from(s['burp'] as Map));
-    root = Rec.from(s['root'] as Map? ?? const {});
-    ca = Rec.from(s['ca'] as Map? ?? const {});
-    verdict = Rec.from(s['verdict'] as Map? ?? const {});
-    requests = s['requests'] as int? ?? 0;
-    rules = {for (final r in await rows('rules')) r['pkg'] as String: r};
+    try {
+      final s = await row('status') ?? {};
+      lock = s['lock'] == true; secure = s['secure'] == true; on = s['on'] == true; vpn = s['vpn'] == true; usage = s['usage'] == true; battery = s['battery'] == true;
+      running = s['running'] == null ? null : Capture(Rec.from(s['running'] as Map));
+      reading = s['reading'] == null ? null : Reading(Rec.from(s['reading'] as Map));
+      burp = s['burp'] == null ? null : Burp(Rec.from(s['burp'] as Map));
+      root = Rec.from(s['root'] as Map? ?? const {});
+      ca = Rec.from(s['ca'] as Map? ?? const {});
+      verdict = Rec.from(s['verdict'] as Map? ?? const {});
+      requests = s['requests'] as int? ?? 0;
+      rules = {for (final r in await rows('rules')) r['pkg'] as String: r};
+    } on PlatformException catch (e) {
+      if (e.code != 'locked') rethrow;
+      locked = true;
+    }
     notifyListeners();
   }
 
   Future<void> refresh() async {
     await glance();
-    final m = await ask<List>('minute') ?? const [];
-    minute.value = [for (final p in m) ((p as List)[1] as int, p[0] as int)];
-    captures = [for (final c in await rows('captures')) Capture(c)];
-    await loadApps();
+    if (locked) return;
+    try {
+      final m = await ask<List>('minute') ?? const [];
+      minute.value = [for (final p in m) ((p as List)[1] as int, p[0] as int)];
+      captures = [for (final c in await rows('captures')) Capture(c)];
+      await loadApps();
+    } on PlatformException catch (e) {
+      if (e.code != 'locked') rethrow;
+      locked = true; notifyListeners();
+    }
   }
 
   bool _appsBusy = false, _appsAgain = false;
