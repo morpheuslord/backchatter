@@ -47,6 +47,9 @@ Future<Map?> askStream(BuildContext context) async {
 }
 
 /// A time in the middle of a sentence.
+/// Packets go out within seconds, so a few always wait. Only older ones mean that the server doesn’t have everything yet.
+bool packetsBehind(int oldest, int now) => oldest > 0 && now - oldest > 30000;
+
 String _at(int ms) => day(ms) == 'Today' ? 'at ${hm(ms)}' : when(ms).replaceFirst('Yesterday', 'yesterday');
 
 /// Asks the phone side about the server. Problems it can name are shown, and give null.
@@ -257,6 +260,7 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
     final streams = o['stream'] == true && r['streamOk'] == true, asks = r['streamAsk'] == true, packetSent = r['packetSent'] as int, packetSentMobile = r['packetSentMobile'] as int;
     final (title, color, sub) = trouble != null && live != 'on' ? ('Can’t send right now', t.stop, trouble)
         : live == 'on' ? ('Live', t.read, 'Your server gets new entries as they happen')
+        : n == 0 && streams && packetsBehind(r['packetOldest'] as int? ?? 0, now) ? ('Whole packets still to send', t.wait, '${size(packetBytes)} waits on this phone and goes out by itself')
         : n == 0 ? ('Up to date', t.ok, last == 0 ? 'Nothing to send yet' : 'Last sent ${_at(last)}')
         : idle == 'wifi' ? ('Waiting for Wi-Fi', t.wait, 'You chose to send only on Wi-Fi')
         : idle == 'charging' ? ('Waiting for the charger', t.wait, 'You chose to send only while charging')

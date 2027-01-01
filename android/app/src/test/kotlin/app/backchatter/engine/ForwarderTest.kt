@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
@@ -26,6 +27,7 @@ class ForwarderTest {
     private val opened = CopyOnWriteArrayList<Flow>()
     private val named = CopyOnWriteArrayList<Flow>()
     private val closed = LinkedBlockingQueue<Flow>()
+    private val sent = CopyOnWriteArrayList<Pair<Packet, Long?>>()
     private var lose: (Packet) -> Boolean = { false }
     private lateinit var forwarder: Forwarder
     private lateinit var loop: Thread
@@ -44,6 +46,9 @@ class ForwarderTest {
                 override fun named(flow: Flow) { named += flow }
                 override fun closed(flow: Flow) { closed += flow }
             },
+            sent = { b -> Packet.parse(b, b.size)!!.let { p ->
+                sent += p to forwarder.tapped(p.protocol, InetSocketAddress(p.src, p.srcPort), InetSocketAddress(p.dst, p.dstPort))?.id
+            } },
         )
         loop = thread { forwarder.run() }
     }
@@ -206,5 +211,26 @@ class ForwarderTest {
         assertEquals(0, named.size)
         app.send(hello.copyOfRange(20, hello.size))
         assertEquals("api.shop.example", named.single().host)
+    }
+
+    /** Until 1.0.0 the packet that opens a connection was looked at before the connection existed, and got lost. */
+    @Test fun `every packet an app sends belongs to its connection, the first one too`() {
+        val a = App(40123, server { it.getInputStream().readBytes(); it.close() })
+        a.connect(); a.send("hello".toByteArray()); a.finish(); a.readAll()
+        val f = opened.single { it.protocol == TCP }
+        val mine = sent.filter { it.first.protocol == TCP }
+        assertTrue("it starts with the opening packet", mine.first().first.has(SYN))
+        assertEquals("the opening packet is there once", 1, mine.count { it.first.has(SYN) })
+        assertEquals("up to the end of the connection, each has its number", setOf(f.id), mine.take(4).map { it.second }.toSet())
+    }
+
+    @Test fun `a single datagram belongs to its connection`() {
+        DatagramSocket(0, here).use { s ->
+            val ask = Packet.udp(phone, 40124, here, s.localPort, "ask".toByteArray(), 3)
+            give(ask)
+            val got = DatagramPacket(ByteArray(10), 10); s.soTimeout = 5000; s.receive(got)
+            assertEquals(listOf<Long?>(opened.single().id), sent.map { it.second })
+            assertArrayEquals(ask, sent.single().first.data)
+        }
     }
 }

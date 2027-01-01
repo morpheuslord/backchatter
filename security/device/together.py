@@ -110,9 +110,13 @@ class Owner:
 
 def visit(phase: str, n: int, every: int = 400, stay: bool = True) -> None:
     """The other app asks for a page n times, each on a connection of its own."""
-    sh(f"am start -f 0x18000000 -n {t.PROBE}/.ProbeActivity --es url 'http://{phase}.shop.test:{PORT}/{phase}' --ei n {n} --ei every {every}")
+    said = sh(f"am start -f 0x18000000 -n {t.PROBE}/.ProbeActivity --es url 'http://{phase}.shop.test:{PORT}/{phase}' --ei n {n} --ei every {every}")
     if stay:
-        wait(lambda: hits[phase] >= n, 60)
+        if not wait(lambda: hits[phase] >= n, 60):  # did the other app not start, or did it get no connection?
+            print(f"      {phase}: {hits[phase]} of {n} after 60 s. am start said: {' '.join(said.split())[:300]}", flush=True)
+            print(f"      the other app's process: {t.pid(t.PROBE) or 'none'}, its log: {adb('logcat', '-d', '-v', 'time', '-s', 'Probe:W')[-900:]}", flush=True)
+            print("      Android about it: " + "\n      ".join(x[:260] for x in adb("logcat", "-d", "-v", "time", "-s", "ActivityTaskManager:V", "ActivityManager:V", t=90).splitlines() if t.PROBE in x)[-2500:], flush=True)
+            print(f"      the phone finds the name: {sh(f'ping -c 1 -W 2 {phase}.shop.test')[:200]}", flush=True)
         time.sleep(3)  # the last connection closes, and the app writes it down
 
 

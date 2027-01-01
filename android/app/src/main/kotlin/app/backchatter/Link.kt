@@ -161,7 +161,7 @@ object Link {
             "streamOk" to p.getBoolean("streamOk", false), "streamAsk" to asks(c), "packetSent" to p.getLong("psent", 0), "packetSentMobile" to p.getLong("psentMobile", 0),
             "waiting" to counts.filterKeys { !it.startsWith("refused:") }, "refused" to counts.filterKeys { it.startsWith("refused:") }.values.sum(), "dropped" to p.getInt("dropped", 0),
             "last" to p.getLong("last", 0), "trouble" to p.getString("trouble", null), "next" to p.getLong("next", 0), "days" to Sender.days(c), "mobile" to Sender.mobile(c), "recording" to (store.running() != null && CaptureService.on),
-            "takes" to p.getStringSet("takes", emptySet())!!.toList(), "packetLimit" to packetLimit(c), "packetBytes" to packets(store).let { pk -> pk.runs().sumOf { pk.bytes(it) } },
+            "takes" to p.getStringSet("takes", emptySet())!!.toList(), "packetLimit" to packetLimit(c), "packetBytes" to packets(store).let { pk -> pk.runs().sumOf { pk.bytes(it) } }, "packetOldest" to packets(store).oldest(),
         ) + Sender.state()
     }
 

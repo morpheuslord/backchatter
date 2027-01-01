@@ -83,8 +83,7 @@ class Store private constructor(private val context: Context) :
         run("DELETE FROM wifi_link WHERE left > 0 AND left < ?", now - 90 * 86_400_000L)
         // Offline packets live at most seven days, whether or not the server ever took them.
         run("DELETE FROM packet WHERE us < ?", (now - KEEP_DAYS * 86_400_000L) * 1000)
-        run("DELETE FROM pflow WHERE run NOT IN (SELECT DISTINCT run FROM packet)")
-        run("DELETE FROM pseq WHERE run NOT IN (SELECT DISTINCT run FROM packet)")
+        Packets.CLEAN.forEach { run(it) }
         for (t in listOf("run", "visit", "notice", "nfcitem")) run("DELETE FROM $t WHERE at < ?", now - 90 * 86_400_000L)
         run("DELETE FROM nfcrec WHERE ended > 0 AND ended < ? AND id NOT IN (SELECT rec FROM nfcitem)", now - 90 * 86_400_000L)
         // A Bluetooth run holds the devices it saw, so it goes with them.
