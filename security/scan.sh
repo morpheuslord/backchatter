@@ -53,7 +53,8 @@ deps() {
     trivy config --quiet --severity HIGH,CRITICAL --ignorefile security/trivyignore.yaml --exit-code 1 --skip-dirs firmware/deps .
 }
 
-workflows() { actionlint && zizmor --no-progress --quiet --offline --min-severity medium .github; }
+# ShellCheck checks the scripts inside them, where it is installed. Style tips are left out.
+workflows() { SHELLCHECK_OPTS="-S warning" actionlint && zizmor --no-progress --quiet --offline --min-severity medium .github; }
 
 guardrails() { python3 -I security/guardrails.py; }
 
