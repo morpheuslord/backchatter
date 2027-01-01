@@ -69,6 +69,14 @@ class EnvelopeTest {
         for (x in listOf("http://chatter.lab", "https://a@b.c", "https://a.b/x", "https://a.b?q", "ftp://a", "", "https://")) assertNull(x, Address.of(x))
     }
 
+    @Test fun `takes the code as JSON or as the page shows it`() {
+        val key = k.getString("server_public"); val code = "abcdefghij-klmnopqrs_1"
+        val a = pairing("{\"backchatter\":1,\"url\":\"https://c.lab\",\"key\":\"$key\",\"code\":\"$code\"}")!!
+        val b = pairing("Address\nhttps://c.lab\nCode\n$code\nKey\n$key")!!
+        for (x in listOf("backchatter", "url", "key", "code")) assertEquals(a.get(x), b.get(x))
+        for (x in listOf("", "hello", "https://c.lab", "https://c.lab $code", "[1]")) assertNull(x, pairing(x))
+    }
+
     /** A server that answers with these bytes whatever it's asked. */
     private class Fixed(answer: String) : Socket() {
         private val i = ByteArrayInputStream(answer.toByteArray(Charsets.ISO_8859_1)); val said = ByteArrayOutputStream()

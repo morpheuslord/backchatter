@@ -157,8 +157,8 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
         _Step(1, at, 'Find it', note: host, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('On your server, open Devices and add a phone. Scan the code it shows. It works for 5 minutes.', style: sans(14, c: t.dim)), const SizedBox(height: 12),
           Btn('Scan the code', busy ? null : scan, icon: LucideIcons.scanQrCode, busy: busy), const SizedBox(height: 18),
-          Text('Or paste the text behind the code', style: sans(13, c: t.dim)), const SizedBox(height: 6),
-          Row(spacing: 8, children: [Expanded(child: Field(controller: paste, hint: '{"backchatter":1…', data: true, onSubmit: pair)), Btn('Pair', busy ? null : () => pair(paste.text), kind: Kind.outline)]),
+          Text('Or choose “Type it in instead” there, and paste the address, code and key here', style: sans(13, c: t.dim)), const SizedBox(height: 6),
+          Row(spacing: 8, children: [Expanded(child: Field(controller: paste, hint: 'https://', data: true, lines: 4)), Btn('Pair', busy ? null : () => pair(paste.text), kind: Kind.outline)]),
         ])),
         _Step(2, at, 'Compare six digits', note: 'They matched on both', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(stage == 1 ? '$host now shows six digits. Are they the same?' : 'Now confirm them on the server too. This page goes on by itself.', style: sans(14, c: t.dim)), const SizedBox(height: 10),
