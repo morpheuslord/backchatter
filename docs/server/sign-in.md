@@ -4,7 +4,7 @@ There are no passwords. You sign in with a passkey, and your phone confirms each
 
 ## First time
 
-1. Open the server on your home network. Setup doesn't work through the tunnel.
+1. Open your domain in the browser.
 2. Enter the code from the `api` container's log. Only someone with access to the machine can read it.
 3. Create a passkey.
 4. Save the eight recovery codes somewhere safe. They are shown once.
@@ -27,4 +27,4 @@ The server can't open decrypted contents by itself. Their key is locked with you
 
 ## Locked out
 
-Use a recovery code, on your home network only. Each works once. Then add a new passkey under **Access**, where you can also sign out browsers you don't know.
+Use a recovery code. Each works once. With `SETUP_ON_LAB_ONLY=true`, they work on your own network only. Then add a new passkey under **Access**, where you can also sign out browsers you don't know.

@@ -25,7 +25,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 | Sending to your server | <span class="is-wait">Written.</span> No real phone has been paired yet |
 | NFC and RFID | <span class="is-no">Not tried with real tags or readers</span> |
 | USB-C | <span class="is-no">Not tried with real devices</span> |
-| Changing and sending RFID data | <span class="is-no">Not built</span> |
+| Writing or sending outside 13.56 MHz | <span class="is-no">Not built</span> |
 | TLS key log for Wireshark, tools for rooted phones | <span class="is-no">Planned</span> |
 | Link to the add-on board | <span class="is-wait">Works with a simulated board.</span> Never tried on a real one |
 

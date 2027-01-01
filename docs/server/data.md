@@ -38,7 +38,7 @@ Every night at 03:00 the server writes the database and its own keys to one file
 
 Keep the private half off the server. Without it, nobody can open a backup, including you.
 
-Backups land in the `backups` folder next to `compose.yaml`, on the same machine. Copy that folder elsewhere.
+Backups land in the `backups` folder next to `compose.yaml`, or in your `DATA_DIR`, on the same machine. Copy that folder elsewhere.
 
 ## Restore
 

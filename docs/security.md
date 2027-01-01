@@ -19,7 +19,8 @@ Backchatter sees every connection on your phone, which makes it worth attacking.
 
 ## On the server
 
-- Passkeys only. Recovery codes work on the home network only.
+- Passkeys only. The first setup needs a code from the server's log. Setup and recovery codes can be [limited to your own network](server/install.md#your-own-network).
+- It opens no port on the machine, unless you turn on the `lab` extra.
 - Radio recordings come from strangers, so a separate short-lived process reads them, without access to secrets.
 - Server code can reach only a [short list of addresses](server/install.md#what-it-contacts).
 

@@ -67,7 +67,7 @@ Tested
 
 ## Secret hiding
 
-Passwords, PINs, one-time codes, card numbers, session tokens and login headers are replaced by a numbered note wherever a request is shown. Backchatter knows them by header name, by field name in JSON and forms, and by the shape of a JSON Web Token.
+Passwords, PINs, one-time codes, card numbers, session tokens and login headers are replaced by a numbered note wherever a request is shown. Backchatter knows them by header name, by field name in JSON, forms and XML, and by the shape of a JSON Web Token.
 
 Limits
 :   A secret under an unusual field name stays visible. Look before you share a screenshot.
