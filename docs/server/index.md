@@ -35,7 +35,7 @@ The server can't transmit radio signals, and it can't send commands to the phone
 3. In the app, open **Settings**, then **Your server**, and scan the code.
 4. Compare the numbers on both screens. If they differ, tap **They're different**: someone is in between.
 
-Then choose what the phone sends. Contents of decrypted requests and packet files are off at first. Contents from banking, payment, password and health apps aren't sent at all. You can limit sending to Wi-Fi or to charging.
+Then choose what the phone sends. Contents of decrypted requests and packet files are off at first. If you turn contents on, those from banking, payment, password and health apps are sent too. You can limit sending to Wi-Fi or to charging.
 
 !!! warning "Packet files go as they are"
 
@@ -47,7 +47,7 @@ Then choose what the phone sends. Contents of decrypted requests and packet file
 2. The server checks the signature, cleans the records a second time, and stores them.
 3. It answers for every record: stored, already there, or refused with a reason.
 
-Cloudflare Tunnel can carry this when you are away. Cloudflare ends the outer encryption at its edge, so the inner one is what keeps the contents private.
+Cloudflare Tunnel carries all of this. Cloudflare ends the outer encryption at its edge, so the inner one keeps the records private on their way in. The pages you open in the browser don't have that second layer. See [What Cloudflare can see](install.md#what-cloudflare-can-see).
 
 Live forwarding sends a copy. Your phone's own traffic doesn't pass through the server.
 

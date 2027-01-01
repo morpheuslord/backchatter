@@ -2,6 +2,8 @@
 
 You ask a question, such as "Why did this game contact a server every 15 minutes?". A model looks for the answer in a set of records you chose.
 
+Turn it on first: set `COMPOSE_PROFILES=ai` in `.env` and run `docker compose up -d`.
+
 ## Models
 
 | Provider | Where your data goes |

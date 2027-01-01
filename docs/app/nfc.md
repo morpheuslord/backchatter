@@ -45,7 +45,7 @@ Open **Tools**, then **RFID and radio**. It has three tabs:
 - **Record** keeps every card you hold there, one row each.
 - **Library** has your recordings and saved tags. The NFC tool uses the same library.
 
-This tool only reads. It can't change or send a card's data yet.
+From **Library**, you can write a saved tag to a blank one, or show it from this phone. Both work at 13.56 MHz only. Nothing is written or sent at other frequencies, because that needs hardware Backchatter doesn't support.
 
 Cards at other frequencies need a reader on the USB-C port. Cheap readers that type the card number like a keyboard work: tap **See the whole spectrum**, then the keyboard symbol, and hold a card to the reader. While that page is open, it records everything a plugged-in keyboard types, so don't type a password there.
 

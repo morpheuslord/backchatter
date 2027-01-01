@@ -67,7 +67,7 @@ Tested
 
 !!! tip "What is worth reporting"
 
-    Certificates and pins are public. A private key that ships in the app is a finding: everyone who downloads the app has it.
+    Certificates and pins are public. A private key that ships in the app is a finding: everyone who downloads the app has it. Backchatter adds each one to **Findings**.
 
 ## Pin confirmation
 

@@ -9,7 +9,7 @@ The phone's NFC chip reads a tag's type, ID, contents and raw bytes at 13.56 MHz
 Limits
 :   Copies contents, never the ID or a secret key.
 :   Of bank cards and passports, only the kind is kept.
-:   Changing and sending card data from the RFID page isn't built.
+:   Writing works at 13.56 MHz only. Nothing is sent at other frequencies.
 
 Tested
 :   <span class="is-wait">Code tests</span> for the formats. <span class="is-no">No hardware yet</span>
