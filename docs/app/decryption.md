@@ -36,6 +36,30 @@ Open **Interception** on the Home screen.
 
 Reading ends after 15 minutes, when the screen locks, or when you tap **Stop**. Meanwhile HTTP/3 is blocked for that app, so it falls back to a connection that can be read. All other apps connect as usual.
 
+## Look at an app's certificates
+
+An app's record has a **Certificates** page. It shows which certificates its servers use, which ones the app brings along, and what it accepts. You can save each one as a `.pem` file.
+
+These are public. They show what the app trusts, but they don't decrypt anything by themselves.
+
+## Test copy
+
+If an app refuses your certificate, Backchatter can make a copy that accepts it. Only do this with an app that is yours, or whose owner agreed, such as in a bug bounty.
+
+!!! danger "The original has to go first"
+
+    Android allows only one of the two. Uninstalling the original deletes its accounts, settings and files on this phone, unless they are stored online.
+
+Backchatter keeps the original's installer, so you can put the app back when you are done. It starts empty.
+
+A copy often doesn't work:
+
+- Google sign-in and push messages usually fail.
+- Apps that check their own signature may stop or hide parts.
+- Servers whose keys are pinned in the app's code stay closed. So do apps built with Flutter.
+
+Before you uninstall anything, read the warnings listed under **Found in this app**.
+
 ## The certificate
 
 - Each phone makes its own. It expires after 7 days, and its key stays in the secure hardware.

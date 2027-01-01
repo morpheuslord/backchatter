@@ -6,9 +6,9 @@ The phone forgets connections after 7 days. The server keeps the long history, d
 <figure><img class="in-light" src="../assets/shots/server/towers-light.webp" alt="Map with cell towers along a route, one of them marked with an alert" width="1600" height="1000" loading="lazy"><img class="in-dark" src="../assets/shots/server/towers-dark.webp" alt="Map with cell towers along a route, one of them marked with an alert" width="1600" height="1000" loading="lazy"><figcaption>Towers, with made-up data. The red one dropped the phone to 2G</figcaption></figure>
 </div>
 
-!!! warning "The app can't send to it yet"
+!!! note "Not tried with a real phone yet"
 
-    You can [install the server](install.md) and sign in, but no phone has been paired with it so far.
+    Server and app are both written and tested, but a real phone and a real server haven't been paired so far.
 
 ## What it does
 
@@ -27,6 +27,19 @@ The phone forgets connections after 7 days. The server keeps the long history, d
 </div>
 
 The server can't transmit radio signals, and it can't send commands to the phone.
+
+## Pair your phone
+
+1. [Install the server](install.md) and sign in.
+2. On the server, open **Devices** and add a phone. It shows a code that works for 5 minutes.
+3. In the app, open **Settings**, then **Your server**, and scan the code.
+4. Compare the numbers on both screens. If they differ, tap **They're different**: someone is in between.
+
+Then choose what the phone sends. Contents of decrypted requests and packet files are off at first. You can limit sending to Wi-Fi or to charging.
+
+!!! warning "Packet files go as they are"
+
+    Nothing is removed from them, so a password in a connection without encryption stays readable on the server.
 
 ## How data gets there
 

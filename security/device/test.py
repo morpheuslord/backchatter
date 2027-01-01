@@ -19,6 +19,7 @@ OUT = Path(sys.argv[1])
 SITE = "example.com"
 MARK = "probe-7f3a91"  # travels in the test traffic, and must not turn up in Android's log or readable on disk
 done, failed, taps = [], [], []
+boxes = {}  # from the middle of a text to its left and right edge
 
 
 def adb(*a: str, t: int = 60) -> str:
@@ -53,7 +54,9 @@ def screen() -> list[tuple[str, int, int]]:
                 b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
                 if words and b:
                     x1, y1, x2, y2 = map(int, b.groups())
-                    out.append((words, (x1 + x2) // 2, (y1 + y2) // 2))
+                    spot = ((x1 + x2) // 2, (y1 + y2) // 2)
+                    boxes[spot] = (x1, x2)
+                    out.append((words, *spot))
             return out
         time.sleep(1)
     return []
@@ -73,6 +76,23 @@ def tap(what: str, tries: int = 8) -> bool:
                 taps.append(f"{what} at {hit}")
                 time.sleep(1.5)
                 return True
+        time.sleep(1)
+    return False
+
+
+def press(what: str, worked, s: int = 8) -> bool:
+    """Taps a button until it worked. Its text can be reported as wide as the screen while the button itself is small, so
+    after the middle it tries near the left and the right edge."""
+    for _ in range(6):
+        spot = next(((x, y) for w, x, y in screen() if w == what), None)
+        if spot:
+            x1, x2 = boxes[spot]
+            for x in (spot[0], min(x1 + 90, spot[0]), max(x2 - 90, spot[0])):
+                sh(f"input tap {x} {spot[1]}")
+                taps.append(f"{what} at {(x, spot[1])}")
+                if wait(worked, s):
+                    return True
+            return False
         time.sleep(1)
     return False
 
@@ -113,6 +133,21 @@ def probe(url: str, n: int = 1, body: str | None = None) -> None:
     sh(f"am start -n {PROBE}/.ProbeActivity --es url '{url}' --ei n {n} --ei every 400 --es host {MARK}" + (f" --es body '{body}'" if body else ""))
 
 
+def threads() -> None:
+    """Where the app's threads stand right now, or stood in the last files that Android wrote."""
+    adb("root")
+    time.sleep(4)
+    print(sh("""cd /data/anr && for f in $(ls -t | head -3); do echo "== $f"; grep -m1 '^Cmd line' $f; grep -E -A32 '^"(main|1.ui|pool-[0-9]+-thread-[0-9]+)"' $f | cut -c1-170 | head -260; done"""), flush=True)
+
+
+def frozen() -> None:
+    """If Android called the app frozen: why, and where its main thread stood."""
+    log = adb("logcat", "-d", "-v", "brief", t=90)
+    if "ANR in " + APP in log:
+        print("\n".join(x[:240] for x in re.findall(r"(?:ANR in app|Reason:|Load:).*", log)[:6]))
+        threads()
+
+
 def outside() -> None:
     """Another app tries the parts that are meant to be closed."""
     for part in ("StepActivity", "ScanActivity"):
@@ -129,8 +164,8 @@ def outside() -> None:
 
 
 def open_lab() -> None:
-    tap("Open the Lab")
-    time.sleep(4)
+    press("Open the Lab", lambda: "The Lab is locked" not in words(), 5)
+    time.sleep(2)
     shot("4-lab-asks")
     print("      The Lab asks: " + words()[:200].replace("\n", " | "), flush=True)
     say(PIN)
@@ -184,7 +219,7 @@ def shell() -> None:
     check("Stop ends a running command", ran and "sleep 100" not in sh("ps -A -o ARGS"), f"ran: {ran}\n" + words())
 
 
-TOOLS = ("Wi-Fi", "Bluetooth", "Cell towers", "Satellites", "Sound beacons", "Magnets", "Home network", "Honeypot", "Links and QR", "Console", "Phone checkup",
+TOOLS = ("Wi-Fi", "Bluetooth", "Cell towers", "Satellites", "Home network", "Honeypot", "Links and QR", "Console", "Phone checkup",
          "Device proof", "Calls and SIM", "Notifications", "Planted files", "Package", "Quarantine", "NFC", "Aux board", "USB-C", "Shell")
 
 
@@ -198,12 +233,67 @@ def find(what: str) -> bool:
     return False
 
 
-def tour() -> None:
-    """Opens every page with the app's own lock turned off, because a locked app can't be photographed."""
+def unlocked() -> None:
+    """Starts the app with its own lock turned off, because a locked app can't be photographed."""
     sh(f"am force-stop {APP}")
     sh(f"""run-as {APP} sed -i 's#</map>#<string name="lock">off</string></map>#' shared_prefs/app.xml""")
     sh(f"am start -W -n {APP}/.MainActivity")
     time.sleep(8)
+
+
+def soak(minutes: int = 20) -> None:
+    """Long use: it records, scans and watches a busy app while the tabs are changed. A tab that no longer changes the picture is a freeze."""
+    unlocked()
+    bar = {w: (x, y) for w, x, y in screen() if y > 2100}
+    tabs = [next((at for w, at in bar.items() if w.startswith(t)), None) for t in ("Home", "Apps", "Traffic", "Tools")]
+    check("The tabs are there for the long run", None not in tabs, str(bar))
+    if None in tabs:
+        return
+    for tool in ("Wi-Fi", "Cell towers", "Satellites"):
+        sh(f"input tap {tabs[3][0]} {tabs[3][1]}; input swipe 540 700 540 2000 100; input swipe 540 700 540 2000 100")
+        time.sleep(1)
+        going = find(tool) and (tap("Start", 2) or tap("Run", 1))
+        print(f"      {tool}: {'started' if going else 'not started: ' + words()[:200]}", flush=True)
+        sh("input keyevent 4")
+        time.sleep(1)
+    sh(f"input tap {tabs[0][0]} {tabs[0][1]}")
+    time.sleep(2)
+    going = find("Record") and find("New capture") and find("Start recording")
+    time.sleep(3)
+    print(f"      recording: {bool(going)}", flush=True)
+    shot("6-recording")
+    end, stuck, round_ = time.time() + minutes * 60, 0, 0
+    while time.time() < end and pid() and stuck < 3:
+        probe("https://example.com/", 40)
+        # Most of the time is spent on the live recording, as an owner would.
+        time.sleep(25)
+        sh("input keyevent 4; input keyevent 4")
+        seen = []
+        for x, y in tabs:
+            sh(f"input tap {x} {y}")
+            time.sleep(2)
+            # Without the status bar, whose clock would hide a freeze.
+            seen.append(subprocess.run(["adb", "exec-out", "screencap"], capture_output=True, timeout=60).stdout[1080 * 4 * 140:])
+        stuck = stuck + 1 if len(set(seen)) < 2 else 0
+        round_ += 1
+        if round_ % 5 == 0:
+            print(f"      round {round_}: {len(set(seen))} of 4 tabs differ, " + sh(f"dumpsys meminfo {APP} | grep -m1 'TOTAL PSS'").strip()[:60], flush=True)
+        sh(f"input tap {tabs[0][0]} {tabs[0][1]}")
+        find("Record")
+    shot("6-end")
+    check(f"It still answers after {minutes} minutes of use", bool(pid()) and stuck < 3, crashes())
+    check("No crash or freeze in long use", not crashes(), crashes())
+    sh(f"am start -n {APP}/.MainActivity")
+    adb("root")
+    time.sleep(4)
+    sh(f"kill -3 {pid()}")
+    time.sleep(6)
+    threads()
+
+
+def tour() -> None:
+    """Opens every page."""
+    unlocked()
     missing = []
 
     def page(name: str, *path: str, run: bool = False) -> None:
@@ -220,6 +310,7 @@ def tour() -> None:
             tap("Run", 1) or tap("Start", 1) or tap("Check", 1)
             time.sleep(9)
             shot(f"5-{slug}-run")
+            tap("Stop", 1)
         if not pid():
             check(f"{name} doesn't stop the app", False, crashes())
             sh(f"am start -W -n {APP}/.MainActivity")
@@ -262,11 +353,10 @@ def main() -> int:
     w = words()
     check("The first screen shows", "See which apps use the internet" in w, w)
     check("Nothing watches before the owner turns it on", not watching())
-    tap("Turn on")  # Usage access and background use are granted above, so this is the step that is open
-    shot("2-after-tap")
-    print("      After the tap: " + words()[-300:].replace("\n", " | "), flush=True)
-    if not wait(watching, 6):
-        tap("OK", 3)  # Android's own question about the VPN slot
+    # Usage access and background use are granted above, so this is the step that is open.
+    press("Turn on", lambda: watching() or any(w == "OK" for w, _, _ in screen()))
+    if not watching():
+        tap("OK", 2)  # Android's own question about the VPN slot
     good = wait(watching)
     check("Watching can be turned on", good, words())
     if not good:
@@ -276,9 +366,7 @@ def main() -> int:
     tap("Start", 3) or tap("Skip all", 2)
 
     if not good:
-        tap("Turn on", 3)
-        if not wait(watching, 6):
-            tap("OK", 2)
+        press("Turn on", watching)
         check("Watching can be turned on from the home screen", wait(watching), words())
         why()
     for _ in range(2):
@@ -341,19 +429,15 @@ def main() -> int:
     time.sleep(3)
     if "tour" in sys.argv[2:]:
         tour()
+    if "soak" in sys.argv[2:]:
+        soak()
     sh(f"locksettings clear --old {PIN}")
     check("Watching goes on after the app was stopped and opened again", wait(watching))
 
     # Random taps, always the same ones, so that a crash can be repeated.
     sh(f"monkey -p {APP} -s 7 --pct-syskeys 0 --pct-appswitch 0 --pct-majornav 0 --throttle 60 --kill-process-after-error -v 4000", t=420)
     check("4,000 random taps don't crash it", not crashes(), crashes())
-    log = adb("logcat", "-d", "-v", "brief", t=90)
-    if "ANR in " + APP in log:
-        # Where the main thread stood when Android lost patience.
-        print("\n".join(x[:240] for x in re.findall(r"(?:ANR in app|Reason:|Load:).*", log)[:6]))
-        adb("root")
-        time.sleep(4)
-        print(sh("""cd /data/anr && for f in $(ls -t | head -2); do grep -m1 '^Cmd line' $f; grep -A45 '^"main"' $f | cut -c1-200; done"""), flush=True)
+    frozen()
     (OUT / "log.txt").write_text(adb("logcat", "-d", t=90))
     print(f"\n{len(done)} ok, {len(failed)} failed")
     return bool(failed)

@@ -6,7 +6,7 @@ The phone cleans first. The server checks again.
 
 | Rule | Can be turned off |
 |---|---|
-| Passwords and session tokens | No |
+| Passwords, PINs, one-time codes, tokens and account numbers it recognises | No |
 | Hardware addresses of other people's devices | No |
 | Email addresses and phone numbers become labels, such as `[email 3]` | Yes |
 | Card numbers, except the last four digits | Yes |
@@ -15,6 +15,8 @@ The phone cleans first. The server checks again.
 <div class="shots screen">
 <figure><img class="in-light" src="../../assets/shots/server/cleaning-light.webp" alt="Cleaning page with its switches and a text before and after cleaning" width="1600" height="1000" loading="lazy"><img class="in-dark" src="../../assets/shots/server/cleaning-dark.webp" alt="Cleaning page with its switches and a text before and after cleaning" width="1600" height="1000" loading="lazy"><figcaption>Under Cleaning you can paste a text and see what would be removed</figcaption></figure>
 </div>
+
+A secret under an unusual name can be missed. Look through the records before you share them.
 
 Bluetooth sightings never leave the phone.
 

@@ -204,7 +204,7 @@ object TestCopy {
                             return
                         }
                         runCatching { app.unregisterReceiver(this) }
-                        if (status != PackageInstaller.STATUS_SUCCESS) android.util.Log.w("Backchatter", "Install status $status")
+                        if (status != PackageInstaller.STATUS_SUCCESS) android.util.Log.w("Backchatter", "Install status $status") // nosemgrep: kotlin-log-with-values (only a number)
                         val reason = why(status, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), original)
                         if (status == PackageInstaller.STATUS_SUCCESS) Steps.log(store, "copy", pkg, run, "ok", "Installed", "Android installed the ${if (original) "original" else "test copy"}.")
                         else Steps.log(store, "copy", pkg, run, "stop", "Not installed", reason ?: "Android didn’t install it.")

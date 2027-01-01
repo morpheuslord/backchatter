@@ -12,6 +12,10 @@ on:
         description: Open every page too, and print the pictures into the log as base64 (made-up data only)
         type: boolean
         default: false
+      soak:
+        description: Also use it for 20 minutes with scans and a recording on, and look for a freeze
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,7 +28,7 @@ jobs:
   emulator:
     name: Android ${{ matrix.api }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -54,7 +58,7 @@ jobs:
           script: |
             adb install -g build/app/outputs/flutter-apk/app-debug.apk
             adb install -g "$(find build android -name 'probe-debug.apk' | head -1)"
-            python3 -I security/device/test.py "$RUNNER_TEMP/seen" ${{ inputs.pictures && 'tour' || '' }}
+            python3 -I security/device/test.py "$RUNNER_TEMP/seen" ${{ inputs.pictures && 'tour' || '' }} ${{ inputs.soak && 'soak' || '' }}
       - if: always() && inputs.pictures && matrix.api == 35
         run: |
           for f in "$RUNNER_TEMP"/seen/*.png; do echo "PICTURE $(basename "$f") $(base64 -w0 "$f")"; done
