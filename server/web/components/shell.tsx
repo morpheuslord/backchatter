@@ -35,7 +35,7 @@ export function Shell({children}) {
   const theme = () => { const r = document.documentElement; r.dataset.mode = r.dataset.mode === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('bc-theme', r.dataset.mode); } catch {} dispatchEvent(new Event('bc-theme')); };
   return <C.Provider value={{device: known, setDevice, devices: list, name: id => list.find(d => d.id === id)?.name ?? (id === 'web' ? 'Web interface' : id), unlocked, unlock, lock, reloadDevices: devs.reload}}>
     <div id="app">
-      <header className="top"><Link className="brand" href="/overview">Backchatter</Link><Find /><span className="sp" />
+      <header className="top"><Link className="brand" href="/overview">Backchatter<small>{process.env.NEXT_PUBLIC_VERSION}</small></Link><Find /><span className="sp" />
         {unlocked > 0 && <button className="pill" onClick={lock}><Icon n="lock-open" c="c-read" /><span>Contents open</span></button>}
         <select className="fd" id="dev" aria-label="Show data from" value={known} onChange={e => setDevice(e.target.value)}><option value="">All devices</option>{list.filter(d => d.state === 'active').map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
         <button className="ib" aria-label="Light or dark" onClick={theme}><Icon n="sun-moon" /></button>

@@ -4,6 +4,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
+# The release this is built for. Without one the number in package.json counts.
+ARG VERSION=
 RUN npm run build
 
 FROM node:24-alpine
