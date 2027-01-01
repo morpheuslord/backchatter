@@ -11,8 +11,9 @@ trap 'kill $model; docker rm -f bc-cloudflare >/dev/null 2>&1' EXIT
 docker rm -f bc-cloudflare >/dev/null 2>&1 || true
 docker compose down -v --remove-orphans >/dev/null 2>&1
 docker compose up -d 2>&1 | tail -1
-# Everything goes through the tunnel's entrance, as it does on a real server. Nothing of the server itself is published.
-docker run -d --name bc-cloudflare --network backchatter_edge -p 127.0.0.1:443:443 -e DOMAIN="$domain" -v "$PWD/e2e/cloudflare.caddy:/c:ro" \
+# The stand-in runs outside the server's network and knows only this machine's address, like a cloudflared elsewhere.
+LAN="$(hostname -I | cut -d" " -f1):$(sed -n 's/^PORT=//p' .env | grep . || echo 3333)"; export LAN
+docker run -d --name bc-cloudflare -p 127.0.0.1:443:443 -e DOMAIN="$domain" -e LAN="$LAN" -v "$PWD/e2e/cloudflare.caddy:/c:ro" \
   ghcr.io/morpheuslord/backchatter-caddy:${VERSION:-latest} caddy run --config /c --adapter caddyfile >/dev/null
 for _ in $(seq 30); do docker cp bc-cloudflare:/data/caddy/pki/authorities/local/root.crt $BC_CA 2>/dev/null && break; sleep 1; done
 docker compose exec -T postgres psql -qU backchatter -c "INSERT INTO settings VALUES ('files_through_tunnel', 'true') ON CONFLICT (key) DO UPDATE SET value='true'"

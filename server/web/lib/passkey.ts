@@ -58,6 +58,8 @@ export async function signIn(days: number | null) {
   const o = await api('/auth/login/begin', {method: 'POST'});
   return api('/auth/login/finish', {method: 'POST', body: {ticket: o.ticket, credential: out(await use(o.options)), days}});
 }
+/** On the plain LAN address, where passkeys can't work: the paired phone signs in, or proves it's still you. */
+export const byPhone = (days: number | null = null) => raw('/auth/phone', {method: 'POST', body: {days}});
 /** Proves it's still you. Where the passkey can, this also opens the contents key. */
 export async function prove(): Promise<{passkey: string; prf?: ArrayBuffer; key?: string}> {
   const o = await raw('/auth/prove/begin', {method: 'POST'});

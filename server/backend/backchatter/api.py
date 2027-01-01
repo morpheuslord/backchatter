@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import ai_api, auth, cleaning, config, crypto, db, export, radio, sky, sites
-from .auth import contents_key, proved, signed_in
+from .auth import contents_key, https_only, proved, signed_in
 from .cleaning import Cleaner
 
 
@@ -610,13 +610,15 @@ async def devices(b=In):
     return found
 
 
-@app.post("/api/devices/code")
+@app.post("/api/devices/code", dependencies=[Depends(https_only)])
 async def pairing_code(b=Depends(proved)):
     """What the QR code holds. The code works once, for 5 minutes."""
     code = secrets.token_urlsafe(16)
     await db.redis.set(f"pair:{hashlib.sha256(code.encode()).hexdigest()}", "1", ex=300)
     key = await db.setting("server_key")
-    return {"qr": json.dumps({"backchatter": 1, "url": config.ORIGIN, "key": key, "code": code}, separators=(",", ":")),
+    lan = await db.setting("lan_address")
+    qr = {"backchatter": 1, "url": config.ORIGIN, "key": key, "code": code} | ({"lan": lan} if lan else {})
+    return {"qr": json.dumps(qr, separators=(",", ":")),
             "url": config.ORIGIN, "code": code, "key": key, "seconds": 300}
 
 
@@ -626,8 +628,9 @@ class DeviceIn(BaseModel):
 
 
 @app.patch("/api/devices/{ident}")
-async def change_device(ident: str, d: DeviceIn, b=Depends(proved)):
+async def change_device(ident: str, d: DeviceIn, request: Request, b=Depends(proved)):
     if d.confirm:
+        https_only(request)
         await db.run("UPDATE devices SET state='active' WHERE id=%s AND state='pending'", ident)
         await db.audit(b["name"], "Confirmed a device", device=ident)
     if d.name:

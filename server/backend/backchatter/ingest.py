@@ -104,7 +104,24 @@ async def signed(request: HTTPConnection, purpose: str, body: bytes) -> tuple[di
         crypto.verify(d["sign_key"], sig, crypto.signed_text(purpose, device, ident, when, body))
     except crypto.BadEnvelope as e:
         raise HTTPException(401, "The signature is wrong") from e
+    request.state.asked = (d, purpose, ident, when)
     return d, ident, when
+
+
+def mac(d: dict, purpose: str, ident: str, when: str, status: int, body: bytes) -> str:
+    text = f"{crypto.info(f'answer {purpose}', d['id'], ident, when)} {status} {hashlib.sha256(body).hexdigest()}"
+    return crypto.answer_mac(bytes(d["seal_key"]), d["id"], text.encode())
+
+
+@app.middleware("http")
+async def prove_answer(request: Request, call_next):
+    """Every answer to a signed request carries a proof that it is ours, for phones that deliver over the plain LAN address."""
+    response = await call_next(request)
+    if asked := getattr(request.state, "asked", None):
+        body = b"".join([x async for x in response.body_iterator])
+        headers = {k: v for k, v in response.headers.items() if k != "content-length"}
+        response = Response(body, response.status_code, headers | {"X-BC-Answer": mac(*asked, response.status_code, body)})
+    return response
 
 
 def fresh(when: str) -> None:
@@ -194,6 +211,7 @@ async def live(ws: WebSocket):
         await ws.close(4401, e.detail)
         return
     await ws.accept()
+    prove = ws.headers.get("x-bc-mac") == "1"
     await db.redis.set(f"live:{device}", "1", ex=30)
     await db.redis.publish("live", json.dumps({"type": "device", "device": device, "live": True}))
     try:
@@ -209,8 +227,9 @@ async def live(ws: WebSocket):
                 crypto.verify(d["sign_key"], sig, crypto.signed_text("live", device, ident, when, body))
                 r = await take(d, ident, when, body, route, live=True)
                 await db.redis.set(f"live:{device}", "1", ex=30)
-                await ws.send_json({"id": ident, "stored": r["stored"], "duplicate": r["duplicate"],
-                                    "refused": [x for x in r["records"] if x["is"] == "refused"]})
+                text = json.dumps({"id": ident, "stored": r["stored"], "duplicate": r["duplicate"],
+                                   "refused": [x for x in r["records"] if x["is"] == "refused"]})
+                await ws.send_text(f"{mac(d, 'live', ident, when, 200, text.encode())}.{text}" if prove else text)
             except HTTPException as e:
                 await ws.send_json({"error": e.detail})
                 if e.status_code in (401, 409):
@@ -258,7 +277,7 @@ async def put_part(sha: str, part: int, size: int, parts: int, request: Request)
     body = await body_of(request, PART + 1024)
     d, ident, when = await signed(request, f"part:{sha}:{part}", body)
     if route_of(request) == "tunnel" and not await db.setting("files_through_tunnel", False):
-        raise HTTPException(403, "Files are accepted on the lab network only")
+        raise HTTPException(403, "Files are accepted on your own network only")
     if not (0 < parts <= MAX_PARTS and 0 <= part < parts and (parts - 1) * PART < size <= parts * PART):
         raise HTTPException(400, "The size and the number of parts do not fit")
     try:
@@ -348,9 +367,18 @@ async def approvals(request: Request):
     async for key in db.redis.scan_iter("approve:*"):
         a = json.loads(await db.redis.get(key) or "null")
         if a and a["state"] == "waiting":
-            out.append({"id": a["id"], "browser": a["name"], "address": a["address"], "route": a["route"],
+            out.append({"id": a["id"], "browser": a["name"], "address": a["address"],
+                        "route": "lab" if a["route"] == "lan" else a["route"],  # the app shows `lab` as the home network
                         "at": a["at"], "numbers": a["numbers"]})
     return reply(d, "approvals", ident, when, out)
+
+
+@app.get("/ingest/v1/server")
+async def server(request: Request):
+    """Where a paired phone finds this server at home."""
+    d, ident, when = await signed(request, "server", b"")
+    fresh(when)
+    return reply(d, "server", ident, when, {"lan": await db.setting("lan_address")})
 
 
 @app.post("/ingest/v1/approvals/{ident2}")

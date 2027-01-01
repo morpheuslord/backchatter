@@ -1,13 +1,17 @@
-# {args[0]}: how the request came in. {args[1]}: who sent it. Both overwrite anything the client claims.
+# {args[0]}: which door the request came in by. {args[1]}: who connected. Both overwrite anything the client claims.
 (server) {
 	encode zstd gzip
 	header {
 		-Server
-		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
-		Cross-Origin-Opener-Policy same-origin
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	# Browsers accept these two only over https, and complain at a bare IP address.
+	@name not header_regexp Host ^(\[|[0-9.]+(:[0-9]+)?$)
+	header @name {
+		Strict-Transport-Security "max-age=31536000"
+		Cross-Origin-Opener-Policy same-origin
 	}
 	request_header X-BC-Route {args[0]}
 	request_header X-BC-Address {args[1]}

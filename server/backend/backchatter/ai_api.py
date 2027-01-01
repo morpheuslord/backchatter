@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import config, crypto, db
-from .auth import contents_key, proved, signed_in
+from .auth import contents_key, https_only, proved, signed_in
 from .cleaning import Cleaner
 
 router = APIRouter(prefix="/api/ai")
@@ -37,7 +37,7 @@ class ProviderIn(BaseModel):
     monthly_cap: float | None = Field(None, ge=0, le=10_000)
 
 
-@router.put("/providers/{ident}")
+@router.put("/providers/{ident}", dependencies=[Depends(https_only)])
 async def change_provider(ident: Literal["ollama", "claude", "openai", "gemini"], p: ProviderIn, b=Depends(proved)):
     """Keys are encrypted to the AI worker's key here. This service can't read them back."""
     if p.key:

@@ -35,3 +35,5 @@ export const dir = (a: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][M
 /** App names by package, filled in once the page has them. */
 export const apps: {names: Record<string, string>} = {names: {}};
 export const appName = (pkg?: string | null) => apps.names[pkg ?? ''] ?? pkg ?? '';
+/** How something reached the server */
+export const way = (route: string) => ({lan: 'Your network', lab: 'Your network, encrypted'} as any)[route] ?? 'Tunnel';

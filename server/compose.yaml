@@ -1,4 +1,4 @@
-# Backchatter server. Copy .env.example to .env, set DOMAIN and TUNNEL_TOKEN, then: docker compose up -d
+# Backchatter server. Copy .env.example to .env, set DOMAIN, then: docker compose up -d
 name: backchatter
 
 x-safe: &safe
@@ -33,18 +33,19 @@ x-prepared: &prepared
   prepare: {condition: service_completed_successfully}
 
 services:
-  # The front door for cloudflared. It opens no port on this machine.
+  # The front door, for your own network and for the tunnel: http://<this machine's address>:3333
   caddy: &caddy
     <<: *safe
     image: ghcr.io/morpheuslord/backchatter-caddy:${VERSION:-latest}
     build: ./caddy
     cap_add: [NET_BIND_SERVICE] # the program file asks for it and won't start without
+    ports: ["${BIND:-0.0.0.0}:${PORT:-3333}:8080"]
     tmpfs: [/tmp, /data, /config]
     volumes: [secret-proxy:/secrets/proxy:ro, "${DATA_DIR:-.}/maps:/maps:ro,z"]
     networks: [edge, front]
     depends_on: {<<: *prepared, web: {condition: service_started}, api: {condition: service_started}, ingest: {condition: service_started}}
 
-  # Starts when TUNNEL_TOKEN is set. In Cloudflare, the tunnel's public hostname points to http://caddy:8080
+  # Starts only when TUNNEL_TOKEN is set. Leave it empty if you run cloudflared elsewhere already.
   cloudflared:
     <<: *safe
     image: cloudflare/cloudflared:latest
@@ -54,7 +55,7 @@ services:
     networks: [edge]
     depends_on: [caddy]
 
-  # Optional, COMPOSE_PROFILES=lab: reach the server on your own network too, without Cloudflare in between.
+  # Optional, COMPOSE_PROFILES=lab: your domain with a certificate on your own network, on ports 80 and 443.
   lab:
     <<: *caddy
     profiles: [lab]

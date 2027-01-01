@@ -38,7 +38,7 @@ def save(p: Phone):
 
 def load() -> Phone:
     s = json.loads(STATE.read_text())
-    p = Phone(s["url"])
+    p = Phone(os.environ.get("PHONE_URL", s["url"]))
     p.sign_key = serialization.load_pem_private_key(s["sign"].encode(), None)
     p.seal_key = x25519.X25519PrivateKey.from_private_bytes(bytes.fromhex(s["seal"]))
     p.device, p.server, p.contents = s["device"], bytes.fromhex(s["server"]), bytes.fromhex(s["contents"])

@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import {qs, useData, useLive} from '@/lib/api';
-import {ago, date, DAY, keep, num, plural, size} from '@/lib/format';
+import {ago, date, DAY, keep, num, plural, size, way} from '@/lib/format';
 import {Empty, go, Head, Icon, State, Strip} from '@/components/ui';
 import {useShell} from '@/components/shell';
 
@@ -26,7 +26,7 @@ export default function Overview() {
       <div className="pan"><div className="pad"><h3 className="f">Disk <span>{size(d.disk.free)} free of {size(d.disk.total)}</span></h3>
         <div style={{height: 10, background: 'var(--p2)', borderRadius: 3, overflow: 'hidden', margin: '8px 0 12px'}} data-tip={`${size(used)} in use on this disk`}><div style={{height: '100%', width: `${used / d.disk.total * 100}%`, background: d.disk.free < d.disk.total * .1 ? 'var(--stop)' : 'var(--ink)'}} /></div>
         <div className="row"><span className="grow">Backchatter</span><span className="mono">{size(all)}</span></div>{[['Files', d.files], ...top.slice(0, 3).map(g => [g.name, g.bytes])].map(([n, b], i) => <div key={n} className="row" style={{padding: '3px 0'}}><span style={{width: 10, height: 10, background: 'var(--ink)', opacity: O[i]}} /><span className="grow dim">{n}</span><span className="mono dim">{size(b)}</span></div>)}
-        <h3>Latest</h3><div style={{margin: '0 -18px'}}>{d.latest.map((b: any, i: number) => <Link key={i} className="li" href="/devices"><Icon n="arrow-left-right" /><span><b>{plural(b.stored, 'record')} stored</b><small>{b.device}, {b.route === 'lab' ? 'lab network' : 'tunnel'}, {ago(b.at)}{b.refused > 0 && `, ${b.refused} refused`}</small></span></Link>)}
+        <h3>Latest</h3><div style={{margin: '0 -18px'}}>{d.latest.map((b: any, i: number) => <Link key={i} className="li" href="/devices"><Icon n="arrow-left-right" /><span><b>{plural(b.stored, 'record')} stored</b><small>{b.device}, {way(b.route).toLowerCase()}, {ago(b.at)}{b.refused > 0 && `, ${b.refused} refused`}</small></span></Link>)}
           {d.jobs.map((j: any) => { const J = JOB[j.name] ?? ['timer', j.name, 'overview']; return <Link key={j.name} className="li" href={go(J[2])}><Icon n={J[0]} c={j.ok ? '' : 'c-stop'} /><span><b>{J[1]}</b><small className="brk">{j.note ? `${j.note}, ` : ''}{ago(j.last)}</small></span></Link>; })}</div>{!d.latest.length && !d.jobs.length && <p className="dim">Nothing yet.</p>}
       </div></div></div></>;
 }
