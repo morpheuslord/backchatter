@@ -280,7 +280,7 @@ class _SweepPageState extends State<SweepPage> {
       Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(widget.why, style: sans(14, c: context.t.dim))),
       for (final t in widget.tools) Line(
         icon: toolOf(t).icon, title: toolOf(t).name, onTap: () => openTool(context, toolOf(t)),
-        sub: now == t ? 'Running' : done.containsKey(t) ? done[t]?['result'] as String? ?? 'Skipped' : toolOf(t).tells, subColor: done[t] == null ? null : context.t.state(done[t]!['state'] as String),
+        sub: now == t ? 'Running' : done.containsKey(t) ? (done[t]?['result'] as String?) ?? 'Skipped' : toolOf(t).tells, subColor: done[t] == null ? null : context.t.state(done[t]!['state'] as String),
         end: now == t ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, value: (Kit.it.busy[t]?['part'] as num?)?.toDouble())) : null,
       ),
     ],
