@@ -486,9 +486,11 @@ class _RootSectionState extends State<RootSection> {
     final t = context.t, on = Phone.it.root['on'] == true, until = Phone.it.root['until'] as int?;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Head('Trust it system-wide (root)', top: 16),
-      const Note('Your phone is rooted. Backchatter can put the certificate in the system store for this session, so apps that only trust the system trust it too. It asks for root, and removes the certificate when you stop or the screen locks.'),
+      const Note('Your phone is rooted. Backchatter can put the certificate in the system store for this session, so apps that only trust the system trust it too. It asks for root, and removes the certificate when you stop, the screen locks, or the time runs out.'),
+      const Note('While it’s in the system store, every app on the phone trusts this certificate, not only the app you picked. Keep the session short and stop it when you’re done.', state: 'wait'),
       if (on) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [Icon(LucideIcons.shieldCheck, size: 18, color: t.ok), const SizedBox(width: 10), Expanded(child: Text('In the system store now', style: sans(14.5, w: 600, c: t.ink)))]),
+        Text('Every app on the phone trusts it until it’s removed.', style: sans(13, c: t.dim)),
         if (until != null) Ticking(builder: (_, now) => Text('${clock(until - now)} left, then it’s removed.', style: sans(13, c: t.dim))),
         const SizedBox(height: 10),
         Btn('Remove it now', stop, icon: LucideIcons.square, kind: Kind.outline, wide: true),

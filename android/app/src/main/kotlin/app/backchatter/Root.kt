@@ -1,57 +1,122 @@
 package app.backchatter
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import io.flutter.plugin.common.MethodCall
+import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.security.auth.x500.X500Principal
+import kotlin.concurrent.thread
 
 /**
  * On a rooted phone only, puts Backchatter's certificate into the system trust store for a short session, so more
  * apps accept it without a test copy, then takes it out again. Everything here is opt-in and reversible: without
  * root the feature is hidden, and if any step fails it says so and changes nothing more than it can undo.
  *
+ * While the certificate is in the system store EVERY app on the phone trusts it, not only the chosen target. That
+ * is why the session is short, ends on its own (time limit and screen lock), and is cleaned up on the next app
+ * start if the app was killed before it ended.
+ *
  * None of this was run on a device here (there is no rooted phone), so treat the device behaviour as unverified.
  */
 object Root {
     const val MINUTES = 15
-    class Session(val pkg: String, val until: Long, val name: String)
+    private const val SU_TIMEOUT_S = 25L    // a single su call can't hang longer than this
+    private const val MAX_PASSES = 60       // bound on the unmount-until-empty loop
+    private const val SAVED = "rootSession" // key in the "app" prefs for the active session
+    private const val CAP = 1 shl 16        // most su output we keep
+
+    class Session(val pkg: String, val until: Long, val name: String, val sdk: Int)
 
     @Volatile var session: Session? = null
         private set
     private lateinit var store: Store
+    @Volatile private var appCtx: Context? = null
+    private val gate = AtomicBoolean(false) // serialises start/stop without holding a lock across su
+    private val sched = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "root-expiry").apply { isDaemon = true } }
+    private var expiry: ScheduledFuture<*>? = null
+    private var screenOff: BroadcastReceiver? = null
 
-    /** True only when an `su` binary is present. A file check, so it never raises a root prompt by itself. */
-    fun have(): Boolean = SU.any { runCatching { File(it).canExecute() }.getOrDefault(false) }
+    /** The first present `su` binary, or null. A file check, so it never raises a root prompt by itself. */
+    private fun suPath(): String? = SU.firstOrNull { runCatching { File(it).canExecute() }.getOrDefault(false) }
 
-    @Synchronized fun start(c: Context, pkg: String) {
-        if (!have()) throw Cant("This phone isn’t rooted")
-        val can = Readable.of(c, pkg)
-        kotlin.check(can.first != "never") { can.second }
-        stop(c, "replaced")
-        store = Store.of(c)
-        val cert = Certificate.ca(c).certificate
-        val name = fileName(cert.subjectX500Principal)
-        val pem = "-----BEGIN CERTIFICATE-----\n" + android.util.Base64.encodeToString(cert.encoded, android.util.Base64.DEFAULT) + "-----END CERTIFICATE-----\n"
-        val src = File(c.filesDir, "rootca.pem").apply { writeText(pem) }
-        val out = su(installScript(Build.VERSION.SDK_INT, src.absolutePath, name))
-        src.delete()
-        if (!out.first) { runCatching { su(removeScript(Build.VERSION.SDK_INT, name)) }; throw Cant("Root install failed. Nothing was changed. ${out.second}".trim()) }
-        val s = Session(pkg, System.currentTimeMillis() + MINUTES * 60_000L, name)
-        session = s
-        Steps.trim(store, "rootca", pkg)
-        Steps.log(store, "rootca", pkg, s.until, "ok", "Certificate trusted", "The certificate is in the system store for up to $MINUTES minutes. More apps will accept it. It’s removed when you stop or the screen locks.")
-        Live.changed()
+    /** True only when an `su` binary is present. */
+    fun have(): Boolean = suPath() != null
+
+    fun start(c: Context, pkg: String) {
+        if (!gate.compareAndSet(false, true)) throw Cant("A root step is already running")
+        try {
+            if (!have()) throw Cant("This phone isn’t rooted")
+            val can = Readable.of(c, pkg)
+            kotlin.check(can.first != "never") { can.second }
+            store = Store.of(c)
+            appCtx = c.applicationContext
+            session?.let { removeSession(c, it, "replaced") } // take out any earlier session first, without re-entering the gate
+            val sdk = Build.VERSION.SDK_INT
+            val cert = Certificate.ca(c).certificate
+            val name = fileName(cert.subjectX500Principal)
+            val pem = "-----BEGIN CERTIFICATE-----\n" + android.util.Base64.encodeToString(cert.encoded, android.util.Base64.DEFAULT) + "-----END CERTIFICATE-----\n"
+            val src = File(c.filesDir, "rootca.pem").apply { writeText(pem) }
+            val out = install(sdk, src.absolutePath, name)
+            src.delete()
+            if (!out.first) { runCatching { remove(sdk, name) }; throw Cant("Root install failed. Nothing was changed. ${out.second}".trim()) }
+            val s = Session(pkg, System.currentTimeMillis() + MINUTES * 60_000L, name, sdk)
+            session = s
+            persist(c, s)
+            schedule(s)
+            armScreenOff(c)
+            Steps.trim(store, "rootca", pkg)
+            Steps.log(store, "rootca", pkg, s.until, "ok", "Certificate trusted", "The certificate is in the system store for up to $MINUTES minutes. While it is, every app on the phone trusts it, not only the target. It’s removed when you stop, the screen locks, or the time runs out.")
+            Live.changed()
+        } finally {
+            gate.set(false)
+        }
     }
 
-    @Synchronized fun stop(c: Context, why: String) {
-        val s = session ?: return
+    fun stop(c: Context, why: String) {
+        // If another start/stop is already running it will finish the job, so return quietly rather than throw:
+        // this is also called from the capture service and from our own timers, which must never be made to crash.
+        if (!gate.compareAndSet(false, true)) return
+        try {
+            val s = session ?: return
+            removeSession(c, s, why)
+        } finally {
+            gate.set(false)
+        }
+    }
+
+    /** At app start: if the app was killed with a session open, take the certificate back out before anything else. */
+    fun resume(c: Context) {
+        val s = leftover(c.getSharedPreferences("app", Context.MODE_PRIVATE).getString(SAVED, null)) ?: return
+        thread(isDaemon = true) {
+            if (!gate.compareAndSet(false, true)) return@thread
+            try {
+                store = Store.of(c)
+                appCtx = c.applicationContext
+                removeSession(c, s, "the app restarted")
+            } finally {
+                gate.set(false)
+            }
+        }
+    }
+
+    /** Takes the session's certificate out, logs the result, and keeps the saved state only if it isn't gone yet. */
+    private fun removeSession(c: Context, s: Session, why: String) {
         session = null
-        val out = runCatching { su(removeScript(Build.VERSION.SDK_INT, s.name)) }.getOrNull()
+        cancelSchedule()
+        disarmScreenOff(c)
+        val out = runCatching { remove(s.sdk, s.name) }.getOrElse { false to (it.message ?: "Couldn’t run su") }
         runCatching {
-            if (out?.first == true) Steps.log(store, "rootca", s.pkg, s.until, "off", "Removed", "The certificate was taken out of the system store ($why).")
-            else Steps.log(store, "rootca", s.pkg, s.until, "stop", "Check the store", "Tried to remove the certificate ($why) but the root step didn’t confirm. Reboot the phone to be sure it’s gone.")
+            if (out.first) { clearPersist(c); Steps.log(store, "rootca", s.pkg, s.until, "off", "Removed", "The certificate was taken out of the system store ($why).") }
+            else Steps.log(store, "rootca", s.pkg, s.until, "stop", "Check the store", "Tried to remove the certificate ($why) but it isn’t confirmed gone. ${out.second} Reboot the phone to be sure it’s gone.".trim())
         }
         Live.changed()
     }
@@ -64,15 +129,108 @@ object Root {
         else -> error("Unknown question ${call.method}")
     }
 
-    /** Runs one script as root. Returns whether it succeeded and any message it printed. Bounded and never throwing on output. */
-    private fun su(script: String): Pair<Boolean, String> = runCatching {
-        val p = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
-        val buf = ByteArray(8192); var n = 0
-        p.inputStream.use { while (n < buf.size) { val r = it.read(buf, n, buf.size - n); if (r < 0) break; n += r } }
-        Pair(p.waitFor() == 0, String(buf, 0, n).trim())
-    }.getOrElse { Pair(false, it.message ?: "Couldn’t run su") }
+    // ---- session state on disk, so a killed app still cleans up ----
 
-    // ---- pure path logic, so it can be checked without a device ----
+    private fun persist(c: Context, s: Session) = c.getSharedPreferences("app", Context.MODE_PRIVATE).edit()
+        .putString(SAVED, JSONObject(mapOf("pkg" to s.pkg, "until" to s.until, "name" to s.name, "sdk" to s.sdk)).toString()).apply()
+
+    private fun clearPersist(c: Context) = c.getSharedPreferences("app", Context.MODE_PRIVATE).edit().remove(SAVED).apply()
+
+    /** The saved session to clean up, or null if there is none or it can't be read. Pure, so it can be checked without a device. */
+    fun leftover(saved: String?): Session? = saved?.let {
+        runCatching { val o = JSONObject(it); Session(o.getString("pkg"), o.getLong("until"), o.getString("name"), o.getInt("sdk")) }.getOrNull()
+    }
+
+    // ---- the session ends on its own, even when watching is off ----
+
+    private fun schedule(s: Session) {
+        expiry?.cancel(false)
+        val delay = (s.until - System.currentTimeMillis()).coerceAtLeast(0)
+        expiry = sched.schedule({ appCtx?.let { runCatching { stop(it, "the $MINUTES minutes were up") } } }, delay, TimeUnit.MILLISECONDS)
+    }
+
+    private fun cancelSchedule() { expiry?.cancel(false); expiry = null }
+
+    private fun armScreenOff(c: Context) {
+        disarmScreenOff(c)
+        val r = object : BroadcastReceiver() { override fun onReceive(ctx: Context, i: Intent) { runCatching { stop(ctx.applicationContext, "the screen locked") } } }
+        c.applicationContext.registerReceiver(r, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        screenOff = r
+    }
+
+    private fun disarmScreenOff(c: Context) { screenOff?.let { runCatching { c.applicationContext.unregisterReceiver(it) } }; screenOff = null }
+
+    // ---- running su, bounded and never hanging ----
+
+    /** Runs one script as root by the full path `have()` found. Bounded in time and output; never throws. */
+    private fun su(script: String): Pair<Boolean, String> = runCatching {
+        val path = suPath() ?: return false to "This phone isn’t rooted"
+        val p = ProcessBuilder(path, "-c", script).redirectErrorStream(true).start()
+        val out = StringBuilder()
+        val reader = thread(isDaemon = true) {
+            runCatching {
+                p.inputStream.bufferedReader().use { r ->
+                    val buf = CharArray(8192)
+                    while (true) { val n = r.read(buf); if (n < 0) break; if (out.length < CAP) out.append(buf, 0, minOf(n, CAP - out.length)) }
+                }
+            }
+        }
+        if (!p.waitFor(SU_TIMEOUT_S, TimeUnit.SECONDS)) { p.destroyForcibly(); reader.join(500); return false to "The root step took too long and was stopped." }
+        reader.join(500)
+        (p.exitValue() == 0) to out.toString().trim()
+    }.getOrElse { false to (it.message ?: "Couldn’t run su") }
+
+    // ---- install / remove, driven from Kotlin so the key decisions are pure and testable ----
+
+    /** Puts the certificate in. On 14+ it copies the existing CAs into an overlay, refuses if that copy fell short, then mounts. */
+    private fun install(sdk: Int, pem: String, name: String): Pair<Boolean, String> {
+        if (sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return su(installPre14(pem, name))
+        val build = su(buildOverlay(pem, name))
+        if (!build.first) { su(cleanupTmp()); return false to build.second }
+        val before = num(build.second, "BEFORE")
+        val after = num(build.second, "AFTER")
+        if (!overlayHasAllCas(before, after)) { su(cleanupTmp()); return false to "The phone’s own certificates weren’t copied across, so nothing was mounted." }
+        val mount = su(mountOverlay())
+        if (!mount.first) { su(cleanupTmp()); return false to mount.second }
+        return true to ""
+    }
+
+    /** Takes the certificate out again, and only reports success once it's verified gone. */
+    private fun remove(sdk: Int, name: String): Pair<Boolean, String> {
+        if (sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val out = su(removePre14(name))
+            if (!out.first) return out
+            return verifyGone(SYSTEM, name)
+        }
+        var attempts = 0
+        var remaining = Int.MAX_VALUE
+        do {
+            val pass = su(unmountPass())
+            if (!pass.first) return false to pass.second
+            remaining = num(pass.second, "REMAIN").coerceAtLeast(0)
+            attempts++
+        } while (keepUnmounting(remaining, attempts))
+        if (remaining > 0) return false to "Some mounts are still in place after $attempts passes."
+        return verifyGone(APEX, name)
+    }
+
+    private fun verifyGone(dir: String, name: String): Pair<Boolean, String> {
+        val v = su(gone(dir, name))
+        return v.first to if (v.first) "" else "The certificate is still in the store."
+    }
+
+    private fun num(out: String, key: String) = Regex("$key=(\\d+)").find(out)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+
+    // ---- pure decisions, checked without a device ----
+
+    /** Keep unmounting while any mount is left and we haven't hit the bound. */
+    fun keepUnmounting(remaining: Int, attempts: Int, max: Int = MAX_PASSES): Boolean = remaining > 0 && attempts < max
+
+    /** The overlay is safe to mount only if it carries across all the existing system CAs (plus ours). If the copy
+     *  brought fewer than were there, mounting it would hide the phone's real trust store, so refuse. */
+    fun overlayHasAllCas(existing: Int, overlay: Int): Boolean = existing > 0 && overlay >= existing
+
+    // ---- pure path logic ----
 
     /** Android 14 moved the store into the Conscrypt apex, reached through a bind mount. Before that it was under /system. */
     const val APEX = "/apex/com.android.conscrypt/cacerts"
@@ -91,49 +249,76 @@ object Root {
         return "%08x".format(n)
     }
 
-    /** The script that adds the certificate for the session. On 14+ it overlays the store and binds it into each process. */
-    fun installScript(sdk: Int, pem: String, name: String): String =
-        if (sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) """
-            set -e
-            mount -o rw,remount /system
-            cp '$pem' '$SYSTEM/$name'
-            chown root:root '$SYSTEM/$name'
-            chmod 644 '$SYSTEM/$name'
-            chcon u:object_r:system_file:s0 '$SYSTEM/$name' || true
-            mount -o ro,remount /system || true
-        """.trimIndent()
-        else """
-            set -e
-            TMP=/data/local/tmp/bc-cacerts
-            rm -rf "${'$'}TMP"; mkdir -p -m 751 "${'$'}TMP"
-            cp $APEX/* "${'$'}TMP"/ 2>/dev/null || true
-            cp '$pem' "${'$'}TMP/$name"
-            chmod 644 "${'$'}TMP"/*
-            mount -t tmpfs tmpfs $SYSTEM
-            cp "${'$'}TMP"/* $SYSTEM/
-            chown root:root $SYSTEM/*
-            chmod 644 $SYSTEM/*
-            chcon u:object_r:system_file:s0 $SYSTEM/* || true
-            for pid in ${'$'}(ls /proc | grep -E '^[0-9]+${'$'}'); do
-              nsenter --mount=/proc/${'$'}pid/ns/mnt -- /system/bin/mount --bind $SYSTEM $APEX 2>/dev/null || true
-            done
-            rm -rf "${'$'}TMP"
-        """.trimIndent()
+    // ---- the scripts ----
 
-    /** The script that takes it out again. On 14+ it unbinds the overlay from each process and drops the tmpfs. */
-    fun removeScript(sdk: Int, name: String): String =
-        if (sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) """
-            set -e
-            mount -o rw,remount /system
-            rm -f '$SYSTEM/$name'
-            mount -o ro,remount /system || true
-        """.trimIndent()
-        else """
-            for pid in ${'$'}(ls /proc | grep -E '^[0-9]+${'$'}'); do
-              nsenter --mount=/proc/${'$'}pid/ns/mnt -- /system/bin/umount $APEX 2>/dev/null || true
-            done
-            umount $SYSTEM 2>/dev/null || true
-        """.trimIndent()
+    /** Pre-14: the store is a normal directory under /system; remount rw, drop the file in, remount ro. */
+    fun installPre14(pem: String, name: String) = """
+        set -e
+        mount -o rw,remount /system
+        cp '$pem' '$SYSTEM/$name'
+        chown root:root '$SYSTEM/$name'
+        chmod 644 '$SYSTEM/$name'
+        chcon u:object_r:system_file:s0 '$SYSTEM/$name' || true
+        mount -o ro,remount /system || true
+    """.trimIndent()
+
+    fun removePre14(name: String) = """
+        set -e
+        mount -o rw,remount /system
+        rm -f '$SYSTEM/$name'
+        mount -o ro,remount /system || true
+    """.trimIndent()
+
+    /** 14+ step 1: build an overlay in tmp that holds the existing CAs plus ours, and report the counts. Mounts nothing. */
+    fun buildOverlay(pem: String, name: String) = """
+        set -e
+        TMP=/data/local/tmp/bc-cacerts
+        rm -rf "${'$'}TMP"; mkdir -p -m 751 "${'$'}TMP"
+        BEFORE=${'$'}(ls -1 $APEX 2>/dev/null | wc -l)
+        cp -f $APEX/* "${'$'}TMP"/ 2>/dev/null || true
+        cp -f '$pem' "${'$'}TMP/$name"
+        chmod 644 "${'$'}TMP"/* 2>/dev/null || true
+        AFTER=${'$'}(ls -1 "${'$'}TMP" 2>/dev/null | wc -l)
+        echo "BEFORE=${'$'}BEFORE"
+        echo "AFTER=${'$'}AFTER"
+    """.trimIndent()
+
+    /** 14+ step 2: mount the overlay as tmpfs and bind it over the apex dir in each process's mount namespace. */
+    fun mountOverlay() = """
+        set -e
+        TMP=/data/local/tmp/bc-cacerts
+        mount -t tmpfs tmpfs $SYSTEM
+        cp "${'$'}TMP"/* $SYSTEM/
+        chown root:root $SYSTEM/* 2>/dev/null || true
+        chmod 644 $SYSTEM/* 2>/dev/null || true
+        chcon u:object_r:system_file:s0 $SYSTEM/* 2>/dev/null || true
+        for pid in ${'$'}(ls /proc | grep -E '^[0-9]+${'$'}'); do
+          nsenter --mount=/proc/${'$'}pid/ns/mnt -- /system/bin/mount --bind $SYSTEM $APEX 2>/dev/null || true
+        done
+        rm -rf "${'$'}TMP"
+    """.trimIndent()
+
+    fun cleanupTmp() = "rm -rf /data/local/tmp/bc-cacerts"
+
+    /** 14+ removal, one pass: unbind the overlay in every namespace and drop one tmpfs layer, then count what's left. */
+    fun unmountPass() = """
+        for pid in ${'$'}(ls /proc | grep -E '^[0-9]+${'$'}'); do
+          nsenter --mount=/proc/${'$'}pid/ns/mnt -- /system/bin/umount $APEX 2>/dev/null || true
+        done
+        umount $SYSTEM 2>/dev/null || true
+        N=0
+        for pid in ${'$'}(ls /proc | grep -E '^[0-9]+${'$'}'); do
+          if nsenter --mount=/proc/${'$'}pid/ns/mnt -- /system/bin/mount 2>/dev/null | grep -q ' $APEX '; then N=${'$'}((N+1)); fi
+        done
+        M=${'$'}(mount 2>/dev/null | grep -c ' $SYSTEM ')
+        echo "REMAIN=${'$'}((N+M))"
+    """.trimIndent()
+
+    /** Exits 0 only when the certificate file is absent from the store. */
+    fun gone(dir: String, name: String) = """
+        if [ -e '$dir/$name' ]; then echo present; exit 1; fi
+        echo gone
+    """.trimIndent()
 
     private val SU = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su", "/debug_ramdisk/su", "/data/adb/su")
 }
