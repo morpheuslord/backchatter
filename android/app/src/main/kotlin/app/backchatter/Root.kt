@@ -65,12 +65,17 @@ object Root {
             val name = fileName(cert.subjectX500Principal)
             val pem = "-----BEGIN CERTIFICATE-----\n" + android.util.Base64.encodeToString(cert.encoded, android.util.Base64.DEFAULT) + "-----END CERTIFICATE-----\n"
             val src = File(c.filesDir, "rootca.pem").apply { writeText(pem) }
+            val s = Session(pkg, System.currentTimeMillis() + MINUTES * 60_000L, name, sdk)
+            persist(c, s)   // saved synchronously BEFORE the install, so a kill mid-install still cleans up on next start
             val out = install(sdk, src.absolutePath, name)
             src.delete()
-            if (!out.first) { runCatching { remove(sdk, name) }; throw Cant("Root install failed. Nothing was changed. ${out.second}".trim()) }
-            val s = Session(pkg, System.currentTimeMillis() + MINUTES * 60_000L, name, sdk)
+            if (!out.first) {
+                // roll back; keep the saved record unless removal is confirmed, so a later start can finish the job
+                val undone = runCatching { remove(sdk, name) }.getOrElse { false to (it.message ?: "Couldn’t run su") }
+                if (undone.first) clearPersist(c)
+                throw Cant(failMessage(out.second, undone))
+            }
             session = s
-            persist(c, s)
             schedule(s)
             armScreenOff(c)
             Steps.trim(store, "rootca", pkg)
@@ -93,9 +98,12 @@ object Root {
         }
     }
 
-    /** At app start: if the app was killed with a session open, take the certificate back out before anything else. */
+    /** At app start: if a PREVIOUS (killed) process left a session open, take the certificate back out. A session
+     *  running in THIS process must be left alone: onCreate runs on every activity recreation (e.g. the screen
+     *  turning back on), and the saved record is present while a session is live too. */
     fun resume(c: Context) {
-        val s = leftover(c.getSharedPreferences("app", Context.MODE_PRIVATE).getString(SAVED, null)) ?: return
+        val live = session != null || gate.get()
+        val s = resumeLeftover(live, c.getSharedPreferences("app", Context.MODE_PRIVATE).getString(SAVED, null)) ?: return
         thread(isDaemon = true) {
             if (!gate.compareAndSet(false, true)) return@thread
             try {
@@ -131,8 +139,9 @@ object Root {
 
     // ---- session state on disk, so a killed app still cleans up ----
 
-    private fun persist(c: Context, s: Session) = c.getSharedPreferences("app", Context.MODE_PRIVATE).edit()
-        .putString(SAVED, JSONObject(mapOf("pkg" to s.pkg, "until" to s.until, "name" to s.name, "sdk" to s.sdk)).toString()).apply()
+    // commit(), not apply(): the record must be on disk before the install runs, so a kill in between is recoverable.
+    private fun persist(c: Context, s: Session) { c.getSharedPreferences("app", Context.MODE_PRIVATE).edit()
+        .putString(SAVED, JSONObject(mapOf("pkg" to s.pkg, "until" to s.until, "name" to s.name, "sdk" to s.sdk)).toString()).commit() }
 
     private fun clearPersist(c: Context) = c.getSharedPreferences("app", Context.MODE_PRIVATE).edit().remove(SAVED).apply()
 
@@ -140,6 +149,15 @@ object Root {
     fun leftover(saved: String?): Session? = saved?.let {
         runCatching { val o = JSONObject(it); Session(o.getString("pkg"), o.getLong("until"), o.getString("name"), o.getInt("sdk")) }.getOrNull()
     }
+
+    /** The leftover to clean up at start, or null. When a session is live in THIS process, the saved record
+     *  belongs to it, so leave it; only clean up a record no live session owns. Pure, checked without a device. */
+    fun resumeLeftover(live: Boolean, saved: String?): Session? = if (live) null else leftover(saved)
+
+    /** After a failed install, be honest: only call it "nothing changed" when the rollback is confirmed. */
+    fun failMessage(reason: String, removed: Pair<Boolean, String>): String =
+        if (removed.first) "Root install failed. Nothing was changed. $reason".trim()
+        else "Root install failed, and removing what it may have left isn’t confirmed. ${removed.second} Reboot the phone to be sure nothing was left in the store. $reason".trim()
 
     // ---- the session ends on its own, even when watching is off ----
 
@@ -153,8 +171,11 @@ object Root {
 
     private fun armScreenOff(c: Context) {
         disarmScreenOff(c)
-        val r = object : BroadcastReceiver() { override fun onReceive(ctx: Context, i: Intent) { runCatching { stop(ctx.applicationContext, "the screen locked") } } }
-        c.applicationContext.registerReceiver(r, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        val app = c.applicationContext
+        // onReceive runs on the main thread; removal can take many seconds, so only hand it to the background
+        // executor here and return at once. Nothing long-running must run on the main thread.
+        val r = object : BroadcastReceiver() { override fun onReceive(ctx: Context, i: Intent) { sched.execute { runCatching { stop(app, "the screen locked") } } } }
+        app.registerReceiver(r, IntentFilter(Intent.ACTION_SCREEN_OFF))
         screenOff = r
     }
 
@@ -184,6 +205,11 @@ object Root {
 
     /** Puts the certificate in. On 14+ it copies the existing CAs into an overlay, refuses if that copy fell short, then mounts. */
     private fun install(sdk: Int, pem: String, name: String): Pair<Boolean, String> {
+        // Refuse if a module (e.g. a Magisk cert module) already mounts over one of the store folders: our
+        // removal only unwinds layers we added, so tearing down a pre-existing mount would be wrong.
+        val scan = su(foreignScan())
+        if (scan.first && foreignMountPresent(scan.second))
+            return false to "Another app or module already mounts certificates over the system store. Remove it and reboot first, so this app doesn’t tear down a mount it didn’t make."
         if (sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return su(installPre14(pem, name))
         val build = su(buildOverlay(pem, name))
         if (!build.first) { su(cleanupTmp()); return false to build.second }
@@ -226,9 +252,13 @@ object Root {
     /** Keep unmounting while any mount is left and we haven't hit the bound. */
     fun keepUnmounting(remaining: Int, attempts: Int, max: Int = MAX_PASSES): Boolean = remaining > 0 && attempts < max
 
-    /** The overlay is safe to mount only if it carries across all the existing system CAs (plus ours). If the copy
-     *  brought fewer than were there, mounting it would hide the phone's real trust store, so refuse. */
-    fun overlayHasAllCas(existing: Int, overlay: Int): Boolean = existing > 0 && overlay >= existing
+    /** The overlay build adds exactly one file, our certificate. So it is safe to mount only when it holds every
+     *  existing system CA plus ours and nothing went missing: AFTER must be exactly BEFORE + 1. Merely AFTER >=
+     *  BEFORE would pass a store that dropped a real CA and gained ours, hiding the loss. */
+    fun overlayHasAllCas(existing: Int, overlay: Int): Boolean = existing > 0 && overlay == existing + 1
+
+    /** A foreign certificate mount is already present on one of the store folders (not one we made). */
+    fun foreignMountPresent(scan: String): Boolean = num(scan, "FOREIGN") > 0
 
     // ---- pure path logic ----
 
@@ -299,6 +329,15 @@ object Root {
     """.trimIndent()
 
     fun cleanupTmp() = "rm -rf /data/local/tmp/bc-cacerts"
+
+    /** Counts how many of the two store folders already carry a mount (a foreign cert module binds over them the
+     *  same way we would). Run before installing; a non-zero count means refuse. */
+    fun foreignScan() = """
+        N=0
+        if mount 2>/dev/null | grep -q ' $SYSTEM '; then N=${'$'}((N+1)); fi
+        if mount 2>/dev/null | grep -q ' $APEX '; then N=${'$'}((N+1)); fi
+        echo "FOREIGN=${'$'}N"
+    """.trimIndent()
 
     /** 14+ removal, one pass: unbind the overlay in every namespace and drop one tmpfs layer, then count what's left. */
     fun unmountPass() = """

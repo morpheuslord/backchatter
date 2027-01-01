@@ -91,19 +91,59 @@ class RootStoreTest {
 
     // ---- fault 2: CA-count comparison before mounting ----
 
-    @Test fun mountsOnlyWhenAllExistingCasCameAcross() {
-        // 140 system CAs there, overlay has 141 (theirs plus ours): safe.
+    @Test fun mountsOnlyWhenExactlyOurCertWasAdded() {
+        // 140 system CAs there, overlay has 141 (all theirs plus ours, nothing lost): safe.
         assertTrue(Root.overlayHasAllCas(existing = 140, overlay = 141))
-        // Same count is fine too (our name collided with an existing file).
-        assertTrue(Root.overlayHasAllCas(existing = 140, overlay = 140))
     }
 
-    @Test fun refusesToMountWhenTheCopyFellShort() {
+    @Test fun refusesWhenTheCopyFellShort() {
         // The copy failed and the overlay holds only our certificate: would break all other TLS.
         assertFalse(Root.overlayHasAllCas(existing = 140, overlay = 1))
         // Couldn't even count the existing store (-1): refuse.
         assertFalse(Root.overlayHasAllCas(existing = -1, overlay = 5))
         assertFalse(Root.overlayHasAllCas(existing = 0, overlay = 1))
+    }
+
+    @Test fun refusesWhenAStoreCaWasDroppedButOursWasAdded() {
+        // Lost one real CA (140 -> 139) and gained ours: AFTER == BEFORE, which must no longer pass.
+        assertFalse(Root.overlayHasAllCas(existing = 140, overlay = 140))
+        // More than one extra is also wrong: something unexpected is in the overlay.
+        assertFalse(Root.overlayHasAllCas(existing = 140, overlay = 142))
+    }
+
+    // ---- foreign-mount-present decision (refuse when a module already mounts the store) ----
+
+    @Test fun refusesWhenAForeignMountIsPresent() {
+        assertTrue(Root.foreignMountPresent("FOREIGN=1"))
+        assertTrue(Root.foreignMountPresent("FOREIGN=2"))
+    }
+
+    @Test fun proceedsWhenNoForeignMount() {
+        assertFalse(Root.foreignMountPresent("FOREIGN=0"))
+        assertFalse(Root.foreignMountPresent("garbage")) // unreadable output: num() -> -1, not present
+    }
+
+    @Test fun foreignScanLooksAtBothStoreFolders() {
+        val s = Root.foreignScan()
+        assertTrue(s.contains(" /system/etc/security/cacerts "))
+        assertTrue(s.contains(" /apex/com.android.conscrypt/cacerts "))
+        assertTrue(s.contains("FOREIGN="))
+    }
+
+    // ---- resume-skip-when-live decision ----
+
+    @Test fun resumeSkipsCleanupWhenASessionIsLive() {
+        val saved = "{\"pkg\":\"com.example\",\"until\":123,\"name\":\"deadbeef.0\",\"sdk\":34}"
+        // A session live in this process owns the saved record: don't clean it up.
+        assertNull(Root.resumeLeftover(live = true, saved = saved))
+    }
+
+    @Test fun resumeCleansUpLeftoverFromAKilledProcess() {
+        val saved = "{\"pkg\":\"com.example\",\"until\":123,\"name\":\"deadbeef.0\",\"sdk\":34}"
+        val s = Root.resumeLeftover(live = false, saved = saved)!!
+        assertEquals("deadbeef.0", s.name)
+        // Nothing saved and nothing live: nothing to do.
+        assertNull(Root.resumeLeftover(live = false, saved = null))
     }
 
     // ---- fault 3: leftover-session-cleanup-at-start decision ----
