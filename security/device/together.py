@@ -134,15 +134,16 @@ SAYS = {"before": "before the server was linked", "home": "over the home address
         "down": "while the server was off", "reopened": "while it was off and after the app was stopped and opened again", "after": "after the server came back", "live": "during a live recording"}
 
 
-def packets(owner: Owner, began: float) -> dict[str, tuple[int, int]]:
-    """From the pcap that the owner can download: for each phase how many connections hold the request, and how many of these the whole answer."""
+def packets(owner: Owner, began: float) -> dict[str, tuple[int, int, int]]:
+    """From the pcap that the owner can download: for each phase how many connections hold the request, how many of these the
+    whole answer, and how many the packet that opened them."""
     owner.prove()
     iso = lambda x: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(x))  # noqa: E731
     r = owner.ask("GET", f"/api/packets/pcap?since={iso(began)}&until={iso(time.time() + 60)}&keys=false")
     if r.status_code != 200:
         print(f"      no packets yet: {r.status_code} {r.text[:200]}", flush=True)
         return {}
-    data, at, asked, seen = r.content, 24, {}, {}
+    data, at, asked, seen, opened = r.content, 24, {}, {}, set()
     while at + 16 <= len(data):
         size = struct.unpack_from("<I", data, at + 8)[0]
         p = data[at + 16:at + 16 + size]
@@ -155,14 +156,17 @@ def packets(owner: Owner, began: float) -> dict[str, tuple[int, int]]:
         if dst == PORT:
             if p[head + 13] & 2:  # a new connection, maybe on a port that was used before
                 seen[src] = {}
+                opened.add(src)
             if m := re.match(rb"GET /(\w+) ", load):
-                asked[(src, seq)] = (m[1].decode(), seen.setdefault(src, {}))
+                if (src, seq) not in asked:
+                    asked[(src, seq)] = (m[1].decode(), seen.setdefault(src, {}), src in opened)
+                    opened.discard(src)
         elif src == PORT and load:
             seen.setdefault(dst, {})[seq] = len(load)
     out = {}
-    for phase, parts in asked.values():
-        n, whole = out.get(phase, (0, 0))
-        out[phase] = (n + 1, whole + (sum(parts.values()) > SIZE))
+    for phase, parts, first in asked.values():
+        n, whole, begun = out.get(phase, (0, 0, 0))
+        out[phase] = (n + 1, whole + (sum(parts.values()) > SIZE), begun + first)
     return out
 
 
@@ -171,14 +175,17 @@ def all_packets(owner: Owner, began: float, phases: tuple, s: int) -> None:
     end = time.time() + s
     while time.time() < end:
         got = packets(owner, began)
-        if all(got.get(p) == (hits[p], hits[p]) for p in phases):
+        if all(got.get(p, ())[:2] == (hits[p], hits[p]) for p in phases):
             break
         time.sleep(15)
     for p in phases:
-        check(f"Every packet of the connections made {SAYS[p]} is on the server", hits[p] > 0 and got.get(p) == (hits[p], hits[p]), f"made {hits[p]}, with their request and their whole answer: {got.get(p)}")
+        n, whole, begun = got.get(p, (0, 0, 0))
+        print(f"      {p}: of {hits[p]} connections, {n} have the packet with their request on the server, {whole} their whole answer, {begun} their first packet", flush=True)
+        check(f"The packets of the connections made {SAYS[p]} are on the server", hits[p] > 0 and (n, whole) == (hits[p], hits[p]), f"made {hits[p]}, with their request {n}, with their whole answer {whole}")
+        check(f"  from the very first one ({p})", hits[p] > 0 and begun == hits[p], f"made {hits[p]}, with the packet that opens a connection {begun}")
 
 
-def why_no_packets() -> None:
+def about_packets() -> None:
     """What the app says about its waiting packets, what it asked the server for, and how often the server said what."""
     server_page()
     sh("input swipe 540 1700 540 900 300")
@@ -272,7 +279,13 @@ def link(owner: Owner, ca: Path) -> str | None:
     owner.ask("PATCH", f"/api/devices/{d['id']}", {"confirm": True}).raise_for_status()
     t.press("They’re the same", lambda: "You can change this at any time." in words(), 8)
     check("The app goes on once both sides agree", "You can change this at any time." in words(), words())
-    check("The link is on", t.press("Send the first copy", lambda: "On the server" in words(), 12), words())
+    check("The link is on", t.press("Send the first copy", lambda: "On the server" in words() or "Send whole packets?" in words(), 12), words())
+    asks = wait(lambda: "Send whole packets?" in words(), 20)
+    check("The app asks before whole packets go to the server", asks and not sql("SELECT 1 FROM packet_runs LIMIT 1"), words())
+    t.press("Send them", lambda: "On. Goes to your server" in words() or "Waiting for your go-ahead" not in words() and "Send whole packets?" not in words(), 5)
+    sh("input swipe 540 1700 540 900 300")
+    time.sleep(1)
+    check("  and then sends them", "On. Goes to your server" in words(), words())
     return d["id"]
 
 
@@ -362,14 +375,13 @@ def run(ca: Path) -> None:
     check("The phone's apps are on the server", any(a["pkg"] == t.PROBE and a["name"] == "Probe" for a in owner.get("/api/apps")), json.dumps(owner.get("/api/apps"))[:400])
 
     # Everything works. The home address comes first.
-    time.sleep(8)  # the app looks every 5 seconds whether it should keep packets
+    time.sleep(10)  # the app looks every 5 seconds whether it should keep packets
     began, since = time.time(), sql("SELECT now()")
     visit("home", 20)
     arrive(owner, "home", 150)
     check("  and came over the home address", set(routes(since)) == {"lan"}, str(routes(since)))
     all_packets(owner, began, ("home",), 60)
-    if not sql("SELECT 1 FROM packet_runs LIMIT 1"):
-        why_no_packets()
+    about_packets()
 
     # The home address is gone, the domain is not.
     compose("stop", "caddy")
@@ -416,7 +428,7 @@ def run(ca: Path) -> None:
     runs = sql("SELECT got FROM packet_runs").splitlines()
     print(f"      packet messages of each run: {runs}, dropped by the phone: {sql('SELECT coalesce(sum(lost),0) FROM packet_gaps')}", flush=True)
     check("No message of the packets is missing between two others", bool(runs) and all(re.fullmatch(r"\{\[1,\d+\)\}", x) for x in runs), str(runs))
-    check("The phone dropped no packet", sql("SELECT coalesce(sum(lost),0) FROM packet_gaps") == "0")
+    check("The phone dropped no packet", runs and sql("SELECT coalesce(sum(lost),0) FROM packet_gaps") == "0")
     left = sql(f"SELECT r.host, count(*) FROM records r WHERE r.kind='flow' AND r.app='{t.PROBE}' AND r.host<>'before.shop.test' AND NOT EXISTS (SELECT 1 FROM packet_flows f WHERE f.record=r.id) GROUP BY 1")
     check("Each connection opens with its own packets", not left, left)
     server_page()
