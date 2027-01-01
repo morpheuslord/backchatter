@@ -19,7 +19,7 @@ OUT = Path(sys.argv[1])
 SITE = "example.com"
 MARK = "probe-7f3a91"  # travels in the test traffic, and must not turn up in Android's log or readable on disk
 done, failed, taps = [], [], []
-boxes = {}  # from the middle of a text to its left and right edge
+boxes = {}  # from the middle of a text to its edges: left, top, right, bottom
 
 
 def adb(*a: str, t: int = 60) -> str:
@@ -55,7 +55,7 @@ def screen() -> list[tuple[str, int, int]]:
                 if words and b:
                     x1, y1, x2, y2 = map(int, b.groups())
                     spot = ((x1 + x2) // 2, (y1 + y2) // 2)
-                    boxes[spot] = (x1, x2)
+                    boxes[spot] = (x1, y1, x2, y2)
                     out.append((words, *spot))
             return out
         time.sleep(1)
@@ -80,18 +80,20 @@ def tap(what: str, tries: int = 8) -> bool:
     return False
 
 
-def press(what: str, worked, s: int = 8) -> bool:
-    """Taps a button until it worked. Its text can be reported as wide as the screen while the button itself is small, so
-    after the middle it tries near the left and the right edge."""
-    for _ in range(6):
-        spot = next(((x, y) for w, x, y in screen() if w == what), None)
+def press(what: str, worked, s: int = 3) -> bool:
+    """Taps a button until it worked. Android may be told one text for a whole row, with the button somewhere in it, so
+    this tries the middle first and then places along the row, from the bottom up."""
+    for _ in range(4):
+        spot = next(((x, y) for w, x, y in screen() if what in w.split("\n")), None)
         if spot:
-            x1, x2 = boxes[spot]
-            for x in (spot[0], min(x1 + 90, spot[0]), max(x2 - 90, spot[0])):
-                sh(f"input tap {x} {spot[1]}")
-                taps.append(f"{what} at {(x, spot[1])}")
-                if wait(worked, s):
-                    return True
+            x1, y1, x2, y2 = boxes[spot]
+            ys = [spot[1]] + [y for y in range(y2 - 50, y1, -55) if abs(y - spot[1]) > 20]
+            for y in ys[:12]:
+                for x in dict.fromkeys((spot[0], min(x1 + 90, spot[0]), min(x1 + 210, spot[0]), max(x2 - 90, spot[0]))):
+                    sh(f"input tap {x} {y}")
+                    taps.append(f"{what} at {(x, y)}")
+                    if wait(worked, s):
+                        return True
             return False
         time.sleep(1)
     return False
@@ -241,6 +243,19 @@ def unlocked() -> None:
     time.sleep(8)
 
 
+def home(tabs: list) -> None:
+    """Goes back until the tabs are there again."""
+    for _ in range(6):
+        if "mCurrentFocus" in (now := sh("dumpsys window | grep mCurrentFocus")) and APP not in now:
+            sh(f"am start -n {APP}/.MainActivity")
+            time.sleep(2)
+        w = screen()
+        if sum(1 for t, _, y in w if y > 2100 and t.startswith(("Home", "Apps", "Traffic", "Tools"))) >= 4:
+            return
+        sh("input keyevent 4")
+        time.sleep(1)
+
+
 def soak(minutes: int = 20) -> None:
     """Long use: it records, scans and watches a busy app while the tabs are changed. A tab that no longer changes the picture is a freeze."""
     unlocked()
@@ -258,8 +273,9 @@ def soak(minutes: int = 20) -> None:
         time.sleep(1)
     sh(f"input tap {tabs[0][0]} {tabs[0][1]}")
     time.sleep(2)
-    going = find("Record") and find("New capture") and find("Start recording")
-    time.sleep(3)
+    going = find("Record") and tap("New capture", 3) and tap("Start recording", 3)
+    time.sleep(4)
+    going = going and "Watching connections" not in (note := sh("dumpsys notification --noredact | grep -m3 -i 'android.title.*ecording'")) and "ecording" in note
     print(f"      recording: {bool(going)}", flush=True)
     shot("6-recording")
     end, stuck, round_ = time.time() + minutes * 60, 0, 0
@@ -267,7 +283,7 @@ def soak(minutes: int = 20) -> None:
         probe("https://example.com/", 40)
         # Most of the time is spent on the live recording, as an owner would.
         time.sleep(25)
-        sh("input keyevent 4; input keyevent 4")
+        home(tabs)
         seen = []
         for x, y in tabs:
             sh(f"input tap {x} {y}")
@@ -338,6 +354,37 @@ def tour() -> None:
     sh(f"am force-stop {APP}")
     sh(f"am start -W -n {APP}/.MainActivity")
     time.sleep(6)
+
+
+def release() -> int:
+    """The build that people get, where unused code is taken out: does it open, watch, and open again?"""
+    OUT.mkdir(parents=True, exist_ok=True)
+    adb("logcat", "-c")
+    sh(f"appops set {APP} ACTIVATE_VPN allow; appops set {APP} GET_USAGE_STATS allow; pm grant {APP} android.permission.POST_NOTIFICATIONS")
+    sh(f"am start -W -n {APP}/.MainActivity", t=120)
+    time.sleep(8)
+    shot("0-release")
+    w = words()
+    check("The release build opens", "See which apps use the internet" in w, w + crashes())
+    press("Turn on", watching)
+    check("The release build watches", watching(), words())
+    tap("Start", 2) or tap("Skip all", 2)
+    for t in ("Apps", "Traffic", "Tools", "Home"):
+        check(f"The release build opens {t}", tap(t) and bool(pid()), words())
+    for tool in ("Wi-Fi", "Cell towers", "Satellites"):
+        tap("Tools", 2)
+        sh("input swipe 540 700 540 2000 100; input swipe 540 700 540 2000 100")
+        check(f"The release build scans {tool}", find(tool) and tap("Start", 3) and bool(pid()), words())
+        time.sleep(6)
+        shot(f"0-release-{tool.split()[0].lower()}")
+        sh("input keyevent 4")
+        time.sleep(1)
+    sh(f"am force-stop {APP}")
+    sh(f"am start -W -n {APP}/.MainActivity", t=120)
+    time.sleep(6)
+    check("The release build opens again", bool(pid()) and "Home" in words(), words())
+    check("The release build doesn't crash", not crashes(), crashes())
+    return bool(failed)
 
 
 def main() -> int:
@@ -453,4 +500,4 @@ def wait(good, s: int = 15) -> bool:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(release() if "release" in sys.argv[2:] else main())
