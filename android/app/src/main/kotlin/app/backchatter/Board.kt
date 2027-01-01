@@ -268,7 +268,7 @@ object Board {
     }
 
     // ---- captures on the phone ----
-    private fun folder(c: Context) = File(c.filesDir, "captures").apply { mkdirs() }
+    fun folder(c: Context) = File(c.filesDir, "captures").apply { mkdirs() }
     private fun file(c: Context, name: String): File = files(c).firstOrNull { it["name"] == name }?.let { File(folder(c), name) } ?: throw Cant("That capture is gone")
 
     private fun files(c: Context): List<Map<String, Any?>> {

@@ -6,6 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.net.Network
 import android.os.BatteryManager
 import org.json.JSONException
 import org.json.JSONObject
@@ -43,7 +44,7 @@ object Sender {
     }
 
     fun wake(c: Context) { val a = c.applicationContext; pool.execute { runCatching { pass(a, Store.of(a)) } } }
-    fun now(c: Context, store: Store) { Link.prefs(c).edit().putLong("next", 0).apply(); busy = true; pool.execute { runCatching { pass(c, store) } } }
+    fun now(c: Context, store: Store) { Link.prefs(c).edit().putLong("next", 0).remove("away").apply(); busy = true; pool.execute { runCatching { pass(c, store) } } }
     fun after(work: () -> Unit) { pool.execute(work) }
     fun stop() { run++; synchronized(log) { log.clear() }; idle = null }
 
@@ -73,16 +74,17 @@ object Sender {
             if (Link.stage(c) == Link.WAITING) Link.check(c)
             if (!active(c)) return
             idle = null
+            val q = Link.queue(store)
+            lost(c, prune(c, q))
             if (Link.option(c, "charging") && !c.getSystemService(BatteryManager::class.java).isCharging) { idle = "charging"; return }
             val network = Net.pick(c, !Link.option(c, "wifi")) ?: run { idle = if (Link.option(c, "wifi")) "wifi" else "offline"; return }
-            val q = Link.queue(store)
             lost(c, q.trim())
             if (q.count() == 0) return
             busy = true; tell(true)
             val peer = Link.peer(c, network) ?: return
             val a = around(c)
             var most = 1000
-            while (mine == run && !(recording && Link.option(c, "live"))) {
+            fun records() { while (mine == run && !(recording && Link.option(c, "live"))) {
                 val all = maker(c, q, a).next(most, 3 shl 20, false)
                 if (all.isEmpty()) break
                 val refs = ready(c, q, all)
@@ -101,9 +103,51 @@ object Sender {
                     if (e.status != 400 && e.status != 413) throw e
                     if (refs.size == 1) q.settle(refs, lines.associate { it.first to (if (e.status == 413) "It is too large" else "The server couldn’t read it") }) else most = maxOf(1, minOf(most, refs.size) / 4)
                 }
-            }
+            } }
+            records()
+            if (mine == run) files(c, q, peer, a, network, mine, ::records)
+            if (mine != run) return
             p.edit().putInt("fails", 0).putLong("next", 0).remove("trouble").apply()
         } catch (e: Exception) { if (mine == run) failed(c, e) } finally { busy = false; lock.unlock(); tell(true) }
+    }
+
+    private fun there(c: Context, x: Clip) = x.capture?.let { Tape.kept(c, it) } ?: x.file?.let { File(Board.folder(c), it).isFile } ?: false
+
+    /** Lets go of recordings that were deleted here. */
+    fun prune(c: Context, q: Queue): Int = q.clips().filterNot { there(c, it) }.onEach(q::drop).size
+
+    /** Recordings go after the records, and new records go in between their parts. */
+    private fun files(c: Context, q: Queue, peer: Peer, a: Around, network: Network, mine: Int, records: () -> Unit) {
+        val p = Link.prefs(c); val here = network.networkHandle
+        val dir = File(c.cacheDir, "link")
+        for (x in q.clips()) {
+            // Each refusal costs a part, so on the same network it's only tried once an hour.
+            if (p.getLong("away", 0) == here && System.currentTimeMillis() - p.getLong("awayAt", 0) in 0..3_600_000) { idle = "lab"; return }
+            val go = { mine == run && !(recording && Link.option(c, "live")) && Net.pick(c, !Link.option(c, "wifi")) == network }
+            if (!go()) return
+            try {
+                dir.deleteRecursively(); dir.mkdirs()
+                val f = if (x.capture == null) File(Board.folder(c), x.file ?: throw Gone()) else File(dir, "packets").also { to ->
+                    try { Tape.join(c, x.capture, to) } catch (_: IOException) { if (!there(c, x)) throw Gone(); throw Cant("There isn’t enough free space to prepare a packet file") }
+                    if (to.length() <= 24) throw Gone()
+                }
+                val sha = Files.send(peer, f, go, { there(c, x) && q.holds(x) }) { n -> if (mine == run) { stored(c, emptyList(), n); records() } } ?: return
+                val ref = maker(c, q, a).clip(x, sha) ?: throw Gone()
+                val (text, size) = peer.batch(ref.lines.map { it.second })
+                if (mine != run) return
+                q.settle(listOf(ref), receipts(text))
+                if (q.holds(x)) throw IOException("The server’s answer can’t be read")
+                stored(c, listOf(ref), size)
+            } catch (_: Gone) {
+                if (mine != run) return
+                if (q.holds(x)) { q.drop(x); lost(c, 1) }
+            } catch (e: Turned) {
+                if (mine != run) return
+                if (e.status == 403) { p.edit().putLong("away", here).putLong("awayAt", System.currentTimeMillis()).apply(); idle = "lab"; return }
+                val why = when { e.status == 413 -> "It is too large"; e.status == 422 -> "It arrived damaged twice"; e.status == 400 -> "The server couldn’t read it"; e.status == 409 && "size" in e.why -> "The server has part of another file under its name"; else -> throw e }
+                q.settle(listOf(Ref(x.id, x.group, x.token, listOf(x.id to ""))), mapOf(x.id to why))
+            } finally { dir.deleteRecursively() }
+        }
     }
 
     private fun ready(c: Context, q: Queue, all: List<Ref>): List<Ref> {
@@ -149,7 +193,7 @@ object Sender {
         val t = System.currentTimeMillis()
         val minute = LongArray(60)
         log.forEach { val s = ((t - it.at) / 1000).toInt(); if (s in 0..59) minute[59 - s] += it.bytes.toLong() }
-        mapOf("busy" to busy, "line" to line, "idle" to idle, "minute" to minute, "log" to log.take(5).map { mapOf("at" to it.at, "n" to it.n, "bytes" to it.bytes, "kinds" to it.kinds) })
+        mapOf("busy" to busy, "line" to line, "idle" to idle, "minute" to minute, "log" to log.filter { it.n > 0 }.take(5).map { mapOf("at" to it.at, "n" to it.n, "bytes" to it.bytes, "kinds" to it.kinds) })
     }
 
     // ---- the live copy ----

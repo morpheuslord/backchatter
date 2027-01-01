@@ -38,7 +38,7 @@ class QueueTest {
         db.put("app", "pkg" to "com.example.a", "label" to "A", "version" to "2", "signer" to "AA", "installer" to null, "system" to 0, "seen" to t0, "removed" to 0)
         db.put("change", "pkg" to "com.example.a", "at" to t0 + 500, "kind" to "version", "was" to "1", "now" to "2")
         db.put("server", "pkg" to "com.example.a", "host" to "x.tracker.io", "first" to t0, "last" to t0, "n" to 1, "up" to 1, "down" to 1)
-        db.put("capture", "id" to t0, "name" to "Night", "start" to t0, "ended" to t0 + 60_000, "pkgs" to "[\"com.example.a\"]", "minutes" to 1, "how" to "stopped", "steps" to "[{\"k\":\"open\",\"a\":\"com.example.a\",\"n\":30},{\"k\":\"lock\",\"n\":120},{\"k\":\"mark\",\"a\":\"Paid\"}]")
+        db.put("capture", "id" to t0, "name" to "Night", "start" to t0, "ended" to t0 + 60_000, "pkgs" to "[\"com.example.a\"]", "minutes" to 1, "how" to "stopped", "packets" to 1, "steps" to "[{\"k\":\"open\",\"a\":\"com.example.a\",\"n\":30},{\"k\":\"lock\",\"n\":120},{\"k\":\"mark\",\"a\":\"Paid\"}]")
         db.put("mark", "capture" to t0, "at" to t0 + 5000, "label" to "Mine"); db.put("mark", "capture" to t0, "at" to t0 + 9000, "label" to "Paid")
         db.put("gap", "capture" to t0, "at" to t0 + 20_000, "until" to t0 + 25_000, "why" to "No network")
         db.put("usage", "capture" to t0, "at" to t0 + 1000, "pkg" to "com.example.a", "what" to "open"); db.put("usage", "capture" to t0, "at" to t0 + 8000, "pkg" to "", "what" to "off")
@@ -54,7 +54,7 @@ class QueueTest {
         db.put("run", "id" to 1, "tool" to "sat", "at" to t0, "state" to "ok", "result" to "No spoofing", "data" to "{\"sats\":[{\"sys\":\"GPS\",\"id\":7,\"az\":10.5,\"el\":40,\"db\":33.1,\"used\":true},{\"sys\":\"NavIC\",\"id\":2,\"db\":30}],\"lat\":12.9,\"lon\":77.5,\"accuracy\":4.2}")
         db.put("run", "id" to 2, "tool" to "ble", "at" to t0, "state" to "ok", "result" to "3 near", "data" to "{}")
         db.put("run", "id" to 3, "tool" to "posture", "at" to t0, "state" to "ok", "result" to "Nothing to fix", "data" to "{\"checks\":[]}")
-        db.put("run", "id" to 4, "tool" to "aux", "at" to t0, "state" to "ok", "result" to "Done", "data" to "{}")
+        db.put("run", "id" to 4, "tool" to "aux", "at" to t0, "state" to "ok", "result" to "Done", "data" to "{\"op\":\"wifi.capture\",\"name\":\"\",\"ms\":9000,\"file\":\"a.pcap\",\"frames\":3,\"args\":{\"channel\":6}}")
         db.put("finding", "key" to "cell:404-45-7-99", "tool" to "cell", "first" to t0, "last" to t0, "state" to "stop", "title" to "Tower 99 looks odd", "detail" to "d", "advice" to "a")
         db.put("finding", "key" to "ble:1", "tool" to "ble", "first" to t0, "last" to t0, "state" to "stop", "title" to "Tag", "detail" to "d", "advice" to "a")
         db.put("tag", "id" to "0193f0c2-0000-7000-8000-000000000009", "name" to "Door", "type" to "url", "ndef" to byteArrayOf(1, 2), "made" to t0, "changed" to t0, "rev" to 3, "lock" to 0, "written" to 1)
@@ -92,6 +92,33 @@ class QueueTest {
         assertEquals(1000, JSONObject(maker(round = true).next(1000, 1_000_000, false).first { it.id.startsWith("cell") }.lines[0].second).getJSONObject("place").getInt("rounded_m"))
     }
 
+    @Test fun `recordings wait beside the records, and only finished ones`() {
+        q.enable("radio"); q.enable("packets")
+        db.put("capture", "id" to 9, "start" to t0, "ended" to 0, "packets" to 1); db.put("capture", "id" to 8, "start" to t0, "ended" to t0 + 1)
+        db.put("run", "id" to 7, "tool" to "aux", "at" to t0, "state" to "ok", "result" to "x", "data" to "{\"op\":\"wifi.survey\",\"found\":[{\"name\":\"\\\"file\\\":\\\"x\"}]}")
+        fill()
+        assertTrue("not in a batch", next().isEmpty())
+        assertEquals(listOf("file:4", "tape:$t0"), q.clips().map { it.id }.sorted())
+        db.run("UPDATE capture SET ended = ? WHERE id = 9", t0 + 5); assertEquals(3, q.clips().size)
+        val (file, tape) = q.clips().sortedBy { it.id }.let { l -> l[0] to l.first { it.capture == t0 } }
+        assertEquals("a.pcap", file.file)
+        val r = JSONObject(maker().clip(file, "ab")!!.lines.single().second)
+        r.getJSONObject("body").let { assertEquals("Wi-Fi, channel 6", it.getString("name")); assertEquals("pcap", it.getString("format")); assertEquals(6, it.getInt("channel")); assertEquals(3, it.getInt("frames")) }
+        assertEquals("[\"sha256:ab\"]", r.getJSONArray("files").toString()); assertEquals(t0 - 9000, r.getLong("at"))
+        assertEquals(Queue.session(t0, "salt"), JSONObject(maker().clip(tape, "ab")!!.lines.single().second).getString("session"))
+        q.settle(listOf(maker().clip(file, "ab")!!), mapOf(r.getString("id") to null)); assertFalse(q.holds(file))
+        q.settle(listOf(maker().clip(tape, "ab")!!).map { Ref(it.id, it.group, it.token, listOf(it.id to "")) }, mapOf(tape.id to "No")); assertEquals("packets", q.refused().single()["group"])
+        q.again(); assertFalse(q.holds(tape)); assertEquals(2, q.clips().size)
+        db.run("DELETE FROM capture"); assertTrue(q.clips().all { it.file == null && it.capture == null })
+        q.disable("packets"); assertEquals(0, q.count())
+    }
+
+    @Test fun `a file name can't lead out of its folder`() {
+        q.enable("radio")
+        for ((i, n) in listOf("../x", "/etc/hosts", "..").withIndex()) db.put("run", "id" to i, "tool" to "aux", "at" to t0, "data" to JSONObject().put("file", n).toString())
+        assertTrue(q.clips().all { it.file == null })
+    }
+
     @Test fun `contents are sealed, without passwords or addresses`() {
         fill(); q.enable("raw")
         val r = recs().single()
@@ -117,6 +144,7 @@ class QueueTest {
     @Test fun `one capture goes as a whole, even with its switches off`() {
         fill(); q.capture(t0, false, "Anything odd?")
         val l = recs()
+        assertEquals("with its packets", listOf("tape:$t0"), q.clips().map { it.id })
         assertEquals(setOf("session", "app.use", "flow"), l.map { it.getString("kind") }.toSet())
         l.first { it.getString("kind") == "session" }.getJSONObject("body").let { assertTrue(it.getBoolean("analyse")); assertEquals("Anything odd?", it.getString("intent")) }
     }
@@ -154,6 +182,19 @@ class QueueTest {
         assertEquals(r.toString(), lines.size, r.getInt("stored"))
         assertEquals("received", JSONArray(p.ask("sessions")).getJSONObject(0).getString("state"))
         assertEquals("Door", JSONArray(p.ask("tags")).getJSONObject(0).getString("name"))
+        // A recording of two parts, of which the first try only gets one across.
+        val rec = java.io.File.createTempFile("bcrec", ".pcap")
+        try {
+            app.backchatter.engine.Pcap(105).use { c -> c.open(rec); val b = ByteArray(1500).also(java.util.Random(1)::nextBytes); b[0] = 8; for (i in 0 until 6000) c.packet(b, b.size, (t0 + i) * 1000) }
+            var n = 0
+            assertNull(Files.send(p, rec, { n == 0 }, { true }) { n++ })
+            val size = rec.length(); assertEquals(listOf(0), p.file(Files.name(rec), ((size + Files.PART - 1) / Files.PART).toInt()))
+            val sha = Files.send(p, rec, { true }, { true }) { n++ }!!
+            assertEquals(2, n); assertTrue(p.file(sha, 2).isEmpty())
+            val x = m.clip(q.clips().first { it.file != null }, sha)!!
+            assertEquals(1, JSONObject(p.batch(x.lines.map { it.second }).first).getInt("stored"))
+            java.io.File(f.path + ".sha").writeText("$sha $size")
+        } finally { rec.delete() }
         // A browser that waits to sign in, whose screen shows the second number.
         JSONArray(p.ask("approvals")).let { a -> if (a.length() > 0) a.getJSONObject(0).let { x -> assertEquals("approved", JSONObject(p.approve(x.getString("id"), x.getJSONArray("numbers").getInt(1))).getString("state")) } }
         flow(50, t0 + 9)
