@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'bands.dart';
 import 'board.dart';
 import 'console.dart';
 import 'live.dart';
@@ -24,7 +25,7 @@ String labWord(String id) => toolOf(id).tells;
 
 /// Tools with a page of their own. The others open on [RunPage].
 Widget? pageOf(Tool t) => switch (t.id) {
-  'nfc' => const NfcPage(), 'aux' => const BoardPage(), 'usb' => const UsbPage(), 'shell' => const ShellPage(),
+  'nfc' => const NfcPage(), 'rfid' => const BandsPage(), 'aux' => const BoardPage(), 'usb' => const UsbPage(), 'shell' => const ShellPage(),
   'honey' => const HoneyPage(), 'files' => const FilesPage(), 'link' => const LinkPage(), 'notif' => const NoticesPage(),
   'inspect' => const InspectPage(), 'quarantine' => const QuarantinePage(), 'console' => const ConsolePage(),
   _ => null,

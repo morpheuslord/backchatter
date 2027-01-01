@@ -4,6 +4,7 @@ import 'apps.dart';
 import 'captures.dart';
 import 'home.dart';
 import 'intercept.dart';
+import 'nfc.dart';
 import 'phone.dart';
 import 'tool_screens.dart';
 import 'tools.dart';
@@ -114,13 +115,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void pick(int i) => setState(() { on = i; seen.add(i); });
 
   @override
-  void initState() { super.initState(); now = this; WidgetsBinding.instance.addObserver(this); Phone.it.about('shared').addListener(shared); Phone.it.addListener(opened); shared(); Kit.it.load(); }
-  /// A link shared from another app opens the link page, once the owner has unlocked Backchatter.
-  void shared() async { final s = Phone.it.locked ? null : await Phone.ask<String>('shared'); if (s != null && mounted) context.go(LinkPage(text: s)); }
+  void initState() { super.initState(); now = this; WidgetsBinding.instance.addObserver(this); Phone.it.about('shared').addListener(shared); Phone.it.about('came').addListener(shared); Phone.it.addListener(opened); shared(); Kit.it.load(); }
+  /// A link shared from another app opens the link page, once the owner has unlocked Backchatter. So does a tag that was read while the app was closed.
+  void shared() async {
+    if (Phone.it.locked) return;
+    final s = await Phone.ask<String>('shared'); if (s != null && mounted) context.go(LinkPage(text: s));
+    final tag = await Phone.ask<Object>('nfc.came'); if (tag != null && mounted) context.go(NfcPage(came: tag));
+  }
   bool locked = Phone.it.locked;
   void opened() { if (locked && !Phone.it.locked) { shared(); Kit.it.load(); } locked = Phone.it.locked; }
   @override
-  void dispose() { now = null; Phone.it.about('shared').removeListener(shared); Phone.it.removeListener(opened); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  void dispose() { now = null; Phone.it.about('shared').removeListener(shared); Phone.it.about('came').removeListener(shared); Phone.it.removeListener(opened); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.wake(); }
 

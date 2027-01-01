@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'bands.dart';
 import 'phone.dart';
 import 'ui.dart';
 import 'words.dart';
@@ -107,6 +108,13 @@ class Preview extends CustomPainter {
         final cw = (w - 20) / 16, rh = (h - 16) / 6;
         if (none) { for (var i = 0; i < 96; i++) { c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10 + i % 16 * cw + 1, 8 + i ~/ 16 * rh + 1, cw - 2, rh - 2), const Radius.circular(1.5)), Paint()..color = t.p2); } return; }
         for (var i = 0; i < min(96, m.length); i++) { c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10 + i % 16 * cw + 1, 8 + i ~/ 16 * rh + 1, cw - 2, rh - 2), const Radius.circular(1.5)), Paint()..color = switch (m[i]) { '2' => t.ink, '0' || '1' || '3' => t.faint, _ => t.p3 }); }
+      case 'rfid':
+        // The bands on one scale: filled ones this phone hears, the others need a device.
+        double x(double mhz) => 12 + place(mhz) * (w - 24);
+        final base = h - 24;
+        c.drawLine(Offset(12, base), Offset(w - 12, base), Paint()..color = t.p3);
+        for (final b in bands) { final tall = b.phone ? 44.0 : 24.0, r = Rect.fromLTRB(x(b.from), base - (b.id == 'cell' ? 12 : tall), max(x(b.from) + 3, x(b.to)), base); if (b.id == 'cell') { c.drawRect(r, Paint()..color = t.dim); } else if (b.phone) { c.drawRect(r, Paint()..color = t.ink); } else { c.drawRect(r, Paint()..color = t.bg); c.drawRect(r, Paint()..color = t.faint..style = PaintingStyle.stroke..strokeWidth = 1.2); } }
+        text(c, '100 kHz', Offset(12, base + 4), mono(11, c: t.dim)); text(c, '10 GHz', Offset(w - 12, base + 4), mono(11, c: t.dim), right: true);
       case 'aux': board(c, Rect.fromCenter(center: Offset(w / 2, h / 2), width: 124, height: 62), t, on);
       case 'usb':
         final x = w / 2 - 44, y = h / 2, p = Paint()..color = t.faint..style = PaintingStyle.stroke..strokeWidth = 1.5;
