@@ -32,9 +32,13 @@ interface PacketWire {
  * here; `{"have":N,"full":true}` means the server is trimming its own disk, so keep sending. Re-sending is harmless.
  */
 class Packets(private val db: Db) {
-    private val lost = HashMap<String, Int>()
+    // All touched only by the single sender thread (pump/batch/frame/confirm/trim). The drop count lives in pseq.lost
+    // in the database instead, so the capturer's dropped() and a restart don't race or forget it.
     private val frames = HashMap<Long, ByteArray>()
     private val seqLost = HashMap<Long, Int>()
+    // What each built message announced (flow id -> the announced level it reached): applied to pflow only once the
+    // message is confirmed, so a message dropped before its answer doesn't leave a flow marked announced for good.
+    private val announce = HashMap<Long, List<Pair<String, Int>>>()
 
     /** Keeps a captured packet. Never call this for Backchatter's own connections to the server. */
     fun submit(g: Grab, kept: Int = g.bytes.size) = db.transact {
@@ -45,7 +49,12 @@ class Packets(private val db: Db) {
     }
 
     /** The capturer dropped [n] packets it couldn't keep up with. They show as a gap in the next message. */
-    fun dropped(run: String, n: Int) { if (n > 0) synchronized(lost) { lost[run] = (lost[run] ?: 0) + n } }
+    fun dropped(run: String, n: Int) = addLost(run, n)
+
+    /** Records [n] more packets lost for [run] in the database, so it survives a restart and rides out to the server. */
+    private fun addLost(run: String, n: Int) {
+        if (n > 0) db.run("INSERT INTO pseq(run, seq, lost) VALUES(?, 0, ?) ON CONFLICT(run) DO UPDATE SET lost = COALESCE(lost, 0) + ?", run, n, n)
+    }
 
     /** The runs that still have packets waiting, oldest first. */
     fun runs(): List<String> = db.all("SELECT run, MIN(id) AS o FROM packet GROUP BY run ORDER BY o").map { it["run"] as String }
@@ -59,20 +68,42 @@ class Packets(private val db: Db) {
     fun trim(limit: Long): Int {
         var over = (db.all("SELECT COALESCE(SUM(kept), 0) AS n FROM packet").first()["n"] as Number).toLong() - limit
         if (over <= 0) return 0
-        var gone = 0
-        for (r in db.all("SELECT id, kept FROM packet ORDER BY id LIMIT 100000")) {
+        var gone = 0; val byRun = HashMap<String, Int>()
+        for (r in db.all("SELECT id, run, kept FROM packet ORDER BY id LIMIT 100000")) {
             if (over <= 0) break
             db.run("DELETE FROM packet WHERE id = ?", r["id"]); over -= (r["kept"] as Number).toLong(); gone++
+            (r["run"] as String).let { byRun[it] = (byRun[it] ?: 0) + 1 }
         }
+        // A trimmed packet is a dropped packet: count it as lost per run, so a whole trimmed message still shows as a
+        // gap and never vanishes silently. (Only trim knows which runs lost rows, so the count is attributed here.)
+        for ((r, n) in byRun) addLost(r, n)
         db.run("DELETE FROM pflow WHERE run NOT IN (SELECT DISTINCT run FROM packet)")
         // pseq is left in place, so message numbers keep rising even if a run's whole backlog had to be dropped.
         return gone
     }
 
-    /** Everything up to message [have] is on the server's disk, so let it go here. */
-    fun confirm(run: String, have: Int) { if (have > 0) db.run("DELETE FROM packet WHERE run = ? AND seq > 0 AND seq <= ?", run, have) }
+    /** Everything up to message [have] is on the server's disk, so let it go here, and free what held those messages. */
+    fun confirm(run: String, have: Int) {
+        if (have <= 0) return
+        db.run("DELETE FROM packet WHERE run = ? AND seq > 0 AND seq <= ?", run, have)
+        val base = run.hashCode().toLong() shl 20
+        // Now that the server has them, a flow those messages announced is really announced: advance pflow (never down).
+        val ai = announce.entries.iterator()
+        while (ai.hasNext()) {
+            val e = ai.next()
+            if (keyRun(e.key) == base && keySeq(e.key) in 1..have) {
+                for ((f, v) in e.value) db.run("UPDATE pflow SET announced = ? WHERE run = ? AND id = ? AND COALESCE(announced, 0) < ?", v, run, f, v)
+                ai.remove()
+            }
+        }
+        // Drop the built bytes and the per-message state the moment they are confirmed, so neither grows without bound.
+        frames.keys.removeAll { keyRun(it) == base && keySeq(it) in 1..have }
+        seqLost.keys.removeAll { keyRun(it) == base && keySeq(it) in 1..have }
+    }
 
     private fun key(run: String, seq: Int) = (run.hashCode().toLong() shl 20) or seq.toLong()
+    private fun keyRun(k: Long) = k and 0xFFFFFL.inv()
+    private fun keySeq(k: Long) = (k and 0xFFFFF).toInt()
 
     /** The message numbers still waiting for this run, lowest first. Already-batched ones keep their number. */
     fun waiting(run: String): List<Int> = db.all("SELECT DISTINCT seq FROM packet WHERE run = ? AND seq > 0 ORDER BY seq", run).map { (it["seq"] as Number).toInt() }
@@ -89,25 +120,40 @@ class Packets(private val db: Db) {
             take += r["id"] as Long; size += k
         }
         val seq = ((db.all("SELECT seq FROM pseq WHERE run = ?", run).firstOrNull()?.get("seq") as Number?)?.toInt() ?: 0) + 1
-        db.transact { db.run("INSERT OR REPLACE INTO pseq(run, seq) VALUES(?, ?)", run, seq); take.forEach { db.run("UPDATE packet SET seq = ? WHERE id = ?", seq, it) } }
-        synchronized(lost) { seqLost[key(run, seq)] = lost.remove(run) ?: 0 }
+        var snap = 0
+        db.transact {
+            // The packets dropped since the last message become this message's `lost`, then pseq.lost is drained by
+            // that amount (not set to 0) so a drop the capturer records in the meantime is kept, not overwritten.
+            snap = (db.all("SELECT lost FROM pseq WHERE run = ?", run).firstOrNull()?.get("lost") as Number?)?.toInt() ?: 0
+            db.run("INSERT INTO pseq(run, seq, lost) VALUES(?, ?, 0) ON CONFLICT(run) DO UPDATE SET seq = excluded.seq, lost = COALESCE(lost, 0) - ?", run, seq, snap)
+            take.forEach { db.run("UPDATE packet SET seq = ? WHERE id = ?", seq, it) }
+        }
+        seqLost[key(run, seq)] = snap
         return seq
     }
 
-    /** The message for one number: line 1 JSON, a newline, then the packets. Null when that number holds nothing. */
-    fun frame(run: String, seq: Int): ByteArray? {
+    /**
+     * The message for one number: line 1 JSON, a newline, then the packets. Null when that number holds nothing.
+     * A flow is listed the first time it appears and again when its host becomes known. [announceAll] re-lists every
+     * flow of the run (used for the first message of a connection, since the server may never have stored an earlier
+     * announcement). pflow is not marked here: [confirm] marks a flow announced only once its message is on the server.
+     */
+    fun frame(run: String, seq: Int, announceAll: Boolean = false): ByteArray? {
         frames[key(run, seq)]?.let { return it }
         val rows = db.all("SELECT flow, us, len, kept, bytes FROM packet WHERE run = ? AND seq = ? ORDER BY id", run, seq)
         if (rows.isEmpty()) return null
-        val flows = JSONArray()
-        db.transact { for (f in rows.map { it["flow"] as String }.distinct()) {
+        val flows = JSONArray(); val marks = ArrayList<Pair<String, Int>>()
+        for (f in rows.map { it["flow"] as String }.distinct()) {
             val p = db.all("SELECT n, id, app, host, announced FROM pflow WHERE run = ? AND id = ?", run, f).firstOrNull() ?: continue
             val was = (p["announced"] as Number?)?.toInt() ?: 0; val host = p["host"] as String?
+            val want = if (host != null) 2 else 1
             val show = was == 0 || was == 1 && host != null
-            if (!show) continue
-            flows.put(JSONObject().put("n", p["n"]).put("id", p["id"]).put("app", p["app"]).put("host", host))
-            db.run("UPDATE pflow SET announced = ? WHERE run = ? AND id = ?", if (host != null) 2 else 1, run, f)
-        } }
+            if (show || announceAll) {
+                flows.put(JSONObject().put("n", p["n"]).put("id", p["id"]).put("app", p["app"]).put("host", host))
+                if (want > was) marks += f to want
+            }
+        }
+        announce[key(run, seq)] = marks
         val line = JSONObject().put("run", run).put("seq", seq).put("lost", seqLost[key(run, seq)] ?: 0).put("flows", flows)
         val out = ByteArrayOutputStream()
         out.write(line.toString().toByteArray()); out.write('\n'.code)
@@ -129,16 +175,25 @@ class Packets(private val db: Db) {
         wire.have(run).let { if (it > 0) confirm(run, it) }
         val inflight = LinkedHashMap<Int, Boolean>()
         val sent = HashSet<Int>()
+        var seen = -1; var idle = 0; var first = true
         while (more()) {
             while (inflight.size < 8) {
                 val seq = waiting(run).firstOrNull { it !in sent } ?: batch(run).takeIf { it > 0 } ?: break
-                val raw = frame(run, seq) ?: run { sent += seq; continue }
-                wire.send(raw); inflight[seq] = true; sent += seq
+                val raw = frame(run, seq, first) ?: run { sent += seq; continue }
+                wire.send(raw); inflight[seq] = true; sent += seq; first = false
             }
             if (inflight.isEmpty()) break
             val a = wire.answer()
             val have = a.optInt("have", -1)
-            if (have >= 0) { confirm(run, have); inflight.keys.retainAll { it > have } }
+            if (have >= 0) {
+                confirm(run, have); inflight.keys.retainAll { it > have }; sent.retainAll { it > have }
+                // If `have` won't move for STALL answers while messages still wait, the server is stuck behind a gap
+                // (a numbered message was trimmed away). The lost was already recorded, so stop spinning and let a
+                // later pass try again rather than wedging the one sender thread. The server must let `have` skip it.
+                if (have > seen) { seen = have; idle = 0 } else if (inflight.isNotEmpty() && ++idle >= STALL) break
+            }
         }
     }
+
+    private companion object { const val STALL = 8 }
 }
