@@ -99,18 +99,25 @@ class Phone extends ChangeNotifier {
     await loadApps();
   }
 
+  bool _appsBusy = false, _appsAgain = false;
+  /// One at a time, with at most one waiting. The list is heavy, and it’s asked for often, so overlapping reads could pile up.
   Future<void> loadApps() async {
-    final l = [for (final a in await rows('apps')) App(a)]..sort();
-    apps = l;
-    byPkg = {for (final a in l) a.pkg: a};
-    ready = true;
-    notifyListeners();
-    // Asking Android about every app takes a moment, so only after one was installed, updated or removed.
-    final now = Object.hashAllUnordered([for (final a in l) if (a.real && !a.removed) Object.hash(a.pkg, a.r['code'])]);
-    if (now == _canFor) return;
-    _canFor = now;
-    can = {for (final r in await rows('targets')) r['pkg'] as String: r['can'] as String? ?? 'no'};
-    notifyListeners();
+    if (_appsBusy) { _appsAgain = true; return; }
+    _appsBusy = true;
+    try {
+      final l = [for (final a in await rows('apps')) App(a)]..sort();
+      apps = l;
+      byPkg = {for (final a in l) a.pkg: a};
+      ready = true;
+      notifyListeners();
+      // Asking Android about every app takes a moment, so only after one was installed, updated or removed.
+      final now = Object.hashAllUnordered([for (final a in l) if (a.real && !a.removed) Object.hash(a.pkg, a.r['code'])]);
+      if (now != _canFor) {
+        _canFor = now;
+        can = {for (final r in await rows('targets')) r['pkg'] as String: r['can'] as String? ?? 'no'};
+        notifyListeners();
+      }
+    } finally { _appsBusy = false; if (_appsAgain) { _appsAgain = false; loadApps(); } }
   }
 
   void set(String key, String? value) {

@@ -278,25 +278,30 @@ class _RecordingPageState extends State<RecordingPage> {
   Capture? c;
   Timer? timer;
   int? id;
-  bool left = false, stopping = false;
+  bool left = false, stopping = false, busy = false, soon = false;
 
   @override
   void initState() { super.initState(); Running.page(RecordingPage, true); id = Phone.it.running?.id; load(); timer = Timer.periodic(const Duration(seconds: 1), (_) => load()); }
   @override
   void dispose() { Running.page(RecordingPage, false); timer?.cancel(); super.dispose(); }
 
+  /// One read at a time, with at most one waiting, so the once-a-second polling can’t pile up.
   Future<void> load() async {
     if (id == null || left) return;
-    final r = await Phone.row('capture', id);
-    if (!mounted || left || r == null) return;
-    final n = Capture(r);
-    if (!n.live) {
-      left = true;
-      Phone.it.refresh();
-      if (mounted) Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => CapturePage(n.id)));
-      return;
-    }
-    setState(() => c = n);
+    if (busy) { soon = true; return; }
+    busy = true;
+    try {
+      final r = await Phone.row('capture', id);
+      if (!mounted || left || r == null) return;
+      final n = Capture(r);
+      if (!n.live) {
+        left = true;
+        Phone.it.refresh();
+        if (mounted) Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => CapturePage(n.id)));
+        return;
+      }
+      setState(() => c = n);
+    } finally { busy = false; if (soon && mounted && !left) { soon = false; load(); } }
   }
 
   Future<void> next(Capture c) async {

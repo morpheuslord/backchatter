@@ -237,13 +237,20 @@ class MainActivity : FlutterActivity() {
             "capture" -> (call.arguments as Number).toLong().let { id ->
                 val c = store.one("SELECT * FROM capture WHERE id = ?", id) ?: return null
                 val live = c["ended"] == 0L
+                // The live recording page polls every second, so it gets the totals and the recent tail only.
+                // The finished capture page reads this once and needs everything for its analysis.
+                val since = if (live) (now - LIVE_TAIL).coerceAtLeast(c["start"] as Long) else 0L
                 c + mapOf(
-                    "now" to now, "sum" to sum(c), "flows" to flows(c, "SELECT at, ended, flow.pkg, host, ip, port, proto, up, down, failed FROM flow", "ORDER BY at LIMIT 20000"),
+                    "now" to now, "sum" to sum(c),
+                    "flows" to if (live) flows(c, "SELECT at, ended, flow.pkg, host, ip, port, proto, up, down, failed FROM flow", "ORDER BY id DESC LIMIT 1500").reversed()
+                               else flows(c, "SELECT at, ended, flow.pkg, host, ip, port, proto, up, down, failed FROM flow", "ORDER BY at LIMIT 20000"),
                     "marks" to store.all("SELECT at, label FROM mark WHERE capture = ? ORDER BY at", id),
                     "gaps" to store.all("SELECT at, until, why FROM gap WHERE capture = ? ORDER BY at", id),
-                    "usage" to if (live) Use.between(this, c["start"] as Long, now).map { mapOf("at" to it.first, "pkg" to it.second, "what" to it.third) } else store.all("SELECT at, pkg, what FROM usage WHERE capture = ? ORDER BY at", id),
+                    "usage" to if (live) Use.between(this, since, now).map { mapOf("at" to it.first, "pkg" to it.second, "what" to it.third) } else store.all("SELECT at, pkg, what FROM usage WHERE capture = ? ORDER BY at", id),
                 )
             }
+            "exits" -> exits()
+            "exitsSave" -> saveExits()
             "targets" -> {
                 apps.refresh()
                 store.all("SELECT pkg, label, system FROM app WHERE removed = 0").map { a -> Readable.of(this, a["pkg"] as String).let { (k, why) -> a + mapOf("can" to k, "why" to why) } }
@@ -322,8 +329,67 @@ class MainActivity : FlutterActivity() {
 
     private fun sum(c: Map<String, Any?>) = flows(c, "SELECT COUNT(*) AS n, COUNT(DISTINCT pkg) AS apps, COALESCE(SUM(up + down), 0) AS bytes FROM flow").first()
 
+    /** The most recent times Android ended this app, newest first: why, when, and for a freeze (ANR) the trace that shows where it got stuck. All bounded and parse-safe. */
+    private fun exits(): List<Map<String, Any?>> {
+        val am = getSystemService(android.app.ActivityManager::class.java) ?: return emptyList()
+        val list = runCatching { am.getHistoricalProcessExitReasons(packageName, 0, 15) }.getOrNull() ?: return emptyList()
+        return list.map { e ->
+            val why = when (e.reason) {
+                android.app.ApplicationExitInfo.REASON_ANR -> "Froze and stopped responding"
+                android.app.ApplicationExitInfo.REASON_CRASH, android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Crashed"
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Closed, the phone was low on memory"
+                android.app.ApplicationExitInfo.REASON_USER_REQUESTED, android.app.ApplicationExitInfo.REASON_USER_STOPPED -> "You stopped it"
+                android.app.ApplicationExitInfo.REASON_SIGNALED -> "Killed by the system"
+                android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Closed, it used too much"
+                android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "A service it needs stopped"
+                android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "Closed itself"
+                else -> "Ended"
+            }
+            val anr = e.reason == android.app.ApplicationExitInfo.REASON_ANR
+            mapOf(
+                "at" to e.timestamp, "why" to why, "anr" to anr,
+                "detail" to (runCatching { e.description }.getOrNull() ?: ""),
+                "trace" to if (anr) runCatching { e.traceInputStream?.use { read(it, 1 shl 20) } }.getOrNull() else null,
+            )
+        }
+    }
+
+    /** Reads at most [cap] bytes of text from a stream that another part of Android produced. */
+    private fun read(s: java.io.InputStream, cap: Int): String {
+        val b = ByteArray(cap); var n = 0
+        while (n < cap) { val r = s.read(b, n, cap - n); if (r < 0) break; n += r }
+        return String(b, 0, n)
+    }
+
+    /** Writes the exit history to a text file in Downloads that the owner can keep or share. */
+    private fun saveExits(): String {
+        val l = exits()
+        if (l.isEmpty()) throw Cant("Android has no record of the app ending yet")
+        val at = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+        val text = buildString {
+            append("Backchatter exit history\n${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n\n")
+            for (e in l) {
+                append(at.format(java.util.Date(e["at"] as Long))).append("  ").append(e["why"]).append('\n')
+                (e["detail"] as String?)?.takeIf { it.isNotEmpty() }?.let { append(it).append('\n') }
+                (e["trace"] as String?)?.let { append('\n').append(it).append('\n') }
+                append("\n----\n\n")
+            }
+        }
+        val name = "backchatter-exits.txt"
+        val v = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+        }
+        val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw Cant("Android didn’t allow the file")
+        contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+        return name
+    }
+
     private companion object {
         val NOTHING = Any()
+        /** The live recording page gets connections and screen use from no further back than this. */
+        const val LIVE_TAIL = 30 * 60_000L
         /** What works before the fingerprint. None of it shows anything recorded. */
         val OPEN = setOf("locked", "unlock", "prefs", "trackers", "minute")
     }

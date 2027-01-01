@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+
 import 'access.dart';
 import 'intercept.dart';
 import 'phone.dart';
@@ -35,6 +37,7 @@ class SettingsPage extends StatelessWidget {
       row('Storage', 'Logs 7 days, tools 3 months', () => context.go(const StoragePage())),
       Line(title: 'Your server', sub: 'Keeps a copy of what you choose, encrypted to your own server', lines: 2, onTap: () => context.go(const ServerLinkPage())),
       const Head('About'),
+      Line(title: 'Why the app last closed', sub: 'The recent times Android ended it, with the freeze trace, to save and send on', lines: 2, onTap: () => context.go(const ExitsPage())),
       Line(title: 'Run the setup again', onTap: () => context.go(const Welcome(again: true))),
       Line(title: 'Licences', onTap: () => showLicensePage(context: context, applicationName: 'Backchatter', applicationVersion: p.prefs['version'])),
       Facts([('Version', p.prefs['version'])], first: true),
@@ -62,6 +65,43 @@ class StoragePage extends StatelessWidget {
         await Phone.ask('wipeTools'); await p.refresh(); if (context.mounted) context.say('Tool results deleted');
       }),
     ]);
+  }
+}
+
+/// Why Android last ended the app. Android keeps the reason, and for a freeze the trace, so a past freeze or crash can be looked at and sent on.
+class ExitsPage extends StatefulWidget {
+  const ExitsPage({super.key});
+  @override
+  State<ExitsPage> createState() => _ExitsPageState();
+}
+
+class _ExitsPageState extends State<ExitsPage> {
+  List<Rec>? l;
+  @override
+  void initState() { super.initState(); Phone.rows('exits').then((v) { if (mounted) setState(() => l = v); }); }
+
+  Future<void> save() async {
+    try { final f = await Phone.ask<String>('exitsSave'); if (mounted) context.say('Saved $f to Downloads'); }
+    on PlatformException catch (e) { if (mounted) context.say(e.message ?? 'Couldn’t save it'); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, l = this.l;
+    if (l == null) return const Page(title: 'Why it last closed', children: [Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator()))]);
+    return Page(
+      title: 'Why it last closed',
+      bottom: l.isEmpty ? null : [Btn('Save to a file', save, icon: LucideIcons.fileDown, kind: Kind.outline, wide: true)],
+      children: [
+        const Note('Android keeps the last few times it ended Backchatter. A freeze carries the trace that shows where it got stuck. Save it to a file to send us the cause.'),
+        if (l.isEmpty) const Empty(LucideIcons.fileClock, 'Nothing recorded yet', 'When Android ends the app, the reason appears here.'),
+        for (final e in l) ...[
+          Head(when(e['at'] as int)),
+          Line(title: e['why'] as String, sub: (e['detail'] as String?)?.isNotEmpty == true ? e['detail'] as String : null, lines: 3, subColor: e['anr'] == true ? t.stop : null, rule: false),
+          if ((e['trace'] as String?)?.isNotEmpty == true) ...codeLines(context, e['trace'] as String),
+        ],
+      ],
+    );
   }
 }
 
