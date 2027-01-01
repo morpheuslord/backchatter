@@ -48,15 +48,23 @@ object Net {
         }
     }
 
-    fun dial(c: Context, n: Network?, at: Address, own: BooleanArray? = null): Socket {
+    /** Wi-Fi or a cable, where the server's home address can be reached. Mobile data can't, so it's never tried there. */
+    fun local(c: Context, n: Network?): Boolean {
+        n ?: return false
+        val k = c.getSystemService(ConnectivityManager::class.java).getNetworkCapabilities(n) ?: return false
+        return k.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || k.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    fun dial(c: Context, n: Network?, at: Address, own: BooleanArray? = null, connectMs: Int = 10_000): Socket {
         val network = n ?: throw IOException("This phone is offline")
         var last: IOException? = null
         for (ip in network.getAllByName(at.host).take(4)) {
             val s = network.socketFactory.createSocket()
             try {
-                s.connect(InetSocketAddress(ip, at.port), 10_000)
+                s.connect(InetSocketAddress(ip, at.port), connectMs)
                 s.soTimeout = 20_000
                 s.tcpNoDelay = true
+                if (!at.tls) return s
                 val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust(own)), null) }
                 val t = ssl.socketFactory.createSocket(s, at.host, at.port, true) as SSLSocket
                 val p = SSLParameters()
