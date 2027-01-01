@@ -11,6 +11,7 @@ import android.telecom.TelecomManager
 import app.backchatter.engine.Flow
 import app.backchatter.engine.Policy
 import app.backchatter.engine.UDP
+import app.backchatter.engine.Upstream
 import java.io.File
 import java.net.InetSocketAddress
 import org.xmlpull.v1.XmlPullParser
@@ -132,10 +133,11 @@ class Rules(private val c: Context, private val store: Store, private val ownerO
         }
         val b = ToBurp.session
         if (b != null && b.uid == flow.uid) {
-            // QUIC can't go through an HTTP proxy, so block it and let the app fall back to TCP.
-            if (flow.protocol == UDP && flow.port == 443) return Policy.Go.Block
+            // Burp is an HTTP proxy and can't carry UDP. While the session is on, drop the target's UDP (QUIC on
+            // 443 and the rest) so it falls back to TCP through Burp and nothing slips past to the real server.
+            if (!Upstream.carries(flow.protocol)) return Policy.Go.Block
             val to = InetSocketAddress(flow.remote, flow.port)
-            if (flow.protocol != UDP && b.up.wants(flow.uid, flow.port, flow.host, flow.remote.hostAddress!!)) return Policy.Go.Via(b.up.address) { b.up.expect(it, flow.uid, to, flow.host) }
+            if (b.up.wants(flow.uid, flow.port, flow.host, flow.remote.hostAddress!!)) return Policy.Go.Via(b.up.address) { b.up.expect(it, flow.uid, to, flow.host) }
         }
         return if (allowed(flow)) Policy.Go.Out else Policy.Go.Block
     }
