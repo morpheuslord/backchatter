@@ -77,6 +77,7 @@ object TestCopy {
     }
 
     fun answer(c: Activity, store: Store, call: MethodCall): Any? {
+        if (call.method == "copy.list") return list(c, store)
         val pkg = call.argument<String>("pkg") ?: throw Cant("Pick an app first")
         return when (call.method) {
             "copy.state" -> state(c, store, pkg)
@@ -95,7 +96,24 @@ object TestCopy {
     private fun home(c: Context) = File(c.noBackupFilesDir, "copies")
     private fun place(c: Context, pkg: String): File { if (!NAME.matches(pkg)) throw Cant("That app’s name isn’t valid"); return File(home(c), pkg) }
     private fun row(store: Store, pkg: String) = store.one("SELECT * FROM testcopy WHERE pkg = ?", pkg)
-    private fun drop(c: Context, store: Store, pkg: String) { place(c, pkg).deleteRecursively(); store.run("DELETE FROM testcopy WHERE pkg = ?", pkg) }
+    private fun drop(c: Context, store: Store, pkg: String) { clearKept(runCatching { place(c, pkg) }.getOrNull()); store.run("DELETE FROM testcopy WHERE pkg = ?", pkg) }
+    /** Removes a copy's folder from Backchatter's own storage. Safe when the files are already gone, so it never throws. */
+    internal fun clearKept(dir: File?) { runCatching { dir?.deleteRecursively() } }
+    /** Free space a copy of this size needs while it's made: the original, a working copy and the signed copy, plus room to spare. */
+    internal fun spaceNeeded(whole: Long) = whole * 3 + 50_000_000
+
+    /** Every test copy and kept original on record, so the owner can reach and clear any, even one whose app is gone. */
+    private fun list(c: Context, store: Store): List<Map<String, Any?>> = store.all("SELECT * FROM testcopy ORDER BY at DESC").map { r ->
+        val pkg = r["pkg"] as String
+        mapOf(
+            "pkg" to pkg,
+            "label" to (r["label"] ?: runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)) }.toString() }.getOrNull() ?: pkg),
+            "on" to runCatching { isOne(c, pkg) }.getOrDefault(false),
+            "installed" to runCatching { installed(c, pkg) != null }.getOrDefault(false),
+            "kept" to runCatching { apks(File(place(c, pkg), "original")).isNotEmpty() }.getOrDefault(false),
+            "version" to r["version"],
+        )
+    }
     /** Every kept part of an app in one folder, base first, in the order they were kept (0.apk, 1.apk, ...). For a split app this is base plus all splits, so a restore installs the whole set, not just the base. */
     internal fun apks(d: File) = d.listFiles().orEmpty().filter { it.name.endsWith(".apk") }.sortedBy { it.name.substringBefore('.').toIntOrNull() ?: 0 }
 
@@ -127,7 +145,7 @@ object TestCopy {
 
     private fun make(c: Context, store: Store, pkg: String) {
         cant(c, pkg)?.let { throw Cant(it) }
-        store.all("SELECT pkg, label FROM testcopy WHERE pkg != ?", pkg).firstOrNull { !isOne(c, it["pkg"] as String) }?.let { throw Cant("One at a time. Finish or delete the test copy of ${it["label"]} first.") }
+        // Several copies may exist at once, each with its own kept original. Free space, checked below, is the only limit.
         if (!busy.compareAndSet(false, true)) throw Cant("A test copy is being made already")
         stopped = false; doing = pkg
         val dir = place(c, pkg); var done = false
@@ -139,7 +157,7 @@ object TestCopy {
             home(c).listFiles()?.filter { row(store, it.name) == null }?.forEach { it.deleteRecursively() }
             dir.deleteRecursively()
             val original = File(dir, "original").apply { mkdirs() }; val made = File(dir, "made").apply { mkdirs() }
-            val need = whole * 3 + 50_000_000
+            val need = spaceNeeded(whole)
             if (dir.usableSpace < need) throw Cant("This needs ${need / 1_000_000} MB of free space while it’s being made")
             var n = 0L
             fun say(what: String) = Live.tell("copy", mapOf("pkg" to pkg, "part" to n.toDouble() / (whole * 3), "now" to what))

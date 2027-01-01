@@ -34,6 +34,7 @@ class TestCopyPage extends StatefulWidget {
 
 class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver {
   Rec? r;
+  List<Rec>? all;
   String? broken, now;
   double? part;
   bool busy = false;
@@ -61,8 +62,9 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
   Future<void> load() async {
     try {
       final was = r?['stage'], v = await Phone.row('copy.state', args);
+      final list = await Phone.rows('copy.list');
       if (!mounted) return;
-      setState(() { r = v; if (v?['busy'] != true) { now = null; part = null; } });
+      setState(() { r = v; all = list; if (v?['busy'] != true) { now = null; part = null; } });
       if (v?['back'] == true) context.say('The original is back. The kept files were deleted.');
       if (was != null && was != v?['stage']) Phone.it.refresh();
     } on PlatformException catch (e) { if (mounted) setState(() => broken = e.message ?? 'This app can’t be read'); }
@@ -99,6 +101,20 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
   Future<void> drop() async {
     final gone = r!['stage'] != 'made';
     if (await sure(context, 'Delete the kept files?', gone ? 'The original then only comes back from its store.' : 'The app on your phone stays as it is.', 'Delete') && mounted) await act('copy.drop');
+  }
+
+  /// Acts on any record in the list, which may be an app other than this page's, including one no longer installed.
+  Future<void> other(String what, String pkg, [Map<String, Object> more = const {}]) async {
+    setState(() { busy = true; broken = null; });
+    try { await Phone.ask(what, {'pkg': pkg, ...more}); } on PlatformException catch (e) { if (mounted) setState(() => broken = e.message ?? 'That didn’t work'); }
+    if (!mounted) return;
+    setState(() => busy = false);
+    await load();
+    Phone.it.refresh();
+  }
+
+  Future<void> forget(String pkg, String label) async {
+    if (await sure(context, 'Delete the kept files of $label?', 'The kept original is removed from Backchatter. The app on your phone, if it is still there, stays as it is. If it is gone, it then only comes back from its store.', 'Delete') && mounted) await other('copy.drop', pkg);
   }
 
   @override
@@ -159,6 +175,23 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
         if (!making && r['kept'] == true) ...[
           const Head('Kept files'),
           Line(icon: LucideIcons.hardDrive, title: 'The original, version ${r['version']}', sub: '${size(r['size'] as int)}, only inside Backchatter', end: Tap(LucideIcons.trash2, 'Delete the kept files', drop)),
+        ],
+        if (!making && all != null && all!.isNotEmpty) ...[
+          const Head('All test copies'),
+          _text(context, 'Every copy and kept original Backchatter holds, including for apps that are no longer installed. Put one back, or delete its kept files to free the space.'),
+          for (final e in all!) ...[
+            Line(
+              lead: AppIcon(e['pkg'] as String), lines: 2, rule: false,
+              title: e['label'] as String? ?? e['pkg'] as String,
+              sub: '${e['on'] == true ? 'Copy installed' : 'Copy not installed'}, ${e['kept'] == true ? 'original kept here' : 'no kept files'}',
+              subColor: e['on'] == true ? t.wait : null,
+            ),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: Row(spacing: 8, children: [
+              if (e['kept'] == true)
+                Btn('Put it back', e['on'] == true ? null : (allowed ? () => other('copy.original', e['pkg'] as String) : () => other('copy.allow', e['pkg'] as String)), icon: LucideIcons.undo2, kind: Kind.outline, wide: true, busy: busy),
+              Btn('Delete kept files', () => forget(e['pkg'] as String, e['label'] as String? ?? e['pkg'] as String), icon: LucideIcons.trash2, kind: Kind.stop, wide: true, busy: busy),
+            ])),
+          ],
         ],
         if (stage != 'missing') StepLog('copy', widget.pkg, label: label),
       ],
