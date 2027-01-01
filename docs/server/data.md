@@ -26,8 +26,22 @@ You can change each period. Cleaning runs every night at 02:30. Records you put 
 
 ## Backups
 
-Set `BACKUP_RECIPIENT` to turn them on. Every night at 03:00 the server writes the database and its own keys to one file, encrypted to your age key. Backups older than 30 days are deleted.
+!!! warning "Not tried on a running server yet"
 
-Keep the private half of that age key off the server. Without it, nobody can open a backup, including you.
+    Test a restore before you rely on this.
 
-The backups sit on the same machine until you copy them elsewhere.
+Run `scripts/backup-key.sh`. It makes a key pair, shows you the private half once, and puts the public half in `.env`. Then run `docker compose up -d`.
+
+Every night at 03:00 the server writes the database and its own keys to one file, encrypted to your age key. Backups older than 30 days are deleted.
+
+Keep the private half off the server. Without it, nobody can open a backup, including you.
+
+Backups land in `server/backups`, on the same machine. Copy that folder elsewhere.
+
+## Restore
+
+This replaces the database, keys and files now on the server. `key.txt` holds the private half of the key.
+
+```sh
+scripts/restore.sh backups/backchatter-2027-01-01_0300.tar.age key.txt
+```
