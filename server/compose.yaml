@@ -1,0 +1,187 @@
+# Backchatter server. Copy .env.example to .env (scripts/setup.sh does it), then: docker compose up -d
+name: backchatter
+
+x-safe: &safe
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
+x-backend: &backend
+  <<: *safe
+  image: ghcr.io/morpheuslord/backchatter-backend:${VERSION:-latest}
+  build: ./backend
+
+x-env: &env
+  TZ: ${TZ:-UTC}
+  ORIGIN: https://${DOMAIN:?Set DOMAIN in .env}
+  DATABASE_URL: postgresql://backchatter:${POSTGRES_PASSWORD:?Run scripts/setup.sh first}@postgres/backchatter
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Run scripts/setup.sh first}@redis:6379/0
+  PROXY_SECRET: ${PROXY_SECRET:?Run scripts/setup.sh first}
+  OLLAMA_URL: ${OLLAMA_URL:-}
+
+# These services have no route to the internet. What they may reach goes through egress, which knows a short list.
+x-out: &out
+  HTTP_PROXY: http://egress:8888
+  HTTPS_PROXY: http://egress:8888
+  NO_PROXY: localhost,127.0.0.1
+
+x-ready: &ready
+  postgres: {condition: service_healthy}
+  redis: {condition: service_healthy}
+
+services:
+  caddy:
+    <<: *safe
+    image: ghcr.io/morpheuslord/backchatter-caddy:${VERSION:-latest}
+    build: ./caddy
+    ports: ["${BIND:-0.0.0.0}:443:443", "${BIND:-0.0.0.0}:443:443/udp", "${BIND:-0.0.0.0}:80:80"]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      DOMAIN: ${DOMAIN}
+      CERTIFICATE: ${CERTIFICATE:-internal}
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
+      PROXY_SECRET: ${PROXY_SECRET}
+    volumes: [caddy:/data, caddy-config:/config, "./maps:/maps:ro,z"]
+    networks: [edge, front]
+    depends_on: [web, api, ingest]
+
+  web:
+    <<: *safe
+    image: ghcr.io/morpheuslord/backchatter-web:${VERSION:-latest}
+    build: ./web
+    tmpfs: [/tmp, /app/.next/cache]
+    networks: [front]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/signin').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      start_period: 20s
+      start_interval: 1s
+
+  api:
+    <<: *backend
+    environment:
+      <<: [*env, *out]
+      CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      CONTENTS_THROUGH_TUNNEL: ${CONTENTS_THROUGH_TUNNEL:-false}
+    volumes: [files:/data, keys:/keys]
+    networks: [front, data]
+    depends_on: *ready
+    healthcheck: &http
+      test: [CMD, python, -c, "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 30s
+      start_period: 40s
+      start_interval: 1s
+
+  ingest:
+    <<: *backend
+    command: [uvicorn, "backchatter.ingest:app", --host, 0.0.0.0, --port, "8000", --no-server-header]
+    environment: *env
+    volumes: [files:/data, keys:/keys]
+    networks: [front, data]
+    depends_on: *ready
+    healthcheck:
+      <<: *http
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/ingest/v1/health', timeout=4)"]
+
+  worker:
+    <<: *backend
+    command: [python, -m, backchatter.worker]
+    environment:
+      <<: [*env, *out]
+      BACKUP_RECIPIENT: ${BACKUP_RECIPIENT:-}
+    volumes: [files:/data, keys:/keys:ro, ai-keys:/ai-keys:ro, "${BACKUPS:-./backups}:/backups:z"]
+    networks: [data]
+    depends_on: {<<: *ready, api: {condition: service_healthy}, prepare: {condition: service_completed_successfully}}
+
+  # The only service that can open your AI provider keys.
+  ai:
+    <<: *backend
+    command: [python, -m, backchatter.ai]
+    environment:
+      <<: [*env, *out]
+      OLLAMA_CONTEXT: ${OLLAMA_CONTEXT:-64000}
+    volumes: [files:/data:ro, ai-keys:/ai-keys]
+    networks: [data]
+    depends_on: {<<: *ready, api: {condition: service_healthy}}
+
+  egress:
+    <<: *backend
+    command: [python, -m, backchatter.egress]
+    environment: {OLLAMA_URL: "${OLLAMA_URL:-}", CF_ACCESS_TEAM: "${CF_ACCESS_TEAM:-}"}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [data, out]
+
+  # Runs once at each start, so the backup folder on your disk can be written by the worker.
+  prepare:
+    <<: *backend
+    restart: "no"
+    user: root
+    cap_add: [CHOWN]
+    command: [chown, "10001:10001", /backups]
+    network_mode: none
+    volumes: ["${BACKUPS:-./backups}:/backups:z"]
+
+  postgres:
+    <<: *safe
+    image: postgres:18-alpine
+    tmpfs: [/tmp, /run/postgresql]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    shm_size: 256m
+    environment: {POSTGRES_USER: backchatter, POSTGRES_DB: backchatter, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", TZ: "${TZ:-UTC}"}
+    volumes: [postgres:/var/lib/postgresql]
+    networks: [data]
+    stop_grace_period: 1m
+    healthcheck:
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, backchatter]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  redis:
+    <<: *safe
+    image: redis:8-alpine
+    user: redis
+    command: [sh, -c, 'exec redis-server --save "" --appendonly no --maxmemory 256mb --requirepass "$$REDIS_PASSWORD"']
+    environment: {REDIS_PASSWORD: "${REDIS_PASSWORD}"}
+    tmpfs: [/tmp, /data]
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 30s
+      start_period: 10s
+      start_interval: 1s
+
+  # docker compose --profile tunnel up -d
+  cloudflared:
+    <<: *safe
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
+    command: [tunnel, --no-autoupdate, run]
+    environment: {TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}"}
+    networks: [edge]
+    depends_on: [caddy]
+
+  # docker compose --profile nfc up -d
+  nfc:
+    <<: *safe
+    profiles: [nfc]
+    image: ghcr.io/morpheuslord/backchatter-nfc:${VERSION:-latest}
+    build: ./reader
+    tmpfs: [/tmp, /run]
+    environment: {REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"}
+    volumes: [/dev/bus/usb:/dev/bus/usb]
+    device_cgroup_rules: ["c 189:* rmw"]
+    networks: [data]
+    depends_on: {redis: {condition: service_healthy}}
+
+networks:
+  edge:
+  out:
+  front: {internal: true}
+  data: {internal: true}
+
+volumes: {postgres: , files: , keys: , ai-keys: , caddy: , caddy-config: }

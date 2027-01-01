@@ -1,0 +1,92 @@
+site_name: Backchatter
+site_description: See what your Android apps do while the screen is off. App, self-hosted server and add-on board.
+site_url: https://morpheuslord.github.io/backchatter/
+
+theme:
+  name: material
+  custom_dir: overrides
+  font: false # Archivo and Iosevka come from docs/assets/fonts, so a page view contacts no other server
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle: {icon: lucide/monitor, name: Use the light look}
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle: {icon: lucide/sun, name: Use the dark look}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle: {icon: lucide/moon, name: Follow the device}
+  features:
+    - content.code.copy
+    - navigation.footer
+    - navigation.indexes
+    - navigation.sections
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.top
+    - search.highlight
+    - search.suggest
+
+extra_css: [assets/css/site.css]
+extra_javascript: [assets/js/day.js]
+extra:
+  generator: false
+
+plugins: [search]
+
+exclude_docs: |
+  assets/src/
+  requirements.*
+
+watch: [firmware/PROTOCOL.md, server/PROTOCOL.md, overrides]
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight: {anchor_linenums: true}
+  - pymdownx.superfences
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed: {alternate_style: true}
+  - pymdownx.snippets:
+      base_path: [.]
+      check_paths: true
+
+validation:
+  nav: {omitted_files: warn}
+  links: {anchors: warn, unrecognized_links: warn}
+
+nav:
+  - Home: index.md
+  - App:
+      - app/index.md
+      - First capture: app/captures.md
+      - Apps and traffic: app/apps.md
+      - Decryption: app/decryption.md
+      - Phone checkup: app/checkup.md
+      - Data on the phone: app/data.md
+  - Server:
+      - server/index.md
+      - Install: server/install.md
+      - Sign-in: server/sign-in.md
+      - AI analysis: server/ai.md
+      - Cleaning and backups: server/data.md
+  - Board:
+      - board/index.md
+      - Flash the board: board/flash.md
+      - Use it from a computer: board/computer.md
+  - Reference:
+      - Limits: reference/limits.md
+      - Phone to server: reference/phone-server.md
+      - Phone to board: reference/phone-board.md
+  - Project:
+      - Status: status.md
+      - Security: security.md
+      - Build from source: develop.md

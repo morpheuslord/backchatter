@@ -35,6 +35,7 @@ app = FastAPI(title="Backchatter", lifespan=lifespan, docs_url=None, redoc_url=N
 app.include_router(auth.router)
 app.include_router(ai_api.router, dependencies=[Depends(signed_in)])
 app.include_router(radio.router, dependencies=[Depends(signed_in)])
+app.middleware("http")(auth.keep_cookie)
 app.include_router(sky.router, dependencies=[Depends(signed_in)])
 app.include_router(sites.router, dependencies=[Depends(signed_in)])
 In = Depends(signed_in)

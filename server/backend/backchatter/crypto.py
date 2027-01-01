@@ -40,10 +40,11 @@ def unb64(text: str) -> bytes:
 
 def _key_file(name: str) -> bytes:
     """Read a 32-byte key, making it on first use. Two services may race, so the link decides who wins."""
-    path = config.KEYS / name
+    folder = config.AI_KEYS if name == "ai.key" else config.KEYS
+    path = folder / name
     if not path.exists():
-        config.KEYS.mkdir(parents=True, exist_ok=True, mode=0o700)
-        tmp = config.KEYS / f".{name}.{os.getpid()}.{os.urandom(4).hex()}"
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = folder / f".{name}.{os.getpid()}.{os.urandom(4).hex()}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(os.urandom(32))
@@ -53,6 +54,10 @@ def _key_file(name: str) -> bytes:
             pass
         os.unlink(tmp)
     return path.read_bytes()
+
+
+def label_key() -> bytes:
+    return _key_file("labels.key")
 
 
 def private_key(name: str) -> x25519.X25519PrivateKey:
