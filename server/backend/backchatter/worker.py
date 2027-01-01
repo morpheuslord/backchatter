@@ -15,7 +15,7 @@ import httpx
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 
-from . import config, db, street
+from . import config, db, keylog, packet_store, street
 from .ai_api import build
 from .cleaning import DEFAULT_RULES, KEEP_GROUPS, periods
 
@@ -48,6 +48,7 @@ async def clean() -> str:
     await db.run("DELETE FROM batches WHERE received < now()-interval '90 days'")
     await db.run("DELETE FROM browsers WHERE ended < now()-interval '90 days'")
     await asyncio.to_thread(street.tidy)
+    await packet_store.sweep()
     await db.run("INSERT INTO cleanings (deleted,rounded,files,seconds) VALUES (%s,%s,%s,%s)", Jsonb(deleted), rounded, len(gone), time.monotonic() - t0)
     return f"{sum(deleted.values())} records deleted"
 
@@ -130,7 +131,8 @@ async def backup() -> str:
         # The address goes in through the environment, because arguments show in the process list.
         at = {"host": "PGHOST", "port": "PGPORT", "user": "PGUSER", "password": "PGPASSWORD", "dbname": "PGDATABASE"}
         where = {at[k]: str(v) for k, v in conninfo_to_dict(config.DATABASE_URL).items() if k in at}
-        await sh("pg_dump", "--format=custom", f"--file={work}/database.dump", env={**os.environ, **where})
+        # Whole packets stay out, and so does the list of where they lie. They are large and live for days only.
+        await sh("pg_dump", "--format=custom", "--exclude-table-data=packet_*", f"--file={work}/database.dump", env={**os.environ, **where})
         await sh("pg_restore", "--list", f"{work}/database.dump", stdout=asyncio.subprocess.DEVNULL)  # the dump can be read back
 
         def pack():
@@ -216,6 +218,11 @@ async def main() -> None:
                 await sequences()
             except Exception:  # noqa: BLE001
                 log.exception("sequences")
+            try:
+                await packet_store.tidy()
+                await keylog.work()
+            except Exception:  # noqa: BLE001
+                log.exception("packets")
             await asyncio.sleep(10)
 
 

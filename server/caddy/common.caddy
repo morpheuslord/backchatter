@@ -23,12 +23,18 @@
 	request_header X-BC-Address {args[1]}
 	request_header X-Proxy-Secret {file./secrets/proxy/proxy}
 
-	# A batch or a part of a file is at most 8 MB. Nothing the pages send comes near 1 MB.
+	# A batch or a part of a file is at most 8 MB, a key log 5 MB. Nothing else the pages send comes near 1 MB.
 	handle /ingest/* {
 		request_body {
 			max_size 9MB
 		}
 		reverse_proxy ingest:8000
+	}
+	handle /api/packets/keys {
+		request_body {
+			max_size 6MB
+		}
+		reverse_proxy api:8000
 	}
 	handle /api/* {
 		request_body {

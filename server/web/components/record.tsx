@@ -3,6 +3,7 @@ import {useEffect, useState} from 'react';
 import {api, download, useData} from '@/lib/api';
 import {appName, size, time, truthy, when} from '@/lib/format';
 import {AddTo, attempt, Dialog, Empty, Icon, KV, SEV, State, To} from './ui';
+import {Packets} from './packets';
 import {useShell} from './shell';
 
 export const KIND: Record<string, [string, string, string]> = {
@@ -53,6 +54,7 @@ export function RecordPanel({id, back}: {id: string; back?: () => void}) {
     <h3>{K[0]}</h3><Facts r={r} />
     {r.sealed && <>{r.locked ? <><h3>Contents</h3><div className="warn" style={{margin: 0}}><b><Icon n="lock" /> Locked</b>Encrypted on the phone. The server can’t read it until you use a passkey.<div style={{marginTop: 10}}><button className="btn" onClick={s.unlock}><Icon n="fingerprint" /> Unlock</button></div></div></>
       : r.contents?.error ? <><h3>Contents</h3><p className="c-stop">{r.contents.error}.</p></> : <><Part name="Request" v={r.contents?.req} /><Part name="Answer" v={r.contents?.res} /><p className="dim" style={{marginTop: 8, fontSize: 13}}>Locks again at {time(s.unlocked || Date.now() + 9e5)}.</p></>}</>}
+    {r.kind === 'flow' && <Packets key={r.id} id={r.id} />}
     {r.kind === 'http' && !r.sealed && <p className="dim" style={{marginTop: 12}}>The phone sent no contents with this request.</p>}
     {r.files.length > 0 && <><h3>Files</h3>{r.files.map((f: any) => <div key={f.sha} className="row n" style={{padding: '6px 0', borderTop: '1px solid var(--line)'}}><span className="grow"><span className="mono">{f.sha.slice(0, 12)}</span> <span className="dim">{f.parent ? 'edited copy, ' : ''}{size(f.size)}</span></span>{f.complete ? <button className="link" onClick={() => attempt(() => download(`/files/${f.sha}`, f.sha.slice(0, 12)))}>Download</button> : <span className="dim">Not arrived yet</span>}</div>)}</>}
     {r.findings.length > 0 && <><h3>Findings</h3>{r.findings.map((f: any) => <p key={f.id}><Icon n={SEV[f.severity][1]} c={`c-${f.severity}`} /> <To page="findings" r={f.id}>{f.title}</To></p>)}</>}

@@ -142,6 +142,47 @@ They need no `id`, are never stored and are not counted in the answer. Open page
 second at most for each tool, always with everything heard now, and drop one that has to wait when a newer one is ready. End with `"ended":true`. A line of more
 than 64 KB, or more than a minute old, is ignored, and so is Bluetooth. The finished scan still goes as its usual records.
 
+## Whole packets
+
+Every packet of the phone's own traffic, encrypted or not, as it passes the VPN. `WS /ingest/v1/packets` is opened and framed like the live copy, `X-BC-Mac`
+included, with the purpose `packets` everywhere. A message holds at most 1 second or 1 MB of packets. Inside its envelope, gzipped as usual, is one line of JSON:
+
+    {"run":"<uuid>","seq":17,"lost":0,"flows":[{"n":5,"id":"<uuid of its flow record>","app":"com.x","host":"a.example"}]}
+
+After the newline come the packets, one behind the other, little-endian:
+
+| Bytes | Meaning |
+|---|---|
+| 4 | `n` of the connection it belongs to |
+| 8 | Time in microseconds since 1970 |
+| 4 | Its real length |
+| 4 | How many bytes of it follow |
+| | The bytes, from the IP header on |
+
+- `run` is new each time the VPN starts. `seq` counts 1, 2, 3 within a run, without holes.
+- `lost` is how many packets the phone dropped since the message before.
+- `"keys":["CLIENT_RANDOM <hex> <hex>"]` may be in the first line too: lines of a TLS key log (SSLKEYLOGFILE), for any connection, before or after its packets, in any
+  message. The server keeps them encrypted, opens what they fit, and deletes them with those packets, or after 7 days if none came. Lines it can't use are skipped.
+- A connection is in `flows` the first time it appears in a run, and again when its host becomes known. Its flow record follows when it ends.
+
+The answer is `{"id":"...","run":"...","have":17}`. Everything up to `have` is on disk, and the phone may delete its copy. Up to 8 messages may wait for an
+answer. The same message twice does no harm. One that comes too early is stored, but `have` stays at the last one before the hole. Runs can arrive side by side,
+on one connection or on several, and each is counted alone.
+
+With `"full":true` the owner's limit is reached and the oldest packets are being deleted. Go on sending.
+
+An answer with `id` and `error` means this message can't be read and is not stored. Sending it again won't help. For a message the phone can't or won't send any more, send
+its `seq` with no packets and the number dropped in `lost`, so the run has no hole. An error without an `id` ends the connection: keep everything and connect again later.
+
+An empty envelope is a sign of life, as on the live copy, and its answer is `{"id":"..."}`.
+
+`GET /ingest/v1/packets/{run}`, purpose `packets:{run}`, answers `{"have":17}`, and 0 for a run the server doesn't know. Ask after every new connection and go on from there.
+
+Backups hold no packets, so a server that was restored answers 0, or less than what the phone has already deleted. Start a new run then, and send what is still on
+the phone in it, numbered from 1.
+
+The server keeps packets for 7 days and at most 20 GB, unless the owner changes that. `tests/packet_phone.py` has all of this in Python.
+
 ## At home, over plain HTTP
 
 A phone may send to `lan` first and fall back to `url`. `GET /ingest/v1/server`, purpose `server`, answers like the three below with

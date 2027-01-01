@@ -1,14 +1,14 @@
 'use client';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
-type Opts = {method?: string; body?: any; signal?: AbortSignal; why?: string};
+type Opts = {method?: string; body?: any; text?: string; signal?: AbortSignal; why?: string};
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 export async function raw<T = any>(path: string, o: Opts = {}): Promise<T> {
   let r: Response;
   try {
-    r = await fetch('/api' + path, {method: o.method ?? 'GET', signal: o.signal, headers: o.body ? {'content-type': 'application/json'} : {},
-      body: o.body ? JSON.stringify(o.body) : undefined});
+    r = await fetch('/api' + path, {method: o.method ?? 'GET', signal: o.signal, headers: o.text != null ? {'content-type': 'text/plain'} : o.body ? {'content-type': 'application/json'} : {},
+      body: o.text ?? (o.body ? JSON.stringify(o.body) : undefined)});
   } catch (e: any) {
     if (e.name === 'AbortError') throw e;
     throw new ApiError(0, 'The server can’t be reached.');

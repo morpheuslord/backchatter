@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import ai_api, auth, cleaning, config, crypto, db, export, radio, sites, sky, street
+from . import ai_api, auth, cleaning, config, crypto, db, export, keylog, packet_store, packets, radio, sites, sky, street
 from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
 
@@ -39,6 +39,8 @@ app.middleware("http")(auth.keep_cookie)
 app.include_router(sky.router, dependencies=[Depends(signed_in)])
 app.include_router(sites.router, dependencies=[Depends(signed_in)])
 app.include_router(street.router, dependencies=[Depends(signed_in)])
+app.include_router(packets.router, dependencies=[Depends(signed_in)])
+app.include_router(keylog.router, dependencies=[Depends(signed_in)])
 In = Depends(signed_in)
 KIND_OF = {k: name for name, (kinds, _) in cleaning.KEEP_GROUPS.items() for k in kinds}
 
@@ -214,6 +216,7 @@ async def delete_record(ident: uuid.UUID, b=Depends(proved)):
     if r["evidence"]:
         raise HTTPException(409, "This is evidence. Release it first.")
     await db.run("DELETE FROM records WHERE id=%s", ident)
+    await packet_store.forget(ident)
     await db.audit(b["name"], "Deleted a record", kind=r["kind"], record=str(ident))
     return {"ok": True}
 
@@ -650,6 +653,8 @@ async def remove_device(ident: str, records: bool = False, b=Depends(proved)):
     """The device can't send any more. Its records stay, unless asked otherwise. Evidence always stays."""
     await db.run("UPDATE devices SET state='removed' WHERE id=%s", ident)
     n = await db.run("DELETE FROM records WHERE device=%s AND NOT evidence", ident) if records else 0
+    if records:
+        await packet_store.forget_device(ident)
     await db.audit(b["name"], "Removed a device", device=ident, deleted=n)
     return {"deleted": n}
 

@@ -6,7 +6,9 @@ NFC tag library, and sign-ins that are waiting for approval.
 
 import asyncio
 import hashlib
+import itertools
 import json
+import logging
 import re
 import time
 import uuid
@@ -15,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from psycopg.types.json import Jsonb
 from starlette.requests import HTTPConnection
 
-from . import config, crypto, db, records
+from . import config, crypto, db, packet_store, records
 from .net import limit, visitor
 from .net import route_of as door
 
@@ -27,6 +29,7 @@ def route_of(c: HTTPConnection) -> str:
 
 app = FastAPI(title="Backchatter ingest", lifespan=db.lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
+log = logging.getLogger("backchatter.ingest")
 MAX_BATCH = 8 * 1024 * 1024
 MAX_LINES = 5000
 PART = 8 * 1024 * 1024
@@ -281,6 +284,105 @@ async def live(ws: WebSocket):
         await ws.close()
     except (RuntimeError, WebSocketDisconnect):
         pass
+
+
+# Whole packets ---------------------------------------------------------------
+
+pulse = packet_store.Pulse()
+
+
+def open_packets(d: dict, data: bytes) -> tuple[str, str, packet_store.Message | str | None]:
+    """One message of the packet stream: its id, its time, and what it holds. None for a sign of life, a text for what is
+    wrong with it. Runs in a thread."""
+    n = int.from_bytes(data[:2], "big")
+    head, body = json.loads(data[2:2 + n]), data[2 + n:]
+    ident, when, sig = str(head["id"]), str(head["time"]), crypto.unb64(head["sig"])
+    crypto.verify(d["sign_key"], sig, crypto.signed_text("packets", d["id"], ident, when, body))
+    try:
+        if len(body) > packet_store.MAX_BODY:
+            raise ValueError("it is too large")
+        plain = crypto.gunzip(crypto.unseal(body, crypto.private_key("ingest.key"), crypto.info("packets", d["id"], ident, when)), packet_store.MAX_PLAIN)
+        return ident, when, packet_store.unpack(plain, d["id"]) if plain else None
+    except (ValueError, crypto.BadEnvelope) as e:
+        return ident, when, f"The message was not stored: {e}"
+
+
+@app.websocket("/ingest/v1/packets")
+async def packets(ws: WebSocket):
+    """Framed like the live copy. What waits is written together, so one fsync serves up to 8 messages."""
+    try:
+        d, _, opened = await signed(ws, "packets", b"")
+        fresh(opened)
+    except HTTPException as e:
+        await ws.close(4401, e.detail)
+        return
+    await ws.accept()
+    prove, waiting = ws.headers.get("x-bc-mac") == "1", asyncio.Queue(8)
+
+    async def hear():
+        try:
+            while True:
+                await waiting.put(await asyncio.wait_for(ws.receive_bytes(), 120))
+        except (WebSocketDisconnect, TimeoutError, RuntimeError, KeyError):
+            await waiting.put(None)  # what came before is still stored
+
+    async def answer(v: dict, ident: str = "", when: str = ""):
+        text = json.dumps(v)
+        try:
+            await ws.send_text(f"{mac(d, 'packets', ident, when, 200, text.encode())}.{text}" if prove and ident else text)
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+
+    hearing, told = asyncio.create_task(hear()), 0.0
+    try:
+        last = False
+        while not last:
+            batch = [await waiting.get()]
+            while not waiting.empty():
+                batch.append(waiting.get_nowait())
+            if last := batch[-1] is None:
+                batch.pop()
+            d = await device_row(d["id"])  # removed while connected
+            if time.monotonic() - told > 10:
+                told = time.monotonic()
+                await db.run("UPDATE devices SET last_seen=now(), last_route=%s WHERE id=%s", route_of(ws), d["id"])
+            got = [await asyncio.to_thread(open_packets, d, x) for x in batch]
+            for run, group in itertools.groupby(got, key=lambda x: getattr(x[2], "run", None)):
+                group = list(group)
+                if run is None:
+                    for ident, when, wrong in group:
+                        await answer({"id": ident} | ({"error": wrong} if wrong else {}), ident, when)
+                    continue
+                have, moved = await packet_store.store(d["id"], [m for _, _, m in group])
+                pulse.add(d["id"], moved)
+                await packet_store.tidy_soon(sum(len(c["data"]) for _, _, m in group for c in m.chunks))
+                full = {"full": True} if await db.redis.exists("packets:full") else {}
+                for ident, when, _ in group:
+                    await answer({"id": ident, "run": run, "have": have, **full}, ident, when)
+    except HTTPException as e:
+        await answer({"error": e.detail})
+    except OSError:
+        log.exception("packets")
+        await answer({"error": "The server could not write to its disk. Keep the packets and try again later."})
+    except (KeyError, ValueError, TypeError, AttributeError, crypto.BadEnvelope) as e:
+        await answer({"error": f"The message could not be read: {e}"})
+    finally:
+        hearing.cancel()
+    try:
+        await ws.close()
+    except (RuntimeError, WebSocketDisconnect):
+        pass
+
+
+@app.get("/ingest/v1/packets/{run}")
+async def packets_have(run: str, request: Request):
+    """Where a run goes on. Everything up to `have` is on disk."""
+    d, _, when = await signed(request, f"packets:{run}", b"")
+    fresh(when)
+    try:
+        return {"have": await packet_store.reached(d["id"], uuid.UUID(run))}
+    except ValueError as e:
+        raise HTTPException(400, "The run is not a UUID") from e
 
 
 # Files -----------------------------------------------------------------------
