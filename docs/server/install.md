@@ -108,7 +108,7 @@ The maps show only coastlines at first. Download streets for your area once, wit
 scripts/get-map.sh 76.8,12.7,78.0,13.3
 ```
 
-A city takes about 50 to 300 MB. The script saves it in `maps` next to `compose.yaml`. If you changed `DATA_DIR`, move the file to the `maps` folder there.
+A city takes about 50 to 300 MB. The script saves it in the `maps` folder.
 
 ## Update
 
