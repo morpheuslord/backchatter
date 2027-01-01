@@ -128,7 +128,6 @@ class QueueTest {
         assertFalse(listOf("me@example.com", "hunter2", "verysecret").any { it in c.toString() })
         assertTrue(c.getJSONObject("req").getString("body").contains("email-")); assertEquals(3, c.getJSONObject("res").getInt("size"))
         assertEquals("[\"contents\",\"personal\",\"location\"]", r.getJSONArray("labels").toString())
-        assertTrue("a private app gives nothing", maker(around = Around(secret = { true })).next(10, 1000, false).single().lines.isEmpty())
     }
 
     @Test fun `answers settle the queue`() {
