@@ -9,8 +9,9 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
     - The app could stop responding after longer use. A fix is in, and one phone ran without a freeze for the first 45 minutes. Longer use isn't confirmed yet. If it happens again, **Settings**, then **Why the app last closed**, saves the reason to a file.
     - In 1.0.0, live forwarding sends the same records to your server again every few seconds. The server drops the copies, but sending uses more data than it should.
     - In 1.0.0, live forwarding uses your domain even when the phone reaches the server at its home address. The records then pass through Cloudflare, still encrypted for your server. Normal sending does use the home address.
+    - In 1.0.0, whole packets also go only through your domain, in short bursts with pauses of up to a minute. If more waits on the phone than its limit allows, the oldest packets are deleted.
 
-    Fixes for both forwarding problems are planned for 1.0.1. Turning off **Live forwarding** under **Your server** avoids both. Records then arrive in batches, a little later.
+    Version 1.0.1 is meant to fix these three sending problems. Turning off **Live forwarding** under **Your server** avoids the first two. Records then arrive in batches, a little later.
 
 ## App
 
