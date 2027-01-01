@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
 
 from . import db
-from .place import NEAR, guess
+from .places import places
 
 KIND, TABLE, KEPT = "ble.seen", "ble_rows", timedelta(days=1)
 router = APIRouter(prefix="/api/ble")
@@ -59,25 +59,6 @@ async def kept() -> dict:
     return {"name": "Bluetooth", "days": 1, "default": 1, "fixed": True, "records": r["n"], "oldest": r["oldest"]}
 
 
-async def places(addresses: list[str]) -> dict[str, dict]:
-    """Where each device probably was, from the readings of all phones. Only the strongest reading of each square goes to
-    guess(), which uses the same squares, so the answer is the same and a busy day stays quick."""
-    found = await db.rows(
-        """SELECT DISTINCT ON (address, rough, a, b) address, rounded_m, coalesce(rounded_m,0)>0 AS rough, lat, lon, dbm,
-             floor(lat*111320/%s) AS a, floor(lon*111320*cos(radians(lat))/%s) AS b
-           FROM ble WHERE address=ANY(%s) AND lat IS NOT NULL AND dbm > -140 AND dbm < 0 ORDER BY address, rough, a, b, dbm DESC, at""",
-        NEAR["grid"], NEAR["grid"], addresses)
-    heard: dict[str, dict] = {}
-    for r in found:
-        heard.setdefault(r["address"], {}).setdefault(r["rough"], []).append(r)
-    out = {}
-    for address, of in heard.items():
-        rows = of.get(False) or of[True]  # a place the phone rounded counts only when there is no exact one
-        g = guess(((r["lat"], r["lon"], r["dbm"]) for r in rows), **NEAR)
-        out[address] = {**g, "off": max(g["off"], *(r["rounded_m"] or 0 for r in rows)), "rounded": False not in of}
-    return out
-
-
 @router.get("")
 async def devices(device: str | None = None):
     last = lambda k: f"(array_agg(body->>'{k}' ORDER BY at DESC) FILTER (WHERE body->>'{k}' <> ''))[1] AS {k}"  # noqa: E731
@@ -87,7 +68,7 @@ async def devices(device: str | None = None):
               (array_agg(coalesce(body->>'own','')='true' ORDER BY at DESC))[1] AS own, {last('name')}, {last('type')}, {last('tag')}, {last('company')},
               count(*) OVER () AS total
             FROM ble {'WHERE device=%s' if device else ''} GROUP BY address ORDER BY last DESC LIMIT 2000""", *([device] if device else []))
-    at, total = await places([r["address"] for r in found]), found[0]["total"] if found else 0
+    at, total = await places("ble", device, [r["address"] for r in found]), found[0]["total"] if found else 0
     return {"total": total, "devices": [{k: v for k, v in r.items() if k != "total"} | {"place": at.get(r["address"])} for r in found]}
 
 
