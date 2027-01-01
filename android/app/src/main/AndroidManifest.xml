@@ -29,6 +29,8 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Which app is on the screen. The owner grants it in Android's settings. -->
@@ -91,6 +93,11 @@
         </service>
         <service android:name=".NoticeLog" android:exported="false" android:label="Backchatter notification count" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
+        <!-- Off until the owner shows a tag from the phone, and off again right after. -->
+        <service android:name=".ShowTag" android:exported="true" android:enabled="false" android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter><action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" /></intent-filter>
+            <meta-data android:name="android.nfc.cardemulation.host_apdu_service" android:resource="@xml/show_tag" />
         </service>
         <receiver android:name=".Restart" android:exported="false">
             <intent-filter>
