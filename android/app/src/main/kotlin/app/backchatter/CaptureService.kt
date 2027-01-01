@@ -48,7 +48,7 @@ class CaptureService : VpnService() {
     @Volatile private var tape: Tape? = null
     private lateinit var rules: Rules
     private val dark = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { worker.post { rules.front = ""; Decrypt.stop(this@CaptureService, "the screen locked"); notices.notify(NOTICE, notice()) } }
+        override fun onReceive(c: Context, i: Intent) { worker.post { rules.front = ""; Decrypt.stop(this@CaptureService, "the screen locked"); ToBurp.stop(this@CaptureService, "the screen locked"); Root.stop(this@CaptureService, "the screen locked"); notices.notify(NOTICE, notice()) } }
     }
 
     override fun onCreate() {
@@ -196,6 +196,8 @@ class CaptureService : VpnService() {
                 }
             }
             Decrypt.session?.let { if (t > it.until) { Decrypt.stop(this@CaptureService, "15 minutes were over"); notices.notify(NOTICE, notice()) } }
+            ToBurp.session?.let { if (t > it.until) { ToBurp.stop(this@CaptureService, "15 minutes were over"); notices.notify(NOTICE, notice()) } }
+            Root.session?.let { if (t > it.until) { Root.stop(this@CaptureService, "15 minutes were over"); notices.notify(NOTICE, notice()) } }
             if (rules.watches) rules.front = Use.front(this@CaptureService, t) ?: rules.front
             if (ticks % 5 == 0 && rules.undoLate(t)) Live.changed()
             if (ticks % 3600 == 0) store.clean(t)
@@ -243,6 +245,8 @@ class CaptureService : VpnService() {
         forwarder?.stop(); forwarder = null
         monitor?.flush(); monitor = null
         Decrypt.stop(this, "watching was turned off")
+        ToBurp.stop(this, "watching was turned off")
+        Root.stop(this, "watching was turned off")
         tunnel = null // its reader closes it, so the descriptor is never used after that
         on = false
         Live.changed()
