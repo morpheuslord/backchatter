@@ -16,7 +16,6 @@ dependencies = [
   "anthropic>=2.25",
   "openai>=3.77",
   "google-genai>=3.12",
-  "reportlab>=4.2",
   "numpy>=2.2",
   "hpack>=4.1",
 ]

@@ -133,4 +133,6 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           docker build -q -t "scan-$PART" "server/$PART"
-          "$RUNNER_TEMP/tools/trivy" image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "scan-$PART"
+          # First the whole list, also what the makers of the base image have no fix for. Then it fails on anything that has one.
+          "$RUNNER_TEMP/tools/trivy" image --quiet --scanners vuln "scan-$PART"
+          "$RUNNER_TEMP/tools/trivy" image --quiet --scanners vuln --ignore-unfixed --exit-code 1 "scan-$PART"
