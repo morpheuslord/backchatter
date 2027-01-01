@@ -1,0 +1,8 @@
+out/
+build*/
+sdkconfig
+sdkconfig.old
+deps/
+dist/
+__pycache__/
+*.pcap
