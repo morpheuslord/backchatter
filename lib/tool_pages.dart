@@ -7,6 +7,7 @@ import 'nfc.dart';
 import 'phone.dart';
 import 'previews.dart';
 import 'shell.dart';
+import 'street.dart';
 import 'tool_screens.dart';
 import 'tools.dart';
 import 'ui.dart';
@@ -34,7 +35,7 @@ List<Widget> bodyOf(BuildContext context, String id, Rec d) {
   return switch (id) {
     'wifi' => live ? const [] : [WifiBody(d)],
     'ble' => bleBody(context, d, live),
-    'cell' => live ? const [] : cellBody(context, d),
+    'cell' => [CellTabs(d, live, now: d['towers'] == null ? const [] : cellBody(context, d))],
     'sat' => d['sats'] == null ? const [] : [SkyTabs(d, live, sky: SkyBody(d, live))],
     'sound' => soundBody(context, d, live),
     'magnet' => magnetBody(context, d, live),
@@ -106,6 +107,7 @@ class _WifiBodyState extends State<WifiBody> {
       ],
       if (widget.d['old'] == true) const Note('Android refused a fresh scan, so this is the last one it made. It allows 4 scans in 2 minutes.'),
       const SizedBox(height: 4),
+      if (nets.isNotEmpty) Line(icon: LucideIcons.map, title: 'Networks on a map', sub: 'Where you heard them', onTap: () => context.go(MapPage('wifi', now: nets))),
       for (final n in nets) Line(
         icon: n['copy'] != null ? LucideIcons.copy : _open(n) ? LucideIcons.lockOpen : LucideIcons.lock,
         title: _name(n), sub: n['copy'] as String? ?? '${n['using'] == true ? 'You’re on it. ' : ''}${_guard(n['security'] as String)}, channel ${n['channel']}',
@@ -161,21 +163,13 @@ List<Widget> bleBody(BuildContext context, Rec d, bool live) {
 
 List<Widget> cellBody(BuildContext context, Rec d) {
   final t = context.t, l = recs(d['towers'])..sort((a, b) { int r(Rec x) => x['odd'] == true ? 0 : x['own'] == true ? 1 : 2; final k = r(a) - r(b); return k != 0 ? k : (b['level'] as num).compareTo(a['level'] as num); });
-  String name(Rec r) => r['cell'] == null ? '${r['gen']} tower' : '${r['gen']} ${r['cell']}';
-  String level(Rec r) => (r['level'] as num) <= -140 ? 'Not given' : '${r['level']} dBm';
-  void show(Rec r) { final seen = Phone.rows('seen', 'cell'); sheet(context, name(r), (c) => [
-    for (final s in (r['signs'] as List? ?? const []).cast<String>()) sign(c, r['odd'] == true ? 'stop' : 'wait', s),
-    Facts([('Operator', r['operator'] as String?), ('In use', r['own'] == true ? 'Yes' : 'No, only heard'), ('Strength', level(r)), ('Band', r['band'] == null ? null : '${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'), ('Area code', r['area'] == null ? null : '${r['area']}'), ('Cell number', r['cell'] == null ? 'Not given' : '${r['cell']}'), ('Network', r['mcc'] == null ? null : '${r['mcc']} ${r['mnc'] ?? ''}'), ('Radio channel', r['channel'] == null ? null : '${r['channel']}'), ('Radio code', r['code'] == null ? null : '${r['code']}')]),
-    if (r['cell'] != null) _place(seen, '${r['mcc']}-${r['mnc']}-${r['area']}-${r['cell']}'),
-    if (r['cell'] == null) say(c, 'Neighbours often don’t say who they are until the phone uses them.'),
-  ]); }
   return [
     Fig(max(3, min(l.length, 5)) * 38, 'Towers by strength', (c, s, t) => towers(c, Offset.zero & s, l, t)),
     say(context, 'The filled bar is the tower in use. Longer is stronger.', top: 0),
     for (final r in l) Line(
-      lead: Icon(LucideIcons.radioTower, size: 20, color: r['odd'] == true ? t.stop : t.ink), title: name(r),
+      lead: Icon(LucideIcons.radioTower, size: 20, color: r['odd'] == true ? t.stop : t.ink), title: towerName(r),
       sub: r['odd'] == true ? 'Looks odd: ${(r['signs'] as List).first}' : [r['own'] == true ? 'In use' : 'Heard', if (r['operator'] != null && '${r['operator']}'.isNotEmpty) '${r['operator']}', if (r['band'] != null) 'band ${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'].join(', '),
-      subColor: r['odd'] == true ? t.stop : null, lines: r['odd'] == true ? 2 : 1, end: figure(context, (r['level'] as num) <= -140 ? '' : '${r['level']} dBm'), onTap: () => show(r),
+      subColor: r['odd'] == true ? t.stop : null, lines: r['odd'] == true ? 2 : 1, end: figure(context, (r['level'] as num) <= -140 ? '' : '${r['level']} dBm'), onTap: () => showTower(context, r),
     ),
     const Note('Towers aren’t compared with a public map. Backchatter goes by how a tower behaves, and by the ones you’ve met here before.'),
   ];

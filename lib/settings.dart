@@ -23,7 +23,7 @@ class SettingsPage extends StatelessWidget {
       Line(title: 'Lock with your fingerprint', sub: p.secure ? 'Asks after the screen was off, or after 5 minutes away.' : 'Set a screen lock in Android first', lines: 2, end: Toggle(p.lock, p.secure ? (v) { p.set('lock', v ? null : 'off'); p.glance(); } : null, name: 'Lock with your fingerprint')),
       Builder(builder: (_) { final blocked = p.prefs['shots'] == null ? p.lock && p.secure : p.prefs['shots'] == 'off'; return Line(title: 'Block screenshots', sub: blocked ? 'No screenshots or screen recording of Backchatter, and no preview among recent apps' : 'Screenshots and screen recording work', lines: 2, end: Toggle(blocked, (v) => p.set('shots', v ? 'off' : 'on'), name: 'Block screenshots')); }),
       const Head('Kept on this phone'),
-      const Facts([('Network logs', '7 days'), ('Captures', '7 days'), ('Towers, satellites, Wi-Fi and tags', '3 months'), ('Bluetooth', '1 day'), ('App records', 'Until you delete them')]),
+      const Facts([('Network logs', '7 days'), ('Captures', '7 days'), ('Towers, satellites, Wi-Fi and tags', '3 months'), ('Bluetooth', '1 day'), ('Pieces of the street map', '30 days'), ('App records', 'Until you delete them')]),
       Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 8), child: Text('The database is encrypted with a key in the phone’s secure hardware. Packet files are kept beside it, closed to other apps. None of it is part of a backup.', style: sans(13, c: t.dim))),
       Line(icon: LucideIcons.trash2, title: 'Delete network logs and captures', sub: 'App records stay', onTap: () async {
         if (!await sure(context, 'Delete all logs and captures?', 'Every connection and every capture goes. App records stay.', 'Delete')) return;

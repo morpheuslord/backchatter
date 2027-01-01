@@ -285,7 +285,7 @@ class MainActivity : FlutterActivity() {
             "prefs" -> getSharedPreferences("app", MODE_PRIVATE).all.mapValues { it.value.toString() } + ("version" to packageManager.getPackageInfo(packageName, 0).versionName)
             "pref" -> { runOnUiThread { window.decorView.post { hide() } }; getSharedPreferences("app", MODE_PRIVATE).edit().putString(call.argument("key"), call.argument("value")).apply(); null }
             "wipe" -> { store.wipe(); null }
-            "wipeTools" -> { store.wipeTools(); Live.tell("runs"); null }
+            "wipeTools" -> { store.wipeTools(); Street.forget(this); Live.tell("runs"); null }
             "packets" -> Tape.size(this, (call.arguments as Number).toLong())
             "packetsSave" -> Tape.save(this, call.argument<Number>("id")!!.toLong(), call.argument<String>("name") ?: "")
             "forget" -> { store.transact { store.forget((call.arguments as Number).toLong()) }; null }
