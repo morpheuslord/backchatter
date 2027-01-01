@@ -121,6 +121,9 @@ def ours(log: str) -> str:
                 print(f"      Not the app's: {who[1]} crashed. " + " | ".join(y.split(": ", 1)[-1] for y in block[2:4])[:200])
                 continue
             out += block
+        elif "Fatal signal" in x and (who := re.search(r"pid \d+ \((.+?)\)", x)) and "chatter" not in who[1]:
+            # Android keeps the last 15 letters of a program's name, so the app's own programs all hold "chatter".
+            print(f"      Not the app's: the program {who[1]} crashed")
         elif re.search(r"Fatal signal|ANR in app\.backchatter|E/flutter|Unhandled Exception", x):
             out.append(x)
     return "\n".join(out)
