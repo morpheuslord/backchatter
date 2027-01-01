@@ -32,7 +32,7 @@ Then choose what the phone sends. Contents of decrypted requests and packet file
 
 ### Whole packets
 
-The server can also receive every packet of the phone's traffic in real time. The app asks you before the first ones go. **Send whole packets** on the same page stops it again, and shows how much was sent.
+The server can also receive every packet of the phone's traffic in real time. The app asks you before the first ones go, when you open **Your server**. Until you agree, none are sent. **Send whole packets** on the same page stops it again, and shows how much was sent.
 
 !!! warning "Nothing is removed from packets"
 
