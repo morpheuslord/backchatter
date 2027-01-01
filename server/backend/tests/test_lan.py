@@ -1,4 +1,4 @@
-"""The plain LAN address, http://192.168.x.x:3333, next to the domain on the same port."""
+"""This machine's bare address at home: https://192.168.x.x:3443 for browsers, http://192.168.x.x:3333 for phones only."""
 
 import hashlib
 import hmac
@@ -16,8 +16,8 @@ from backchatter.crypto import b64
 from .conftest import LAB, ORIGIN
 from .phone import Phone, now, rec
 
-HOST = "192.168.1.5:3333"
-PLAIN = {**LAB, "X-BC-Route": "front", "X-BC-Address": "192.168.1.30", "Host": HOST, "Origin": f"http://{HOST}", "User-Agent": "Mozilla/5.0 (X11; Linux) Firefox/140"}
+HOST = "192.168.1.5:3443"
+PLAIN = {**LAB, "X-BC-Route": "home", "X-BC-Address": "192.168.1.30", "Host": HOST, "Origin": f"https://{HOST}", "User-Agent": "Mozilla/5.0 (X11; Linux) Firefox/140"}
 
 
 @pytest.fixture
@@ -31,10 +31,21 @@ def route(services, **headers) -> str:
 
 def test_which_way_in(services):
     assert route(services) == "lan"
-    assert route(services, Host="[fd00::5]:3333") == "lan"
+    assert route(services, Host="[fd00::5]:3443") == "lan"
     for other in ({"Host": "backchatter.example.com"}, {"Host": "evil.example:3333"}, {"Host": "8.8.8.8:3333"}, {"X_BC_Address": "8.8.8.8"},
-                  {"Cf_Connecting_Ip": "203.0.113.9"}, {"Cf_Ray": "x"}, {"X_Proxy_Secret": "guess"}):
+                  {"Cf_Connecting_Ip": "203.0.113.9"}, {"Cf_Ray": "x"}, {"X_Proxy_Secret": "guess"}, {"X_BC_Route": "relayed"}):
         assert route(services, **other) == "tunnel", other
+    # Without HTTPS the address is for phones. A browser gets nothing there, least of all a cookie.
+    r = httpx.get(services["api"] + "/api/auth/state", headers={**PLAIN, "X-BC-Route": "front", "Host": "192.168.1.5:3333"})
+    assert r.status_code == 403 and "3443" in r.json()["detail"]
+
+
+def test_only_our_own_page_can_send(services):
+    def ask(**h):
+        return httpx.post(services["api"] + "/api/auth/phone", headers={**PLAIN, **h}, json={}).status_code
+
+    for origin in ("http://192.168.1.5:3443", "https://192.168.1.5", "https://192.168.1.6:3443", "https://evil.example", "https://192.168.1.5:3443.evil.example", "null", ""):
+        assert ask(Origin=origin) == 403, origin
 
 
 def approve(web, phone, number=None, **body):
@@ -80,8 +91,8 @@ def test_the_phone_signs_a_browser_in(services, web, phone, owner):
     assert change() == 200
     for wrong in ("example.com:3333", "8.8.8.8:3333", "192.168.1.5:x"):
         assert web.put("/api/auth/lan", json={"address": wrong}).status_code == 400
-    assert phone.ask("server") == {"lan": f"http://{HOST}"}
-    assert json.loads(owner.post("/api/devices/code").json()["qr"])["lan"] == f"http://{HOST}"
+    assert phone.ask("server") == {"lan": "http://192.168.1.5:3333"}
+    assert json.loads(owner.post("/api/devices/code").json()["qr"])["lan"] == "http://192.168.1.5:3333"
     assert web.post("/api/auth/logout").status_code == 200
     assert web.get("/api/records").status_code == 401
 
@@ -92,11 +103,8 @@ def test_a_wrong_number_lets_nobody_in(web, phone):
     assert web.get("/api/records").status_code == 401
 
 
-def test_recovery_code_works_at_home_and_setup_does_not(web, owner):
+def test_setup_needs_the_domain(web, owner):
     assert web.post("/api/auth/setup/begin", json={"code": "0"}).status_code == 403
-    assert web.post("/api/auth/recover", json={"code": owner.secrets["codes"][-1]}).status_code == 200
-    assert web.get("/api/records").status_code == 200
-    assert web.post("/api/auth/passkeys/begin").status_code == 403
 
 
 def test_someone_posing_as_cloudflare_shows_in_the_log(monkeypatch):
@@ -116,7 +124,7 @@ def proof(phone, purpose, ident, when, status, body) -> str:
 
 
 def test_the_phone_delivers_over_the_lan_and_knows_who_answered(services, phone, owner):
-    at_home = Phone(services["ingest"], headers={k: v for k, v in PLAIN.items() if k != "Origin"})
+    at_home = Phone(services["ingest"], headers={k: v for k, v in PLAIN.items() if k != "Origin"} | {"X-BC-Route": "front", "Host": "192.168.1.5:3333"})
     at_home.__dict__.update({k: v for k, v in phone.__dict__.items() if k != "http"})
     ident, when, body = at_home.batch([rec("event", {"title": "At home"})])
     for _ in range(2):
@@ -138,3 +146,61 @@ def test_live_answers_can_be_proved(services, phone):
         ws.send(len(head).to_bytes(2, "big") + head + body)
         mac, _, text = ws.recv().partition(".")
         assert json.loads(text)["stored"] == 1 and mac == proof(phone, "live", ident, when, 200, text.encode())
+
+
+def test_secrets_stay_off_the_lan(services, web, phone, owner):
+    assert web.post("/api/auth/recover", json={"code": "x"}).status_code == 403
+    assert httpx.post(services["ingest"] + "/ingest/v1/pair", headers=PLAIN, json={"code": "x"}).status_code == 403
+    web.get(f"/api/auth/approval/{approve(web, phone)}")
+    for path in ("devices/x", "auth/passkeys/x"):
+        assert web.delete(f"/api/{path}").status_code == 403, path
+
+
+def test_the_lan_cannot_flood_the_phone(services, web, phone, owner):
+    before = len(phone.ask("approvals"))
+
+    def ask(n):
+        return httpx.post(services["api"] + "/api/auth/phone", headers={**PLAIN, "X-BC-Address": f"192.168.1.{n}"}, json={}).status_code
+
+    assert [ask(n) for n in (101, 101, 102, 103)] == [200] * 4
+    assert ask(104) == 429 and ask(103) == 200
+    assert len(phone.ask("approvals")) == before + 3
+    for a in phone.ask("approvals"):
+        phone.approve(a["id"], a["numbers"][0])
+    assert ask(104) == 200
+
+
+def test_running_scans_are_shown_and_not_stored(services, owner, phone):
+    from websockets.sync.client import connect
+    t = now()
+    lines = [{"kind": "scan", "tool": tool, "at": at, "place": {"lat": 1, "lon": 2}, "body": {"sats": [{"svid": 7}]}}
+             for tool, at in (("sat", t), ("ble", t), ("wifi", t - 120_000))]
+    import threading
+    got = []
+
+    def watch():
+        with owner.stream("GET", "/api/live") as r:
+            for x in r.iter_lines():
+                if x.startswith("data: "):
+                    got.append(json.loads(x[6:]))
+                    if got[-1]["type"] == "scan":
+                        return
+
+    w = threading.Thread(target=watch, daemon=True)
+    w.start()
+    with connect(services["ingest"].replace("http", "ws") + "/ingest/v1/live", additional_headers={**LAB, **phone.headers("live", str(uuid.uuid4()), t)}) as ws:
+        for _ in range(3):
+            ident, when, body = phone.batch(lines, purpose="live")
+            head = json.dumps({"id": ident, "time": when, "sig": phone.sign("live", ident, when, body)}).encode()
+            ws.send(len(head).to_bytes(2, "big") + head + body)
+            assert json.loads(ws.recv()) == {"id": ident, "stored": 0, "duplicate": 0, "refused": []}
+            w.join(1)
+    scan = got[-1]
+    assert scan["type"] == "scan" and scan["tool"] == "sat" and scan["body"] == {"sats": [{"svid": 7}]}
+
+
+def test_streets(services, owner):
+    assert httpx.get(services["api"] + "/api/map/0/0/0", headers=LAB).status_code == 401
+    assert owner.get("/api/map/3/8/0").status_code == 404
+    r = owner.get("/api/map/3/1/1")  # no way out in tests, and the page is told why
+    assert r.status_code == 503 and r.json()["detail"]

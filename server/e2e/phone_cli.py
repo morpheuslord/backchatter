@@ -79,6 +79,8 @@ def records(p: Phone) -> list[dict]:
         out += [rec("cert", {"host": h, "app": "com.shop.app", "subject": f"CN={h}", "issuer": "CN=R11, O=Let's Encrypt", "from": t - 60 * DAY, "to": t + 30 * DAY, "sha256": "ab" * 32, "pinned": h.startswith("api.shop")}, t - DAY),
                 rec("server", {"host": h, "ip": "203.0.113.7", "country": "DE", "owner": "Example Hosting", "tls": "1.3"}, t - DAY)]
     route = json.loads(Path(os.environ.get("ROUTE", "/mnt/project-files/server-design/site/data/route.json")).read_text())
+    for n in range(30):  # a house: every network heard from the same spot
+        out.append(rec("wifi.seen", {"ssid": f"Neighbour {n}", "bssid": f"02:99:00:00:00:{n:02x}", "channel": [1, 6, 11, 36, 149][n % 5], "dbm": -38 - n * 2, "security": "WPA2"}, t - 3 * HOUR, place={"lat": 12.9611, "lon": 77.6387}))
     for i, (lon, lat, dbm, k) in enumerate(route["route"]):
         place = {"lat": lat, "lon": lon}
         at = t - 20 * HOUR + i * 15_000
@@ -108,20 +110,28 @@ def records(p: Phone) -> list[dict]:
     return out
 
 
-async def live(p: Phone, seconds: int):
+async def live(p: Phone, seconds: int, scan: bool = False):
     import websockets
 
     url = str(p.http.base_url).replace("http", "ws", 1).rstrip("/") + "/ingest/v1/live"
     ctx = ssl.create_default_context(cafile=os.environ.get("BC_CA"))
     ident, when = str(uuid.uuid4()), now()
     async with websockets.connect(url, ssl=ctx, additional_headers=p.headers("live", ident, when)) as ws:
-        for _ in range(seconds * 2):
-            ident, when, body = p.batch([flow(now(), R.choice(APPS)[0]) for _ in range(R.randrange(1, 4))], purpose="live")
+        for i in range(seconds * 2):
+            ident, when, body = p.batch(scans(i) if scan else [flow(now(), R.choice(APPS)[0]) for _ in range(R.randrange(1, 4))], purpose="live")
             head = json.dumps({"id": ident, "time": when, "sig": p.sign("live", ident, when, body)}).encode()
             await ws.send(struct.pack(">H", len(head)) + head + body)
             a = json.loads(await ws.recv())
             assert a["id"] == ident and not a["refused"], a
             await asyncio.sleep(0.5)
+
+
+def scans(i: int) -> list[dict]:
+    place = {"lat": 12.9352, "lon": 77.6245}
+    sats = [{"system": s, "svid": n, "cn0": 20 + (n * 7 + i) % 25, "az": (n * 47 + i) % 360, "el": 10 + n * 11 % 75, "used": n % 3 != 0} for s in ("GPS", "Galileo") for n in range(1, 9)]
+    nets = [{"ssid": f"Live {n}", "bssid": f"02:aa:00:00:00:{n:02x}", "channel": [1, 6, 11, 44][n % 4], "dbm": -45 - n * 2 + i % 3, "security": "WPA2"} for n in range(12)]
+    cells = [{"radio": "LTE", "mcc": 404, "mnc": 45, "tac": 1201, "cid": 999_000 + n, "dbm": -90 - n * 5, "operator": "Sample Mobile"} for n in range(3)]
+    return [{"kind": "scan", "tool": t, "at": now(), "place": place, "body": b} for t, b in (("sat", {"sats": sats}), ("wifi", {"networks": nets}), ("cell", {"cells": cells}))]
 
 
 def main():
@@ -148,6 +158,8 @@ def main():
         print(p.approve(w[0]["id"], n).status_code)
     elif cmd == "live":
         asyncio.run(live(load(), int(a[0])))
+    elif cmd == "scan":
+        asyncio.run(live(load(), int(a[0]), scan=True))
 
 
 if __name__ == "__main__":

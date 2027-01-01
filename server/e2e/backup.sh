@@ -10,11 +10,12 @@ want() { got=$(ask "$2" ${3:-}); [ "$got" = "$1" ] && echo "ok $1 $2" || { echo 
 echo "--- a stranger, who also claims to be on the lab network"
 want 200 /api/auth/state
 docker compose exec -T caddy wget -qO- --header 'X-BC-Route: lab' http://127.0.0.1:8080/api/auth/state; echo
-for x in /api/records /api/overview /api/auth/access /api/ai/providers /maps/map.pmtiles; do want 401 $x; done
+for x in /api/records /api/overview /api/auth/access /api/ai/providers /api/map/0/0/0; do want 401 $x; done
 want 413 /api/auth/login/finish 2000000
 want 401 /ingest/v1/batches 8000000
 want 413 /ingest/v1/pair 9500000
-[ "$(docker compose ps --format '{{.Ports}}' | grep -o '[0-9.]*:[0-9]*->' | sort -u)" = "0.0.0.0:3333->" ] && echo "ok only port 3333 is open on this machine"
+[ "$(docker compose ps --format '{{.Ports}}' | grep -o '[0-9.]*:[0-9]*->' | sort -u)" = "0.0.0.0:3333->
+0.0.0.0:3443->" ] && echo "ok only ports 3333 and 3443 are open on this machine"
 echo "--- backup"
 rm -rf backups && mkdir backups
 scripts/backup-key.sh | sed -n 's/^AGE-SECRET-KEY.*/&/p' > /tmp/e2e/age.txt

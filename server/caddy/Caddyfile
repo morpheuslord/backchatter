@@ -3,6 +3,14 @@
 	admin off
 	persist_config off
 	skip_install_trust
+	# Browsers send no name when they open a bare address. They then get the certificate for this one.
+	default_sni {$LAN_ADDRESS:backchatter.home.arpa}
+	# A certificate that changes every day would bring the browser's warning back every day.
+	pki {
+		ca local {
+			intermediate_lifetime 3000d
+		}
+	}
 	log default {
 		format filter {
 			wrap json
@@ -18,6 +26,44 @@
 
 import common.caddy
 
+# The public half of our certificate authority, for people who want to install it
+(certificate) {
+	handle /home-certificate.crt {
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type application/x-x509-ca-cert
+		file_server
+	}
+}
+
+# For cloudflared, and for phones, which encrypt and sign what they send. A browser that comes to the bare address goes on to HTTPS.
 http://:8080 {
+	@bare {
+		header_regexp h Host ^(\[[0-9A-Fa-f:.]+\]|[0-9.]+)(:[0-9]+)?$
+		not path /ingest/*
+		not header Cf-Connecting-Ip *
+	}
+	redir @bare https://{re.h.1}:{$HTTPS_PORT:3443}{uri} 307
+	import certificate
 	import server front {remote_host}
+}
+
+(home) {
+	import certificate
+	import server home {remote_host}
+}
+
+# For browsers at home: https://<this machine's address>:3443. The first block gives the certificate its name, the second
+# answers at every address.
+https://{$LAN_ADDRESS:backchatter.home.arpa}:8443 {
+	tls {
+		issuer internal {
+			lifetime 397d
+		}
+	}
+	import home
+}
+
+https://:8443 {
+	import home
 }

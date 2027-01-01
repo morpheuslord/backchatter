@@ -7,6 +7,7 @@ NFC tag library, and sign-ins that are waiting for approval.
 import asyncio
 import hashlib
 import json
+import re
 import time
 import uuid
 
@@ -15,7 +16,14 @@ from psycopg.types.json import Jsonb
 from starlette.requests import HTTPConnection
 
 from . import config, crypto, db, records
-from .net import limit, route_of, visitor
+from .net import limit, visitor
+from .net import route_of as door
+
+
+def route_of(c: HTTPConnection) -> str:
+    """Phones use the plain address at home and encrypt everything themselves, so for them it is the home network."""
+    return "lan" if door(c) == "plain" else door(c)
+
 
 app = FastAPI(title="Backchatter ingest", lifespan=db.lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -47,6 +55,8 @@ async def body_of(request: Request, most: int) -> bytes:
 @app.post("/ingest/v1/pair")
 async def pair(request: Request):
     """Trade the one-time code from the QR for a paired device. The owner still has to confirm the digits."""
+    if route_of(request) != "tunnel" and route_of(request) != "lab":  # its answer is not proved to be ours, so the phone must use the domain
+        raise HTTPException(403, "Pair at the address that starts with https")
     await limit(f"pair:{visitor(request)}", 20, 300)
     try:
         b = json.loads(await body_of(request, 20_000))
@@ -166,6 +176,12 @@ async def take(d: dict, ident: str, when: str, body: bytes, route: str, live: bo
     if not lines:  # a sign of life on the live copy
         await db.run("UPDATE devices SET last_seen=now(), last_route=%s WHERE id=%s", route, d["id"])
         return {"batch": ident, "stored": 0, "duplicate": 0, "refused": 0, "records": []}
+    if live:
+        scans, lines = [x for x in lines if isinstance(x, dict) and x.get("kind") == "scan"], [x for x in lines if not (isinstance(x, dict) and x.get("kind") == "scan")]
+        for x in scans[-10:]:
+            await show(d["id"], x)
+        if not lines:
+            return {"batch": ident, "stored": 0, "duplicate": 0, "refused": 0, "records": []}
     receipts, new = await records.store(lines, d["id"])
     n = {k: sum(r["is"] == k for r in receipts) for k in ("stored", "duplicate", "refused")}
     receipt = {"batch": ident, **n, "records": receipts}
@@ -184,8 +200,27 @@ async def take(d: dict, ident: str, when: str, body: bytes, route: str, live: bo
         ][-200:]
         await db.redis.publish(
             "live", json.dumps({"type": "records", "device": d["id"], "stored": n["stored"], "live": live,
-                                "records": shown}))
+                                "kinds": sorted({r["kind"] for r in new}), "records": shown}))
     return receipt
+
+
+async def show(device: str, x: dict) -> None:
+    """What a running scan hears right now. Shown on open pages and forgotten after 30 seconds, never stored."""
+    tool, at, body, place = x.get("tool"), x.get("at"), x.get("body"), x.get("place")
+    if not isinstance(tool, str) or not re.fullmatch(r"[a-z]{2,12}", tool) or tool in ("ble", "bluetooth") or not isinstance(body, dict):
+        return
+    if isinstance(at, bool) or not isinstance(at, int | float) or abs(time.time() * 1000 - at) > 60_000 or len(json.dumps(x)) > 65_536:
+        return
+    try:
+        at_place = {"lat": float(place["lat"]), "lon": float(place["lon"]), "rounded_m": place.get("rounded_m")} if isinstance(place, dict) else None
+    except (KeyError, TypeError, ValueError):
+        at_place = None
+    text = json.dumps({"type": "scan", "device": device, "tool": tool, "at": int(at), "place": at_place, "ended": x.get("ended") is True, "body": body})
+    if x.get("ended") is True:
+        await db.redis.delete(f"scan:{device}:{tool}")
+    else:
+        await db.redis.set(f"scan:{device}:{tool}", text, ex=30)
+    await db.redis.publish("live", text)
 
 
 @app.post("/ingest/v1/batches")

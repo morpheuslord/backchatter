@@ -125,6 +125,23 @@ A file is named by its SHA-256 and goes in parts of 8 MB (8,388,608 bytes, the l
 The server answers each one with `{"id":"...","stored":12,"duplicate":0,"refused":[...]}`. Keep a batch until its answer arrives. Send an empty batch
 (no lines) every 60 seconds when there is nothing else, because the server hangs up after 120 seconds.
 
+### Scans while they run
+
+A message on the live copy may also hold lines of the kind `scan`, which show what a tool hears right now:
+
+    {"kind":"scan","tool":"sat","at":1798781095646,"place":{"lat":52.52,"lon":13.40},"body":{"sats":[...]}}
+
+| tool | body |
+|---|---|
+| `sat` | sats: items as in `sat.seen` |
+| `cell` | cells: a list of items as in `tower.seen` |
+| `wifi` | networks: a list of items as in `wifi.seen` |
+| any other, 2 to 12 letters | title, detail |
+
+They need no `id`, are never stored and are not counted in the answer. Open pages show them at once, and the server forgets them after 30 seconds. Send one a
+second at most for each tool, always with everything heard now, and drop one that has to wait when a newer one is ready. End with `"ended":true`. A line of more
+than 64 KB, or more than a minute old, is ignored, and so is Bluetooth. The finished scan still goes as its usual records.
+
 ## At home, over plain HTTP
 
 A phone may send to `lan` first and fall back to `url`. `GET /ingest/v1/server`, purpose `server`, answers like the three below with

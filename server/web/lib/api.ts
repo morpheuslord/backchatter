@@ -66,6 +66,18 @@ export function useLive(f: (m: any) => void) {
   r.current = f;
   useEffect(() => { const g = (m: any) => r.current(m); ears.add(g); return () => { ears.delete(g); }; }, []);
 }
+/** What a scan on the phone hears right now. Null when none runs. `seen` is called when finished results of `kind` arrive. */
+export function useScan(tool: string, kind: string, device: string | null | undefined, seen: () => void) {
+  const [scan, set] = useState<any>(null), last = useRef(0), go = useRef(seen);
+  go.current = seen;
+  useLive(m => {
+    if (device && m.device !== device) return;
+    if (m.type === 'scan' && m.tool === tool) { set(m.ended ? null : m); if (m.ended) setTimeout(() => go.current(), 800); }
+    if (m.type === 'records' && m.kinds?.includes(kind) && Date.now() - last.current > 2000) { last.current = Date.now(); setTimeout(() => go.current(), 300); }
+  });
+  useEffect(() => { if (!scan) return; const t = setTimeout(() => set(null), 10_000); return () => clearTimeout(t); }, [scan]);
+  return scan;
+}
 export async function download(path: string, name: string, why?: string) {
   const go = () => fetch('/api' + path);
   let r = await go();
