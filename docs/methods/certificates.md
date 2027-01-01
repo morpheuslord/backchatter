@@ -11,7 +11,7 @@ Sorts every installed app by whether its traffic can be decrypted. It reads each
 | Readable now | A browser, a debug build, an app whose [network settings](#network-security-config) accept user certificates, or one built for Android 6 or older |
 | Needs a copy | Only its network settings refuse |
 | Check by itself | Built with Unity, which may bring its own network code |
-| Closed | Contains `libflutter.so`, which ignores added certificates, or `libpairipcore.so`, which checks the app's signature |
+| Closed | Contains `libflutter.so`, which ignores added certificates, or Google Play's protection (PairIP), found by its library or by its name in the app's manifest |
 | Never | Android's own parts and Backchatter itself |
 
 Limits
@@ -81,7 +81,7 @@ Tested
 
 ## Test copy
 
-Builds the same app with new network settings: it accepts Android's certificates, yours and the app's own, and pins nothing in those settings. The code stays as it is. The copy is signed with a key made on your phone and takes the original's place.
+Builds the same app with new network settings: it accepts Android's certificates, yours and the app's own, and pins nothing in those settings. The code stays as it is. The copy is signed with a key made on your phone and takes the original's place. Several copies can exist at once, and each original is kept until you delete it.
 
 Needs
 :   Permission to test the app.
@@ -92,6 +92,7 @@ Limits
 :   Doesn't help against pins in code, Flutter, or native TLS code.
 :   Google sign-in and push messages usually fail, because the signature is new.
 :   Apps that check their signature or use Play Integrity may refuse to work.
+:   Apps with Google Play's protection open its licence page instead. Backchatter warns first and asks again.
 :   System apps, and apps that share their data with others of the same maker, can't be copied.
 
 Tested
@@ -108,11 +109,35 @@ Needs
 Limits
 :   Starts empty. Android doesn't let anyone move the original's data into it without root.
 :   Everything that stops a test copy stops a clone too. An app that compares its package name may also refuse.
-:   Apps recognised as banking, payment, password or health are refused.
-:   The page has buttons to browse, save and restore the clone's data. They don't work yet.
+:   Its data can't be browsed or saved yet.
 
 Tested
-:   <span class="is-wait">Code tests.</span> None has been installed on a phone
+:   <span class="is-wait">Code tests</span>
+
+## System certificate
+
+On a rooted phone, adds Backchatter's certificate to Android's own for a short session. Apps that trust only the system then accept it, with no copy needed. Without root, this stays hidden.
+
+| Android | How |
+|---|---|
+| 14 and newer | Mounts a copy of the certificate folder with yours added, over the original |
+| 13 and older | Writes one file to the system partition |
+
+Before it mounts anything, it checks that none of the phone's own certificates is missing from the copy. It refuses if another module already mounts over that folder.
+
+Needs
+:   Root, and your consent when the root tool asks.
+
+Limits
+:   Every app trusts the certificate meanwhile, not only the chosen one.
+:   15 minutes, or until the screen locks. If Backchatter was closed before that, it cleans up the next time it starts.
+:   Doesn't help against pins, Flutter or native TLS code.
+
+Check afterwards
+:   Look for the certificate under **System** in Android's list of trusted credentials. On Android 14 and newer a restart removes what is left. On older versions the file survives a restart.
+
+Tested
+:   <span class="is-no">Never run on a rooted phone.</span> Code tests cover its decisions only
 
 ## Package analysis
 

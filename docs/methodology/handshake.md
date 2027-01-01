@@ -38,6 +38,7 @@ You need to be one end of the connection, or get the key from one end.
 |---|---|---|
 | [Your own certificate](../methods/interception.md#tls-interception) | The app connects to Backchatter, and Backchatter to the server. Each side has its own key | <span class="is-ok">Works</span> when the app accepts your certificate |
 | [Test copy](../methods/certificates.md#test-copy) or [clone](../methods/certificates.md#clone) | Changes the app so that it accepts your certificate | <span class="is-wait">Being tested</span> |
+| [System certificate](../methods/certificates.md#system-certificate) | On a rooted phone, puts yours among Android's own | <span class="is-no">Never run on one</span> |
 | [TLS key log](../methods/interception.md#tls-key-log) | One end writes down its session secrets, and Wireshark reads the recording with them | <span class="is-no">Planned</span> |
 
 That is why the app asks you to install a certificate of its own. The certificates it collects from apps and servers tell you what an app trusts, which decides whether yours will be accepted.

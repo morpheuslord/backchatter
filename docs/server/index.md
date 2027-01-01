@@ -31,7 +31,7 @@ The server can't transmit radio signals, and it can't send commands to the phone
 ## Pair your phone
 
 1. [Install the server](install.md) and sign in.
-2. On the server, open **Devices** and add a phone. It shows a code that works for 5 minutes.
+2. At your domain, open **Devices** and add a phone. It shows a code that works for 5 minutes.
 3. In the app, open **Settings**, then **Your server**, and scan the code.
 4. Compare the numbers on both screens. If they differ, tap **They're different**: someone is in between.
 
@@ -47,7 +47,7 @@ Then choose what the phone sends. Contents of decrypted requests and packet file
 2. The server checks the signature, cleans the records a second time, and stores them.
 3. It answers for every record: stored, already there, or refused with a reason.
 
-Cloudflare Tunnel carries all of this. Cloudflare ends the outer encryption at its edge, so the inner one keeps the records private on their way in. The pages you open in the browser don't have that second layer. See [What Cloudflare can see](install.md#what-cloudflare-can-see).
+The phone sends to your domain, so Cloudflare Tunnel carries all of this. Cloudflare ends the outer encryption at its edge, so the inner one keeps the records private on their way in. The pages you open in the browser don't have that second layer. See [Who can read what](install.md#who-can-read-what).
 
 Live forwarding sends a copy. Your phone's own traffic doesn't pass through the server.
 

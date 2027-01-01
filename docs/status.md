@@ -7,7 +7,6 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 !!! bug "Known problems"
 
     - The app could stop responding after longer use. A fix is in, but not confirmed on a phone yet. If it happens again, **Settings**, then **Why the app last closed**, saves the reason to a file.
-    - The buttons that browse, save and restore the data of a [clone](app/decryption.md#keep-the-original) don't work yet.
 
 ## App
 
@@ -18,7 +17,9 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 | Holding and resending | <span class="is-wait">Written, being tested</span> |
 | Readable apps | <span class="is-ok">Works on a phone</span> |
 | Certificates of other apps, deep search, test copies | <span class="is-wait">Written, being tested.</span> Many apps stay closed even as a copy |
-| Clones beside the original | <span class="is-wait">Written.</span> None installed on a phone yet |
+| Clones beside the original | <span class="is-wait">Written, being tested.</span> Their data can't be browsed or saved yet |
+| Forwarding to Burp, rebuilt packet file | <span class="is-wait">Written.</span> Code tests only |
+| System certificate on rooted phones | <span class="is-no">Never run on a rooted phone</span> |
 | Wi-Fi, Bluetooth, towers, satellites, maps | <span class="is-wait">Written, being tested</span> |
 | The other tools, findings, sweeps | <span class="is-wait">Written, being tested</span> |
 | Fingerprint lock | <span class="is-wait">Written, being tested</span> |
@@ -26,7 +27,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 | NFC and RFID | <span class="is-no">Not tried with real tags or readers</span> |
 | USB-C | <span class="is-no">Not tried with real devices</span> |
 | Writing or sending outside 13.56 MHz | <span class="is-no">Not built</span> |
-| TLS key log for Wireshark, tools for rooted phones | <span class="is-no">Planned</span> |
+| TLS key log for Wireshark | <span class="is-no">Planned</span> |
 | Link to the add-on board | <span class="is-wait">Works with a simulated board.</span> Never tried on a real one |
 
 ## Server
@@ -35,6 +36,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 |---|---|
 | Receiving, cleaning, search, sign-in, web interface | <span class="is-ok">Tested in running containers</span> with made-up data |
 | Backup and restore | <span class="is-ok">Tested in running containers</span> |
+| Sign-in at the plain address, with the phone | <span class="is-ok">Tested in running containers</span> with a simulated phone |
 | Access check for the tunnel | <span class="is-ok">Tested.</span> A real Cloudflare Tunnel hasn't been tried |
 | AI analysis | <span class="is-wait">Written.</span> Not tried with a real Ollama or a cloud key |
 | Street maps and satellite orbits | <span class="is-wait">Written.</span> Their downloads haven't been tried |

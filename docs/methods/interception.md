@@ -1,6 +1,6 @@
 # Interception methods
 
-These read the contents of one chosen app's traffic. [Decryption](../app/decryption.md) has the steps on the phone.
+These read the contents of one chosen app's traffic, or hand it to your own tools. [Decryption](../app/decryption.md) has the steps on the phone.
 
 ## TLS interception
 
@@ -22,7 +22,7 @@ Limits
 :   HTTP/1.1 only. An app that insists on HTTP/2, as gRPC does, won't work while it is read.
 :   Up to 2 MB of each body is kept.
 :   WebSockets are passed on and listed, not read.
-:   If the app refuses, its next connection to that server passes untouched.
+:   If the app refuses, its next connection to that server passes untouched, and the list marks it.
 
 Tested
 :   <span class="is-ok">Phone</span>, with an app that accepts added certificates
@@ -85,15 +85,51 @@ Limits
 Tested
 :   <span class="is-wait">Written</span>
 
+## Forward to Burp
+
+Opens a tunnel through an HTTP proxy for every TCP connection of the chosen app, and passes the bytes unchanged. Burp, or a similar tool, does the interception.
+
+```text
+app --> Backchatter --> Burp on your computer --> server
+```
+
+Needs
+:   A proxy your phone can reach, with its certificate installed on the phone.
+:   An app that [accepts that certificate](certificates.md#readable-apps).
+
+Limits
+:   One app at a time, for 15 minutes or until the screen locks. It can't run together with decryption on the phone.
+:   UDP is dropped, so HTTP/3 falls back. Apps that need UDP, such as calls, won't work meanwhile. Name lookups still go out as usual.
+:   If the proxy can't be reached, connections are refused.
+
+Tested
+:   <span class="is-wait">Code tests</span>
+
+## Rebuilt packet file
+
+Writes decrypted requests and answers into a PCAP file as plain HTTP, so Wireshark opens it without keys.
+
+| In the file | |
+|---|---|
+| Host, path, headers, body | As they were read |
+| IP addresses, ports, sequence numbers, packet times | Made up |
+
+Limits
+:   Not evidence of the original packets. For those, record a [packet file](traffic.md#packet-file).
+:   At most 2,000 requests, 256 KB of each body and 32 MB in all.
+:   Contains secrets in the clear.
+
+Tested
+:   <span class="is-wait">Code tests</span>
+
 ## TLS key log
 
 !!! note "Planned, not built"
 
-A key log holds the session secrets of TLS connections. Wireshark uses it to open a packet file. Android apps ignore the `SSLKEYLOGFILE` setting that works for browsers on a computer, so the keys have to come from somewhere else:
+A key log holds the session secrets of TLS connections. Wireshark uses it to open a packet file. For traffic Backchatter has read itself, the [rebuilt packet file](#rebuilt-packet-file) does the job today. Android apps ignore the `SSLKEYLOGFILE` setting that works for browsers on a computer, so the keys have to come from somewhere else:
 
 | Source of the keys | Covers | Needs |
 |---|---|---|
-| Backchatter's own connections | Only what it can decrypt already | Nothing more |
 | A [test copy](certificates.md#test-copy) with a logging library inside | Possibly Flutter apps too | A copy that still starts |
 | A tool that reads them from the running app | Most TLS libraries | A rooted phone |
 
