@@ -117,6 +117,8 @@ class Phone extends ChangeNotifier {
         can = {for (final r in await rows('targets')) r['pkg'] as String: r['can'] as String? ?? 'no'};
         notifyListeners();
       }
+    } on PlatformException catch (_) {
+      // The app can lock while the list loads. Keep the list we have.
     } finally { _appsBusy = false; if (_appsAgain) { _appsAgain = false; loadApps(); } }
   }
 
