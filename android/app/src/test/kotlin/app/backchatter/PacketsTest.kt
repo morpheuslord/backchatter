@@ -52,6 +52,8 @@ class PacketsTest {
         assertEquals(listOf(1, 0, 40, 40), pkts[0].toList())
         assertEquals(listOf(2, 10, 50, 50), pkts[1].toList())
 
+        // A flow is marked announced only once its message reaches the server.
+        pk.confirm(run, seq)
         // The next message: flow a's host is now known, so it is listed again; lost is back to zero.
         pk.submit(grab(1, "flow-a", "a.example", 2_000_000, 30))
         val seq2 = pk.batch(run)
@@ -103,5 +105,77 @@ class PacketsTest {
         assertEquals(0, pk.count(run))
         pk.submit(grab(1, "f", "h", 2_000_000, 40)); val s2 = pk.batch(run)
         assertEquals("the number rose rather than repeating", 2, s2)
+    }
+
+    private fun size(name: String) = Packets::class.java.getDeclaredField(name).apply { isAccessible = true }.get(pk).let { (it as Map<*, *>).size }
+
+    /** Bug 2: a message re-sent on a new connection still names its flows, because marking waits for the confirm. */
+    @Test fun `a message resent after a reconnect still carries its flow names`() {
+        pk.submit(grab(5, "flow-z", "z.example", 0, 40, app = "com.z"))
+        assertEquals(1, pk.batch(run))
+        // First connection: the message goes out, but the socket drops before any answer, so nothing is confirmed.
+        val drop = object : PacketWire {
+            var sent = 0
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray) { sent++ }
+            override fun answer(): JSONObject = throw java.io.IOException("closed")
+        }
+        runCatching { pk.pump(run, drop) }
+        assertEquals(1, drop.sent)
+        // Second connection: the server still has nothing, so the resent first message lists the flow with its names.
+        val ok = object : PacketWire {
+            val sent = ArrayList<ByteArray>()
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray) { sent += raw }
+            override fun answer(): JSONObject = JSONObject().put("have", 1_000_000)
+        }
+        pk.pump(run, ok)
+        val flows = parse(ok.sent.first()).first.getJSONArray("flows")
+        assertEquals("the resent message still names its flow", 1, flows.length())
+        flows.getJSONObject(0).let { assertEquals("com.z", it.getString("app")); assertEquals("z.example", it.getString("host")) }
+    }
+
+    /** Bug 3: over a long run where confirms keep arriving, the in-memory state per message stays small. */
+    @Test fun `frames, seqLost and announce stay bounded as confirms arrive`() {
+        for (i in 0 until 1500) pk.submit(grab(1, "f", "h", i * 2_000_000L, 40)) // each its own one-second message
+        val wire = object : PacketWire {
+            var got = 0; var peak = 0
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray) { got++ }
+            override fun answer(): JSONObject { peak = maxOf(peak, size("frames"), size("seqLost"), size("announce")); return JSONObject().put("have", got) }
+        }
+        pk.pump(run, wire)
+        assertTrue("every message went", wire.got >= 1500)
+        assertEquals("all confirmed", 0, pk.count(run))
+        assertTrue("the per-message state never grew past the in-flight window, was ${wire.peak}", wire.peak <= 16)
+        assertEquals("nothing is left behind once confirmed", 0, size("frames") + size("seqLost") + size("announce"))
+    }
+
+    /** Bug 4: a trim counts the packets it drops as lost, in the database, so a restart still reports the gap. */
+    @Test fun `trimmed packets are counted lost and survive a restart`() {
+        for (i in 0 until 10) pk.submit(grab(1, "f", "h", i * 2_000_000L, 100))
+        assertEquals(7, pk.trim(350))
+        assertEquals("the drop is recorded per run", 7L, (db.all("SELECT lost FROM pseq WHERE run = ?", run).first()["lost"] as Number).toLong())
+        val after = Packets(db) // a restart keeps only what the database holds
+        val seq = after.batch(run)
+        assertEquals("the gap rides out in the next message", 7, parse(after.frame(run, seq)!!).first.getInt("lost"))
+        val seq2 = after.batch(run)
+        assertEquals("and is drained, not counted twice", 0, parse(after.frame(run, seq2)!!).first.getInt("lost"))
+    }
+
+    /** Bug 5: when a numbered message was trimmed away, the server can't confirm past the hole; the phone must not spin. */
+    @Test fun `the phone advances past a hole instead of stalling`() {
+        pk.submit(grab(1, "f", "h", 0, 200)); assertEquals(1, pk.batch(run))
+        pk.submit(grab(1, "f", "h", 2_000_000, 40)); assertEquals(2, pk.batch(run))
+        assertEquals("message one is dropped whole, leaving a hole", 1, pk.trim(40))
+        assertEquals("the hole is recorded as lost", 1L, (db.all("SELECT lost FROM pseq WHERE run = ?", run).first()["lost"] as Number).toLong())
+        val stuck = object : PacketWire {
+            var answers = 0
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray) {}
+            override fun answer(): JSONObject { if (++answers > 100) throw IllegalStateException("pump never stopped"); return JSONObject().put("have", 0) }
+        }
+        pk.pump(run, stuck) // returns rather than spinning forever on a have that can't move
+        assertTrue("pump gave up on the stuck server, answers was ${stuck.answers}", stuck.answers in 1..50)
     }
 }
