@@ -55,6 +55,9 @@ object TestCopy {
         return (keys().getKey(ALIAS, null) as PrivateKey) to cert()!!
     }
 
+    /** The test key and its certificate, shared with the clone flow so both sign with the same on-phone key. */
+    internal fun testKey() = key()
+
     /** What the signer of a test copy looks like in the app record. Null while there never was one. */
     fun signer(): String? = mine ?: runCatching { cert()?.let(X509::sha256) }.getOrNull()?.also { mine = it }
 

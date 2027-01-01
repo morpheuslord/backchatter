@@ -116,7 +116,7 @@ class Store private constructor(private val context: Context) :
     companion object {
         const val KEEP_DAYS = 7
         /** Goes up whenever [TABLES] changes. */
-        private const val VERSION = 7
+        private const val VERSION = 8
         internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
         CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
@@ -150,6 +150,7 @@ class Store private constructor(private val context: Context) :
         CREATE INDEX notice_at ON notice(at);
         CREATE TABLE cert(host TEXT PRIMARY KEY, port INTEGER, first INTEGER, at INTEGER, sent INTEGER, chain TEXT, trusted INTEGER, why TEXT, was TEXT, changed INTEGER);
         CREATE TABLE testcopy(pkg TEXT PRIMARY KEY, label TEXT, at INTEGER, version TEXT, signer TEXT, used INTEGER);
+        CREATE TABLE clone(pkg TEXT PRIMARY KEY, clonePkg TEXT, label TEXT, at INTEGER, version TEXT, used INTEGER);
         CREATE TABLE usage(capture INTEGER, at INTEGER, pkg TEXT, what TEXT);
         CREATE TABLE step(id INTEGER PRIMARY KEY, flow TEXT, pkg TEXT, at INTEGER, run INTEGER, job TEXT, word TEXT, detail TEXT);
         CREATE INDEX step_flow ON step(flow, pkg, id);
