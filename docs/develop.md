@@ -12,7 +12,7 @@
 
 ## App
 
-You need Flutter with Dart 3.14.4 or newer, JDK 17 and the Android SDK.
+You need the Flutter version named in `.flutter-version`, JDK 17 or newer and the Android SDK.
 
 ```sh
 flutter pub get
@@ -58,6 +58,30 @@ IDF_PATH=~/esp-idf make test
 ```
 
 This tests on your computer. [Flash the board](board/flash.md) covers the real build.
+
+## Security scans
+
+On Linux with an x86-64 processor, with curl and uv installed:
+
+```sh
+security/install.sh ~/scanners
+PATH=~/scanners:$PATH security/scan.sh
+```
+
+Name a part to run only that one, such as `security/scan.sh secrets`. The parts are `rules`, `code`, `secrets`, `deps`, `workflows` and `guardrails`.
+
+## On GitHub
+
+| Workflow | Runs when | Does |
+|---|---|---|
+| App | The app changes | Dart analysis and tests, Kotlin tests, permission check, library vulnerabilities |
+| Server | The server changes | Backend tests on real Postgres and Redis, USB reader tests, web build |
+| Firmware | The firmware changes | Tests in the simulator, then a build for both chips |
+| Security | Every push, and Mondays | See [Security](security.md#what-github-checks) |
+| Docs | The docs change | Builds this site. A release also publishes it |
+| Release app | A release is published | Builds the signed APK and adds it to the release |
+
+Name release tags like `v1.0.0`. The release build needs two repository secrets: `ANDROID_KEYSTORE_BASE64`, the signing key file as Base64, and `ANDROID_KEYSTORE_PASSWORD`.
 
 ## Docs
 
