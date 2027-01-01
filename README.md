@@ -81,4 +81,4 @@ Record only devices and networks that are yours, or that you have permission to 
 
 Backchatter is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. Whoever passes it on, changed or not, has to pass on the source under the same licence. It comes without any warranty.
 
-Fonts, icons and libraries from others keep [their own licences](THIRD_PARTY.md).
+The board's firmware has one [extra permission](firmware/LICENSE-EXCEPTION.md), for Espressif's compiled radio libraries. Fonts, icons and libraries from others keep [their own licences](THIRD_PARTY.md).

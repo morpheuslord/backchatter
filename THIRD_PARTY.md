@@ -52,6 +52,8 @@ The full lists with versions are in [`uv.lock`](https://github.com/morpheuslord/
 | Espressif's Wi-Fi and radio libraries | Apache 2.0, given out only as compiled files |
 | FreeRTOS, TinyUSB, cJSON | MIT |
 
+Those compiled libraries come without source code. An [extra permission](https://github.com/morpheuslord/backchatter/blob/main/firmware/LICENSE-EXCEPTION.md), for the firmware only, lets you pass on builds that contain them.
+
 ## Fetched while you use it
 
 Street maps come from [OpenStreetMap](https://www.openstreetmap.org/copyright), under the Open Database License. Tower places come from [BeaconDB](https://beacondb.net/), and satellite orbits from [CelesTrak](https://celestrak.org/). None of this data is in the repository.
