@@ -133,14 +133,19 @@ def probe(url: str, n: int = 1, body: str | None = None) -> None:
     sh(f"am start -n {PROBE}/.ProbeActivity --es url '{url}' --ei n {n} --ei every 400 --es host {MARK}" + (f" --es body '{body}'" if body else ""))
 
 
+def threads() -> None:
+    """Where the app's threads stand right now, or stood in the last files that Android wrote."""
+    adb("root")
+    time.sleep(4)
+    print(sh("""cd /data/anr && for f in $(ls -t | head -3); do echo "== $f"; grep -m1 '^Cmd line' $f; grep -E -A32 '^"(main|1.ui|pool-[0-9]+-thread-[0-9]+)"' $f | cut -c1-170 | head -260; done"""), flush=True)
+
+
 def frozen() -> None:
     """If Android called the app frozen: why, and where its main thread stood."""
     log = adb("logcat", "-d", "-v", "brief", t=90)
     if "ANR in " + APP in log:
         print("\n".join(x[:240] for x in re.findall(r"(?:ANR in app|Reason:|Load:).*", log)[:6]))
-        adb("root")
-        time.sleep(4)
-        print(sh("""cd /data/anr && for f in $(ls -t | head -3); do echo "== $f"; grep -m1 '^Cmd line' $f; grep -E -A32 '^"(main|1.ui|pool-[0-9]+-thread-[0-9]+)"' $f | cut -c1-170 | head -260; done"""), flush=True)
+        threads()
 
 
 def outside() -> None:
@@ -228,12 +233,67 @@ def find(what: str) -> bool:
     return False
 
 
-def tour() -> None:
-    """Opens every page with the app's own lock turned off, because a locked app can't be photographed."""
+def unlocked() -> None:
+    """Starts the app with its own lock turned off, because a locked app can't be photographed."""
     sh(f"am force-stop {APP}")
     sh(f"""run-as {APP} sed -i 's#</map>#<string name="lock">off</string></map>#' shared_prefs/app.xml""")
     sh(f"am start -W -n {APP}/.MainActivity")
     time.sleep(8)
+
+
+def soak(minutes: int = 20) -> None:
+    """Long use: it records, scans and watches a busy app while the tabs are changed. A tab that no longer changes the picture is a freeze."""
+    unlocked()
+    bar = {w: (x, y) for w, x, y in screen() if y > 2100}
+    tabs = [next((at for w, at in bar.items() if w.startswith(t)), None) for t in ("Home", "Apps", "Traffic", "Tools")]
+    check("The tabs are there for the long run", None not in tabs, str(bar))
+    if None in tabs:
+        return
+    for tool in ("Wi-Fi", "Cell towers", "Satellites"):
+        sh(f"input tap {tabs[3][0]} {tabs[3][1]}; input swipe 540 700 540 2000 100; input swipe 540 700 540 2000 100")
+        time.sleep(1)
+        going = find(tool) and (tap("Start", 2) or tap("Run", 1))
+        print(f"      {tool}: {'started' if going else 'not started: ' + words()[:200]}", flush=True)
+        sh("input keyevent 4")
+        time.sleep(1)
+    sh(f"input tap {tabs[0][0]} {tabs[0][1]}")
+    time.sleep(2)
+    going = find("Record") and find("New capture") and find("Start recording")
+    time.sleep(3)
+    print(f"      recording: {bool(going)}", flush=True)
+    shot("6-recording")
+    end, stuck, round_ = time.time() + minutes * 60, 0, 0
+    while time.time() < end and pid() and stuck < 3:
+        probe("https://example.com/", 40)
+        # Most of the time is spent on the live recording, as an owner would.
+        time.sleep(25)
+        sh("input keyevent 4; input keyevent 4")
+        seen = []
+        for x, y in tabs:
+            sh(f"input tap {x} {y}")
+            time.sleep(2)
+            # Without the status bar, whose clock would hide a freeze.
+            seen.append(subprocess.run(["adb", "exec-out", "screencap"], capture_output=True, timeout=60).stdout[1080 * 4 * 140:])
+        stuck = stuck + 1 if len(set(seen)) < 2 else 0
+        round_ += 1
+        if round_ % 5 == 0:
+            print(f"      round {round_}: {len(set(seen))} of 4 tabs differ, " + sh(f"dumpsys meminfo {APP} | grep -m1 'TOTAL PSS'").strip()[:60], flush=True)
+        sh(f"input tap {tabs[0][0]} {tabs[0][1]}")
+        find("Record")
+    shot("6-end")
+    check(f"It still answers after {minutes} minutes of use", bool(pid()) and stuck < 3, crashes())
+    check("No crash or freeze in long use", not crashes(), crashes())
+    sh(f"am start -n {APP}/.MainActivity")
+    adb("root")
+    time.sleep(4)
+    sh(f"kill -3 {pid()}")
+    time.sleep(6)
+    threads()
+
+
+def tour() -> None:
+    """Opens every page."""
+    unlocked()
     missing = []
 
     def page(name: str, *path: str, run: bool = False) -> None:
@@ -369,6 +429,8 @@ def main() -> int:
     time.sleep(3)
     if "tour" in sys.argv[2:]:
         tour()
+    if "soak" in sys.argv[2:]:
+        soak()
     sh(f"locksettings clear --old {PIN}")
     check("Watching goes on after the app was stopped and opened again", wait(watching))
 
