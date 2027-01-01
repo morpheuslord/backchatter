@@ -13,7 +13,6 @@ import 'usb.dart';
 import 'words.dart';
 
 const lab = [
-  Tool('nfc', LucideIcons.nfc, 'NFC', 'Reads, keeps and writes tags', mode: Mode.open, lab: true),
   Tool('aux', LucideIcons.circuitBoard, 'Aux board', 'ESP32-P4 Nano on USB-C', mode: Mode.open, lab: true),
   Tool('usb', LucideIcons.usb, 'USB-C', 'What a plugged-in device says it is', mode: Mode.open, lab: true),
   Tool('shell', LucideIcons.terminal, 'Shell', 'A command line inside this app', mode: Mode.open, lab: true),
