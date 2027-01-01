@@ -13,21 +13,35 @@ import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.telephony.CellIdentityNr
 import android.telephony.CellInfo
 import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
 import android.telephony.CellInfoWcdma
+import android.telephony.CellSignalStrengthGsm
+import android.telephony.CellSignalStrengthLte
 import android.telephony.CellSignalStrengthNr
+import android.telephony.CellSignalStrengthWcdma
+import android.telephony.SignalStrength
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -35,6 +49,12 @@ import kotlin.math.sqrt
 /** Listens to what is in the air. It never sends, jams or joins anything. */
 @SuppressLint("MissingPermission")
 object Radio {
+    private fun clean(s: String?) = s?.filter { !it.isISOControl() }?.take(60)
+    /** When this app last asked for each kind of scan. Android counts them over all runs. */
+    private val asked = HashMap<String, List<Long>>()
+    private fun asks(what: String) = synchronized(asked) { asked[what].orEmpty() }
+    private fun ask(what: String) = synchronized(asked) { asked[what] = (asks(what) + SystemClock.elapsedRealtime()).takeLast(8) }
+
     // ---- Wi-Fi ----
 
     private fun security(caps: String) = when {
@@ -50,46 +70,96 @@ object Radio {
 
     private fun channel(mhz: Int) = when (mhz) { 2484 -> 14; in 2400..2500 -> (mhz - 2407) / 5; in 4900..5895 -> (mhz - 5000) / 5; in 5925..7125 -> (mhz - 5950) / 5; else -> 0 }
 
+    private val OPEN = setOf("Open", "WEP")
+
+    /** Networks without protection that carry the name of a protected one, and what gave them away. */
+    private fun copies(nets: Collection<Map<String, Any?>>, store: Store): Map<String, String> {
+        // Enhanced open often sits next to a plain open twin of the same network. That pair is normal.
+        val locked = { s: Any? -> s !in OPEN && s != "Enhanced open" }
+        val out = HashMap<String, String>()
+        nets.groupBy { it["ssid"] as String }.filter { it.key.isNotEmpty() }.forEach { (name, l) ->
+            val weak = l.filter { it["security"] in OPEN }
+            val strong = l.firstOrNull { locked(it["security"]) }
+            if (weak.isNotEmpty() && strong != null) weak.forEach { out[it["bssid"] as String] = "Another $name here uses ${strong["security"]}" }
+            // The same name was locked on an earlier day.
+            else if (weak.isNotEmpty()) store.all("SELECT data FROM seen WHERE kind = 'wifi' AND json_extract(data, '$.ssid') = ?", name).map { org.json.JSONObject(it["data"] as String).optString("security") }.firstOrNull { it.isNotEmpty() && locked(it) }
+                ?.let { s -> weak.forEach { out[it["bssid"] as String] = "$name used $s before" } }
+        }
+        return out
+    }
+
+    /** Shows what Android still knows at once, then asks for a new scan as often as Android allows, until stopped. */
     fun wifi(c: Context, store: Store, job: Job): Outcome {
         val wm = c.applicationContext.getSystemService(WifiManager::class.java) ?: throw Cant("This phone has no Wi-Fi")
         if (!wm.isWifiEnabled && !wm.isScanAlwaysAvailable) throw Cant("Turn on Wi-Fi first")
         if (!c.getSystemService(LocationManager::class.java).isLocationEnabled) throw Cant("Android only lists networks while Location is on")
-        val done = CountDownLatch(1)
-        var fresh = false
-        val r = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { fresh = i.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false); done.countDown() } }
+        val cm = c.getSystemService(ConnectivityManager::class.java)
+        val arrived = AtomicBoolean(); val answered = AtomicBoolean(); var fresh = false
+        // Also hears scans that Android or another app started.
+        val r = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { answered.set(true); if (i.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false)) arrived.set(true) } }
+        var using: String? = null; var strength = 0
+        fun on(i: WifiInfo?) { using = i?.bssid?.takeIf { it != "02:00:00:00:00:00" }; strength = i?.rssi ?: 0 }
+        val link = object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+            override fun onCapabilitiesChanged(n: Network, k: NetworkCapabilities) { (k.transportInfo as? WifiInfo)?.let(::on) }
+            override fun onLost(n: Network) = on(null)
+        }
+        val nets = LinkedHashMap<String, Map<String, Any?>>(); val copies = HashMap<String, String>()
+        var scanned = 0L; var placed = 0L
+        val spot = Spot(c)
+        fun take() {
+            val now = System.currentTimeMillis(); val up = SystemClock.elapsedRealtime()
+            @Suppress("DEPRECATION") val l = runCatching { wm.scanResults }.getOrNull().orEmpty().map {
+                mapOf("ssid" to (clean(it.SSID) ?: ""), "bssid" to it.BSSID, "level" to it.level, "channel" to channel(it.frequency), "band" to if (it.frequency < 3000) "2.4 GHz" else if (it.frequency < 5925) "5 GHz" else "6 GHz", "security" to security(it.capabilities ?: ""), "seen" to now - (up - it.timestamp / 1000).coerceAtLeast(0))
+            }
+            if (l.isEmpty()) return
+            val first = l.filter { it["bssid"] !in nets }
+            l.forEach { nets[it["bssid"] as String] = it }
+            scanned = nets.values.maxOf { it["seen"] as Long }
+            // Looked up before anything is stored, or a copy would hide what its network used before.
+            if (first.isNotEmpty()) copies += copies(nets.values, store)
+            val again = now - placed > 60_000
+            if (again) placed = now
+            store.transact { for (n in l) {
+                val key = n["bssid"] as String
+                if (n in first) Tools.saw(store, "wifi", key, now, spot.at, n["level"] as Int, mapOf("ssid" to n["ssid"], "channel" to n["channel"], "security" to n["security"]))
+                else if (again && scanned - (n["seen"] as Long) < 10_000) Tools.place(store, "wifi", key, now, spot.at, n["level"] as Int)
+            } }
+            nets.values.filter { it["bssid"] in copies }.forEach { job.find(store, Finding("wifi:${it["bssid"]}", "stop", "A copy of ${it["ssid"]} without protection", "${copies[it["bssid"]]}. This one, ${it["bssid"]}, is ${(it["security"] as String).lowercase()}.", "Stay on mobile data here, and don’t join ${it["ssid"]}.")) }
+        }
+        fun gone(n: Map<String, Any?>) = scanned - (n["seen"] as Long) > 10_000
+        fun list() = nets.values.map { n -> val mine = n["bssid"] == using; n + mapOf("using" to mine, "copy" to copies[n["bssid"]], "gone" to (!mine && gone(n))) + if (mine && strength in -126..-1) mapOf("level" to strength) else emptyMap() }.sortedByDescending { it["level"] as Int }
         c.registerReceiver(r, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
-        @Suppress("DEPRECATION") val started = wm.startScan()
-        if (started) for (i in 1..48) { job.say(mapOf("part" to i / 48.0)); if (done.await(250, TimeUnit.MILLISECONDS) || job.stopped) break }
-        c.unregisterReceiver(r)
-        if (job.stopped) throw Cant("Stopped before it finished")
-        @Suppress("DEPRECATION") val using = wm.connectionInfo?.bssid?.takeIf { it != "02:00:00:00:00:00" }
-        val now = System.currentTimeMillis()
-        val at = Tools.where(c)
-        @Suppress("DEPRECATION") val nets = wm.scanResults.orEmpty().sortedByDescending { it.level }.map {
-            mapOf("ssid" to (it.SSID ?: ""), "bssid" to it.BSSID, "level" to it.level, "channel" to channel(it.frequency), "band" to if (it.frequency < 3000) "2.4 GHz" else if (it.frequency < 5925) "5 GHz" else "6 GHz", "security" to security(it.capabilities ?: ""), "using" to (it.BSSID == using))
+        try {
+            runCatching { cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), link) }
+            take()
+            var since = 0L; var hold = 0L; var beat = 0L
+            while (job.rest(200)) {
+                val t = SystemClock.elapsedRealtime()
+                val limited = wm.isScanThrottleEnabled
+                // The second scan comes soon, so that a short look is a good one too.
+                fun next() = asks("wifi").let { l -> maxOf(hold, if (limited) Pace.next(l, t, 4, 121_000, if (l.count { t - it < 121_000 } < 2) 10_000 else 30_000) else Pace.next(l, t, 1000, 121_000, 4_000)) }
+                if (answered.getAndSet(false)) since = 0
+                if (arrived.getAndSet(false)) { fresh = true; take(); beat = 0 }
+                // An answer that never comes must not stop the next question.
+                if (since > 0 && t - since > 15_000) since = 0
+                @Suppress("DEPRECATION") if (since == 0L && t >= next() && !job.away) { if (wm.startScan()) { ask("wifi"); since = t } else hold = t + 10_000; beat = 0 }
+                if (t - beat >= 1000) {
+                    beat = t
+                    // Android tells of a changed strength only now and then. This asks it every second.
+                    @Suppress("DEPRECATION") runCatching { on(wm.connectionInfo) }
+                    val out = list(); val now = System.currentTimeMillis()
+                    job.say(mapOf("nets" to out.take(120), "n" to out.count { it["gone"] == false }, "scanned" to scanned, "scanning" to (since > 0), "next" to now + next() - t, "limited" to limited))
+                }
+            }
+        } finally { c.unregisterReceiver(r); runCatching { cm.unregisterNetworkCallback(link) }; spot.close() }
+        val all = list().take(400)
+        all.filter { it["using"] == true && it["security"] in OPEN && it["bssid"] !in copies }.forEach {
+            job.find(store, Finding("wifi:use:${it["bssid"]}", "wait", "You’re on a Wi-Fi without protection", "${it["ssid"]} is ${(it["security"] as String).lowercase()}. Anyone near can read what isn’t encrypted.", "Use mobile data for anything private."))
         }
-        val open = setOf("Open", "WEP")
-        // Enhanced open often sits next to a plain open twin of the same network. That pair is normal.
-        val locked = { s: Any? -> s !in open && s != "Enhanced open" }
-        val copies = HashMap<String, String>()
-        nets.groupBy { it["ssid"] as String }.filter { it.key.isNotEmpty() }.forEach { (name, l) ->
-            val weak = l.filter { it["security"] in open }
-            val strong = l.firstOrNull { locked(it["security"]) }
-            if (weak.isNotEmpty() && strong != null) weak.forEach { copies[it["bssid"] as String] = "Another $name here uses ${strong["security"]}" }
-            // The same name was locked on an earlier day.
-            else if (weak.isNotEmpty()) store.all("SELECT data FROM seen WHERE kind = 'wifi' AND json_extract(data, '$.ssid') = ?", name).map { org.json.JSONObject(it["data"] as String).optString("security") }.firstOrNull { it.isNotEmpty() && locked(it) }
-                ?.let { s -> weak.forEach { copies[it["bssid"] as String] = "$name used $s before" } }
-        }
-        store.transact { nets.forEach { Tools.saw(store, "wifi", it["bssid"] as String, now, at, it["level"] as Int, mapOf("ssid" to it["ssid"], "channel" to it["channel"], "security" to it["security"])) } }
-        val found = nets.filter { it["bssid"] in copies }.map {
-            Finding("wifi:${it["bssid"]}", "stop", "A copy of ${it["ssid"]} without protection", "${copies[it["bssid"]]}. This one, ${it["bssid"]}, is ${(it["security"] as String).lowercase()}.", "Stay on mobile data here, and don’t join ${it["ssid"]}.")
-        } + nets.filter { it["using"] == true && it["security"] in open && it["bssid"] !in copies }.map {
-            Finding("wifi:use:${it["bssid"]}", "wait", "You’re on a Wi-Fi without protection", "${it["ssid"]} is ${(it["security"] as String).lowercase()}. Anyone near can read what isn’t encrypted.", "Use mobile data for anything private.")
-        }
-        val n = nets.size
+        val n = all.size; val bad = copies.size
         return Outcome(
-            if (copies.isNotEmpty()) "stop" else if (found.isNotEmpty()) "wait" else "ok", if (copies.isNotEmpty()) (if (copies.size == 1) "1 copycat network" else "${copies.size} copycat networks") else if (n == 1) "1 network, no copycats" else "$n networks, no copycats",
-            mapOf("nets" to nets.map { it + ("copy" to copies[it["bssid"]]) }, "old" to !fresh), found,
+            if (bad > 0) "stop" else if (job.findings.isNotEmpty()) "wait" else "ok", if (bad == 1) "1 copycat network" else if (bad > 0) "$bad copycat networks" else if (n == 1) "1 network, no copycats" else "$n networks, no copycats",
+            mapOf("nets" to all, "old" to !fresh, "scanned" to scanned), job.findings.values.toList(),
         )
     }
 
@@ -123,42 +193,84 @@ object Radio {
         }
     }
 
+    /** One device, over the whole scan. */
+    private class Heard(val key: String, rssi: Int, val first: Long) {
+        @Volatile var level = rssi.toDouble(); @Volatile var last = first
+        @Volatile var kind = "Unknown device"; @Volatile var tag = false; @Volatile var name: String? = null
+        @Volatile var follows = false; @Volatile var places = 0; @Volatile var since: Any? = null
+        var marked = 0L; var kept = false
+        fun row(now: Long) = mapOf("key" to key, "kind" to kind, "name" to name, "tag" to tag, "level" to level.roundToInt(), "metres" to metres(level.roundToInt()), "follows" to follows, "places" to places, "since" to since, "seen" to last, "gone" to (now - last > 15_000))
+    }
+
+    /** Listens until stopped. Every device shows up the moment it's first heard, and its strength follows along. */
     fun ble(c: Context, store: Store, job: Job): Outcome {
         val a = c.getSystemService(BluetoothManager::class.java)?.adapter ?: throw Cant("This phone has no Bluetooth")
         if (!a.isEnabled) throw Cant("Turn on Bluetooth first")
-        val heard = ConcurrentHashMap<String, ScanResult>()
-        var failed = 0
+        val heard = ConcurrentHashMap<String, Heard>()
+        val failed = java.util.concurrent.atomic.AtomicInteger(); val fresh = AtomicBoolean()
         val cb = object : ScanCallback() {
-            override fun onScanResult(t: Int, r: ScanResult) { heard[r.device.address] = r }
-            override fun onScanFailed(code: Int) { failed = code }
-        }
-        val s = a.bluetoothLeScanner ?: throw Cant("Turn on Bluetooth first")
-        s.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
-        for (i in 1..24) { if (!job.rest(500) || failed != 0) break; job.say(mapOf("part" to i / 24.0, "n" to heard.size, "devices" to heard.values.sortedByDescending { it.rssi }.take(30).map { r -> kind(r).let { (k, tag) -> mapOf("key" to r.device.address, "kind" to k, "name" to r.scanRecord?.deviceName, "tag" to tag, "level" to r.rssi, "metres" to metres(r.rssi)) } })) }
-        runCatching { s.stopScan(cb) }
-        if (failed != 0) throw Cant("Android didn’t start the Bluetooth search")
-        val now = System.currentTimeMillis()
-        val at = Tools.where(c)
-        val out = ArrayList<Map<String, Any?>>()
-        val found = ArrayList<Finding>()
-        store.transact {
-            for (r in heard.values.sortedByDescending { it.rssi }) {
+            override fun onScanResult(t: Int, r: ScanResult) {
+                if (r.rssi !in -126..20) return
+                val now = System.currentTimeMillis()
+                // A crowd that changes addresses all the time must not fill the memory.
+                val h = heard[r.device.address] ?: if (heard.size >= 3000) return else Heard(r.device.address, r.rssi, now).also { heard[it.key] = it; fresh.set(true) }
+                h.level = Pace.smooth(h.level, r.rssi, now - h.last); h.last = now
                 val (kind, tag) = kind(r)
-                val name = r.scanRecord?.deviceName
-                val key = r.device.address
-                Tools.saw(store, "ble", key, now, at, r.rssi, mapOf("kind" to kind, "name" to name, "tag" to tag))
-                val been = if (tag) store.all("SELECT at, lat, lon FROM place WHERE kind = 'ble' AND key = ? ORDER BY at", key) else emptyList()
-                val places = spots(been)
-                val follows = places.size >= 2 && (been.last()["at"] as Long) - (been.first()["at"] as Long) > 20 * 60_000
-                out += mapOf("key" to key, "kind" to kind, "name" to name, "tag" to tag, "level" to r.rssi, "metres" to metres(r.rssi), "follows" to follows, "places" to places.size, "since" to been.firstOrNull()?.get("at"))
-                if (follows) found += Finding("ble:$key", "stop", "A tag was near you in ${places.size} places", "$kind, first noticed ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(been.first()["at"])}.", "Look in your bag, coat and car. If it isn’t yours, take out its battery, and ask the police if you feel unsafe.")
+                if (tag || !h.tag && kind != "Unknown device") h.kind = kind
+                if (tag && !h.tag) { h.tag = true; fresh.set(true) }
+                clean(r.scanRecord?.deviceName)?.ifBlank { null }?.let { h.name = it }
+            }
+            override fun onScanFailed(code: Int) { failed.set(code) }
+        }
+        val spot = Spot(c)
+        val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+        /** Keeps new devices, and looks for each tag whether it was with the owner in several places. */
+        fun keep(now: Long, all: Boolean) {
+            // A place found a moment later is worth the wait.
+            val l = heard.values.filter { h -> (!h.kept && (all || spot.at != null || now - h.first > 10_000)) || h.tag && h.kept && now - h.marked > 30_000 && now - h.last < 30_000 }
+            if (l.isNotEmpty()) store.transact { for (h in l) {
+                if (!h.kept) { h.kept = true; Tools.saw(store, "ble", h.key, now, spot.at, h.level.roundToInt(), mapOf("kind" to h.kind, "name" to h.name, "tag" to h.tag)) } else Tools.place(store, "ble", h.key, now, spot.at, h.level.roundToInt())
+                if (!h.tag) continue
+                h.marked = now
+                val been = store.all("SELECT at, lat, lon FROM place WHERE kind = 'ble' AND key = ? ORDER BY at", h.key)
+                h.places = spots(been).size; h.since = been.firstOrNull()?.get("at")
+                h.follows = h.places >= 2 && (been.last()["at"] as Long) - (been.first()["at"] as Long) > 20 * 60_000
+            } }
+            heard.values.filter { it.follows }.forEach { h ->
+                job.find(store, Finding("ble:${h.key}", "stop", "A tag was near you in ${h.places} places", "${h.kind}, first noticed ${time.format(h.since)}.", "Look in your bag, coat and car. If it isn’t yours, take out its battery, and ask the police if you feel unsafe."))
             }
         }
-        val tags = out.count { it["tag"] == true }
+        var begun = 0L
+        try {
+            var beat = 0L
+            do {
+                val t = SystemClock.elapsedRealtime(); val now = System.currentTimeMillis()
+                val s = a.bluetoothLeScanner
+                if (!a.isEnabled || s == null) { job.end("It ended because Bluetooth was turned off"); break }
+                // Android quietly turns down a scan that runs for long, so it starts again in time. More than 5 starts in 30 seconds and Android goes silent.
+                if ((begun == 0L || t - begun > 9 * 60_000) && Pace.next(asks("ble"), t, 4, 31_000, 0) <= t) {
+                    if (begun > 0) runCatching { s.stopScan(cb) }
+                    ask("ble"); begun = t
+                    s.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
+                }
+                if (failed.get() != 0) { if (heard.isEmpty()) throw Cant("Android didn’t start the Bluetooth search"); job.end("It ended because Android stopped the Bluetooth search"); break }
+                if (fresh.getAndSet(false) || t - beat >= 500) {
+                    beat = t
+                    keep(now, false)
+                    // Devices that went away fade first. After 2 minutes they leave the live list, and stay in the result.
+                    val l = heard.values.filter { it.tag || now - it.last < 120_000 }.sortedByDescending { it.level }
+                    job.say(mapOf("n" to heard.values.count { now - it.last < 15_000 }, "all" to heard.size, "devices" to (l.filter { it.tag } + l.filter { !it.tag }).take(80).map { it.row(now) }))
+                }
+            } while (job.rest(250))
+        } finally { runCatching { a.bluetoothLeScanner?.stopScan(cb) } }
+        val now = System.currentTimeMillis()
+        try { keep(now, true) } finally { spot.close() }
+        val out = heard.values.sortedByDescending { it.level }.let { l -> l.filter { it.tag } + l.filter { !it.tag } }
+        val tags = out.count { it.tag }; val found = job.findings.values.toList()
         return Outcome(
             if (found.isNotEmpty()) "stop" else "ok",
             if (found.isNotEmpty()) (if (found.size == 1) "1 tag follows you" else "${found.size} tags follow you") else "${out.size} near" + if (tags > 0) ", $tags tag${if (tags == 1) "" else "s"}" else ", no tags",
-            mapOf("devices" to out, "located" to (at != null)), found,
+            mapOf("devices" to out.take(400).map { it.row(now) }, "located" to (spot.at != null)), found,
         )
     }
 
@@ -184,10 +296,15 @@ object Radio {
             override fun onError(code: Int, e: Throwable?) { done.countDown() }
         })
         done.await(10, TimeUnit.SECONDS)
+        return read(got ?: tm.allCellInfo.orEmpty())
+    }
+
+    /** The tower in use first, when Android says which one leads. */
+    private fun read(l: List<CellInfo>): List<Map<String, Any?>> {
         fun n(v: Int) = v.takeIf { it != CellInfo.UNAVAILABLE }
         // -140 stands for no strength given.
         fun dbm(v: Int) = if (v in -140..-20) v else -140
-        return (got ?: tm.allCellInfo.orEmpty()).mapNotNull { i ->
+        return l.sortedBy { if (it.cellConnectionStatus == CellInfo.CONNECTION_PRIMARY_SERVING) 0 else 1 }.mapNotNull { i ->
             val own = i.isRegistered
             when (i) {
                 is CellInfoLte -> i.cellIdentity.let { mapOf("gen" to "4G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to n(it.ci)?.toLong(), "code" to n(it.pci), "channel" to n(it.earfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm)) }
@@ -201,86 +318,191 @@ object Radio {
 
     private fun key(t: Map<String, Any?>) = if (t["cell"] == null) null else "${t["mcc"]}-${t["mnc"]}-${t["area"]}-${t["cell"]}"
 
-    fun cell(c: Context, store: Store, job: Job?): Outcome {
-        if (!c.getSystemService(LocationManager::class.java).isLocationEnabled) throw Cant("Android only lists towers while Location is on")
-        val l = cells(c)
-        if (l.isEmpty()) throw Cant("No towers heard. Is a SIM in, and airplane mode off?")
-        val now = System.currentTimeMillis()
-        val at = Tools.where(c, fresh = job != null)
-        val found = ArrayList<Finding>()
-        val out = l.sortedByDescending { it["level"] as Int }.map { t ->
-            val k = key(t)
-            val signs = ArrayList<String>()
-            if (t["own"] == true) {
-                if (t["gen"] == "2G") signs += "It uses 2G, where the phone can’t check who it talks to"
-                if (l.none { it !== t && it["gen"] == t["gen"] }) signs += "It names no neighbours"
-                if (t["mcc"] == "001" || t["mcc"] == "999") signs += "It uses a test network number"
-                if (k != null && at != null) {
-                    val here = store.all("SELECT DISTINCT p.key FROM place p WHERE p.kind = 'cell' AND p.at < ? AND ABS(p.lat - ?) < 0.01 AND ABS(p.lon - ?) < 0.01", now - 86_400_000, at.latitude, at.longitude).map { it["key"] as String }
-                    if (here.size >= 5) {
-                        if (k !in here) signs += "New here, where you have seen ${here.size} others"
-                        if (here.none { it.startsWith("${t["mcc"]}-${t["mnc"]}-${t["area"]}-") }) signs += "Its area code is new here"
-                    }
+    /** Neighbours rarely give their number. Their channel and code tell them apart just as well here. */
+    private fun id(t: Map<String, Any?>) = key(t) ?: "${t["gen"]} ${t["channel"]} ${t["code"]}"
+
+    /** What speaks against the tower in use, going by its behaviour and by the ones met here before. */
+    private fun weigh(store: Store, l: List<Map<String, Any?>>, now: Long, at: Location?) = l.map { t ->
+        val k = key(t)
+        val signs = ArrayList<String>()
+        if (t["own"] == true) {
+            if (t["gen"] == "2G") signs += "It uses 2G, where the phone can’t check who it talks to"
+            if (l.none { it !== t && it["gen"] == t["gen"] }) signs += "It names no neighbours"
+            if (t["mcc"] == "001" || t["mcc"] == "999") signs += "It uses a test network number"
+            if (k != null && at != null) {
+                val here = store.all("SELECT DISTINCT p.key FROM place p WHERE p.kind = 'cell' AND p.at < ? AND ABS(p.lat - ?) < 0.01 AND ABS(p.lon - ?) < 0.01", now - 86_400_000, at.latitude, at.longitude).map { it["key"] as String }
+                if (here.size >= 5) {
+                    if (k !in here) signs += "New here, where you have seen ${here.size} others"
+                    if (here.none { it.startsWith("${t["mcc"]}-${t["mnc"]}-${t["area"]}-") }) signs += "Its area code is new here"
                 }
             }
-            val first = k?.let { Tools.saw(store, "cell", it, now, at, t["level"] as Int, t - "level" - "own") }
-            val odd = signs.size >= 3 || "It uses a test network number" in signs
-            if (odd) found += Finding("cell:$k", "stop", "Tower ${t["cell"]} looks odd", signs.joinToString(". ") + ".", "Turn off 2G in Android’s SIM settings. If it stays, use Wi-Fi calling or move away.")
-            t + mapOf("signs" to signs, "odd" to odd, "first" to first)
         }
-        val own = out.firstOrNull { it["own"] == true }
-        return Outcome(
-            if (found.isNotEmpty()) "stop" else if (own?.get("gen") == "2G") "wait" else "ok",
-            if (found.isNotEmpty()) (if (found.size == 1) "1 odd tower" else "${found.size} odd towers") else if (own == null) "No service" else "${own["gen"]}, nothing odd", mapOf("towers" to out, "lat" to at?.latitude, "lon" to at?.longitude), found,
-        )
+        t + mapOf("id" to id(t), "signs" to signs, "odd" to (signs.size >= 3 || "It uses a test network number" in signs))
+    }
+
+    private fun odd(t: Map<String, Any?>) = Finding("cell:${key(t)}", "stop", "Tower ${t["cell"]} looks odd", (t["signs"] as List<*>).joinToString(". ") + ".", "Turn off 2G in Android’s SIM settings. If it stays, use Wi-Fi calling or move away.")
+    private fun keep(store: Store, t: Map<String, Any?>, now: Long, at: Location?) = key(t)?.let { Tools.saw(store, "cell", it, now, at, t["level"] as Int, t - setOf("level", "own", "id", "signs", "odd")) }
+
+    /** What changed between two towers in use, in words, and how serious it is. Null when it's the same one. */
+    internal fun move(was: Map<String, Any?>?, now: Map<String, Any?>?): Pair<String, String>? {
+        fun name(t: Map<String, Any?>) = "${t["gen"]}${t["cell"]?.let { " $it" } ?: ""}"
+        if (was == null || now == null) return if (was === now) null else if (now == null) "wait" to "Lost the connection to ${name(was!!)}" else "none" to "Connected to ${name(now)}"
+        if (was["gen"] != now["gen"]) return (if (now["gen"] == "2G") "stop" else "none") to "From ${was["gen"]} to ${name(now)}"
+        val area = was["area"] != null && now["area"] != null && was["area"] != now["area"]
+        // A number that's missing for a moment is no change.
+        if (was["cell"] != null && now["cell"] != null && was["cell"] != now["cell"]) return "none" to "Moved to ${name(now)}" + if (area) ", in area ${now["area"]}" else ""
+        return if (area) "wait" to "The same tower changed its area code from ${was["area"]} to ${now["area"]}" else null
+    }
+
+    /** With a [job] it listens until stopped. Without one it looks once, for the tower watch. */
+    fun cell(c: Context, store: Store, job: Job?): Outcome {
+        if (!c.getSystemService(LocationManager::class.java).isLocationEnabled) throw Cant("Android only lists towers while Location is on")
+        if (job != null) return follow(c, store, job)
+        val l = cells(c)
+        if (l.isEmpty()) throw Cant(NONE)
+        val now = System.currentTimeMillis(); val at = Tools.where(c, fresh = false)
+        val out = weigh(store, l.sortedByDescending { it["level"] as Int }, now, at).map { it + ("first" to keep(store, it, now, at)) }
+        return verdict(out, out.firstOrNull { it["own"] == true }, at, out.filter { it["odd"] == true }.map(::odd))
+    }
+    private const val NONE = "No towers heard. Is a SIM in, and airplane mode off?"
+
+    private fun verdict(out: List<Map<String, Any?>>, own: Map<String, Any?>?, at: Location?, found: List<Finding>, more: Map<String, Any?> = emptyMap()) = Outcome(
+        if (found.isNotEmpty()) "stop" else if (own?.get("gen") == "2G") "wait" else "ok",
+        if (found.isNotEmpty()) (if (found.size == 1) "1 odd tower" else "${found.size} odd towers") else if (own == null) "No service" else "${own["gen"]}, nothing odd", mapOf("towers" to out, "lat" to at?.latitude, "lon" to at?.longitude) + more, found,
+    )
+
+    private class Ear : TelephonyCallback(), TelephonyCallback.CellInfoListener, TelephonyCallback.SignalStrengthsListener, TelephonyCallback.DisplayInfoListener {
+        @Volatile var cells: List<CellInfo>? = null
+        @Volatile var levels = emptyMap<String, Int>()
+        @Volatile var shown: String? = null
+        override fun onCellInfoChanged(l: MutableList<CellInfo>) { if (l.isNotEmpty()) cells = l }
+        override fun onSignalStrengthsChanged(s: SignalStrength) {
+            levels = s.cellSignalStrengths.filter { it.dbm in -140..-20 }.mapNotNull { x -> when (x) { is CellSignalStrengthNr -> "5G"; is CellSignalStrengthLte -> "4G"; is CellSignalStrengthWcdma -> "3G"; is CellSignalStrengthGsm -> "2G"; else -> null }?.let { it to x.dbm } }.toMap()
+        }
+        override fun onDisplayInfoChanged(d: TelephonyDisplayInfo) { shown = when (d.overrideNetworkType) { TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA, TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED -> "5G"; TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_CA, TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO -> "4G+"; else -> null } }
+    }
+
+    private fun follow(c: Context, store: Store, job: Job): Outcome {
+        val tm = c.getSystemService(TelephonyManager::class.java) ?: throw Cant("This phone has no mobile radio")
+        val ear = Ear(); val spot = Spot(c)
+        val all = LinkedHashMap<String, Map<String, Any?>>(); val kept = HashMap<String, Boolean?>()
+        // Strength over time: seconds since the start, and dBm.
+        val lines = LinkedHashMap<String, ArrayList<List<Int>>>()
+        val steps = ArrayList<List<Any?>>(); val changes = ArrayList<Map<String, Any?>>()
+        var own: Map<String, Any?>? = null; var lost = 0
+        val answer = object : TelephonyManager.CellInfoCallback() {
+            override fun onCellInfo(l: MutableList<CellInfo>) { ear.cells = l }
+            override fun onError(code: Int, e: Throwable?) = Unit
+        }
+        fun take(l: List<Map<String, Any?>>) {
+            val now = System.currentTimeMillis()
+            val main = l.firstOrNull { it["own"] == true }
+            // One empty answer happens. Two in a row mean no service.
+            lost = if (main == null) lost + 1 else 0
+            if (main != null || lost > 1) {
+                move(own, main)?.let { (state, text) -> if (changes.size < 500) changes += mapOf("at" to now, "state" to state, "text" to text) }
+                if (main?.get("gen") != steps.lastOrNull()?.get(1) || steps.isEmpty()) steps += listOf(job.secs.toInt(), main?.get("gen"))
+                own = main
+            }
+            val out = weigh(store, l, now, spot.at)
+            for ((k, t) in all) if (out.none { it["id"] == k }) all[k] = t + mapOf("own" to false, "gone" to true)
+            store.transact { for (t in out) {
+                val k = t["id"] as String
+                if (k !in kept) { if (kept.size < 2000) kept[k] = keep(store, t, now, spot.at) } else key(t)?.let { Tools.place(store, "cell", it, now, spot.at, t["level"] as Int) }
+                // Once odd stays odd for this run.
+                val was = all[k]?.takeIf { it["odd"] == true }
+                if (k in all || all.size < 500) all[k] = t + mapOf("first" to kept[k], "seen" to now, "gone" to false) + (was?.let { mapOf("odd" to true, "signs" to it["signs"]) } ?: emptyMap())
+            } }
+            out.filter { it["odd"] == true }.forEach { job.find(store, odd(it)) }
+        }
+        fun now() = all.values.map { t -> if (t["own"] == true && t["gone"] == false) ear.levels[t["gen"]]?.let { t + ("level" to it) } ?: t else t }.sortedWith(compareBy<Map<String, Any?>> { it["gone"] == true }.thenByDescending { it["level"] as Int })
+        fun lines(most: Int) = lines.entries.sortedByDescending { it.value.size }.take(8).associate { it.key to Pace.thin(it.value, most) }
+        try {
+            runCatching { tm.registerTelephonyCallback(c.mainExecutor, ear) }
+            var asked = 0L; var drawn = 0L; var said: Any? = null
+            do {
+                val t = SystemClock.elapsedRealtime()
+                if (t - asked >= 4000 && !job.away) { asked = t; runCatching { tm.requestCellInfoUpdate({ it.run() }, answer) } }
+                val l = ear.cells; ear.cells = null
+                if (l != null) take(read(l))
+                val live = now()
+                if (t - drawn >= 2000) {
+                    drawn = t
+                    for (x in live) if (x["gone"] == false && (x["level"] as Int) > -140 && (lines.size < 60 || x["id"] in lines)) lines.getOrPut(x["id"] as String) { ArrayList() }.let { it += listOf(job.secs.toInt(), x["level"] as Int); if (it.size > 900) { val half = it.filterIndexed { i, _ -> i % 2 == 1 }; it.clear(); it += half } }
+                    job.say(mapOf("lines" to lines(150), "steps" to Pace.thin(steps, 200)))
+                }
+                val news = listOf(live, changes.size, ear.shown)
+                if (news != said) { said = news; job.say(mapOf("towers" to live.take(60), "n" to live.count { it["gone"] == false }, "changes" to changes.takeLast(50), "shown" to ear.shown, "lat" to spot.at?.latitude, "lon" to spot.at?.longitude)) }
+                if (all.isEmpty()) job.say(mapOf("now" to if (job.secs < 8) "Asking for the towers" else NONE)) else job.say(mapOf("now" to null))
+            } while (job.rest(250))
+        } finally { runCatching { tm.unregisterTelephonyCallback(ear) }; spot.close() }
+        if (all.isEmpty()) throw Cant(NONE)
+        return verdict(now().take(200), own, spot.at, job.findings.values.toList(), mapOf("lines" to lines(300), "steps" to Pace.thin(steps, 400), "changes" to changes, "shown" to ear.shown))
     }
 
     // ---- Satellites ----
 
     private val SYSTEMS = mapOf(GnssStatus.CONSTELLATION_GPS to "GPS", GnssStatus.CONSTELLATION_GLONASS to "GLONASS", GnssStatus.CONSTELLATION_BEIDOU to "BeiDou", GnssStatus.CONSTELLATION_GALILEO to "Galileo", GnssStatus.CONSTELLATION_QZSS to "QZSS", GnssStatus.CONSTELLATION_IRNSS to "NavIC", GnssStatus.CONSTELLATION_SBAS to "SBAS")
 
+    /** What speaks against the position. */
+    private fun doubts(used: List<Map<String, Any?>>, p: Location?, drift: Long?, net: Location?) = buildList {
+        if (p != null && Build.VERSION.SDK_INT >= 31 && p.isMock) add("An app on this phone supplies the position")
+        if (used.size >= 6) {
+            val v = used.map { (it["db"] as Float).toDouble() }; val m = v.average()
+            if (sqrt(v.sumOf { (it - m) * (it - m) } / v.size) < 1.5) add("All signals are equally strong, as from one transmitter")
+            if (used.any { (it["el"] as Float) < 0 }) add("Satellites below the horizon are heard")
+        }
+        if (drift != null && abs(drift) > 30_000) add("Satellite time is ${abs(drift) / 1000} s off the phone’s")
+        if (p != null && net != null && SystemClock.elapsedRealtimeNanos() - net.elapsedRealtimeNanos < 300_000_000_000 && p.distanceTo(net) > 5_000 + net.accuracy) add("Wi-Fi and towers place you ${(p.distanceTo(net) / 1000).roundToInt()} km away")
+    }
+
+    /** Listens until stopped, and tests the position anew with every message. */
     fun sky(c: Context, store: Store, job: Job): Outcome {
         val lm = c.getSystemService(LocationManager::class.java)
         if (!lm.hasProvider(LocationManager.GPS_PROVIDER)) throw Cant("This phone has no satellite receiver")
         if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) throw Cant("Turn on Location first")
+        // The newest word from each satellite. [all] remembers every one of this run.
         var sats = emptyList<Map<String, Any?>>()
+        val all = ConcurrentHashMap<String, Map<String, Any?>>()
         var fix: Location? = null
         var drift: Long? = null
-        val net = runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
-        val h = Handler(Looper.getMainLooper())
+        var first: Int? = null
+        var spoofed = emptyList<String>(); var bad = 0
+        fun net() = runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
         val status = object : GnssStatus.Callback() {
+            override fun onFirstFix(ms: Int) { if (first == null) first = ms }
             override fun onSatelliteStatusChanged(s: GnssStatus) {
-                sats = (0 until s.satelliteCount).map { i -> mapOf("sys" to (SYSTEMS[s.getConstellationType(i)] ?: "Other"), "id" to s.getSvid(i), "az" to s.getAzimuthDegrees(i), "el" to s.getElevationDegrees(i), "db" to s.getCn0DbHz(i), "used" to s.usedInFix(i), "l5" to (s.hasCarrierFrequencyHz(i) && s.getCarrierFrequencyHz(i) < 1.3e9)) }
-                job.say(mapOf("sats" to sats))
+                val l = (0 until s.satelliteCount).map { i -> mapOf("sys" to (SYSTEMS[s.getConstellationType(i)] ?: "Other"), "id" to s.getSvid(i), "az" to s.getAzimuthDegrees(i), "el" to s.getElevationDegrees(i), "db" to s.getCn0DbHz(i), "used" to s.usedInFix(i), "l5" to (s.hasCarrierFrequencyHz(i) && s.getCarrierFrequencyHz(i) < 1.3e9)) }
+                if (l.isNotEmpty()) sats = l
+                val heard = l.filter { (it["db"] as Float) > 0 }
+                heard.forEach { all["${it["sys"]} ${it["id"]}"] = it }
+                val p = fix
+                val signs = doubts(heard.filter { it["used"] == true }, p, drift, net())
+                // One odd moment happens in any street. 5 seconds of it don't.
+                bad = if (signs.size >= 2 || signs.any { it.startsWith("An app") }) bad + 1 else 0
+                if (bad >= 5) spoofed = signs
+                job.say(mapOf("sats" to l, "n" to heard.size, "signs" to signs, "lat" to p?.latitude, "lon" to p?.longitude, "accuracy" to p?.accuracy, "fix" to first, "now" to if (p == null) "Waiting for a position. It’s quicker outdoors" else "Position found, testing it"))
             }
         }
-        val spot = LocationListener { l -> fix = l; if (l.time > 0) drift = (System.currentTimeMillis() - l.time) }
-        lm.registerGnssStatusCallback(status, h)
-        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, spot, Looper.getMainLooper())
-        // Stops early once the position has settled.
-        for (i in 1..60) { if (!job.rest(1000)) break; job.say(mapOf("part" to i / 60.0)); if (fix != null && i >= 12) break }
-        lm.removeUpdates(spot)
-        lm.unregisterGnssStatusCallback(status)
-        val heard = sats.filter { (it["db"] as Float) > 0 }
-        val used = heard.filter { it["used"] == true }
-        val signs = ArrayList<String>()
-        val p = fix
-        if (p != null && (if (Build.VERSION.SDK_INT >= 31) p.isMock else false)) signs += "An app on this phone supplies the position"
-        if (used.size >= 6) {
-            val v = used.map { (it["db"] as Float).toDouble() }; val m = v.average()
-            if (sqrt(v.sumOf { (it - m) * (it - m) } / v.size) < 1.5) signs += "All signals are equally strong, as from one transmitter"
-            if (used.count { (it["el"] as Float) < 0 } > 0) signs += "Satellites below the horizon are heard"
-        }
-        if (drift != null && kotlin.math.abs(drift!!) > 30_000) signs += "Satellite time is ${kotlin.math.abs(drift!!) / 1000} s off the phone’s"
-        if (p != null && net != null && System.currentTimeMillis() - net.time < 300_000 && p.distanceTo(net) > 5_000 + net.accuracy) signs += "Wi-Fi and towers place you ${(p.distanceTo(net) / 1000).roundToInt()} km away"
+        // Counts how old the position already was when it got here, so a phone that slept doesn't look like a wrong clock.
+        val spot = LocationListener { l -> fix = l; if (l.time > 0) drift = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000 - l.time }
+        try {
+            lm.registerGnssStatusCallback(status, Handler(Looper.getMainLooper()))
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, spot, Looper.getMainLooper())
+            job.say(mapOf("now" to "Waiting for the first satellite"))
+            while (job.rest(500)) if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) job.end("It ended because Location was turned off")
+        } finally { lm.removeUpdates(spot); lm.unregisterGnssStatusCallback(status) }
+        val heard = sats.filter { (it["db"] as Float) > 0 }; val p = fix
+        // Faking that came and went during the run still counts.
+        val signs = spoofed.ifEmpty { doubts(heard.filter { it["used"] == true }, p, drift, net()) }
         val now = System.currentTimeMillis()
-        store.transact { heard.forEach { Tools.saw(store, "sat", "${it["sys"]} ${it["id"]}", now, null, null, it - "used") } }
-        val bad = signs.size >= 2 || signs.any { it.startsWith("An app") }
+        store.transact { all.forEach { (k, s) -> Tools.saw(store, "sat", k, now, null, null, s - "used") } }
+        bad = if (signs.size >= 2 || signs.any { it.startsWith("An app") }) 1 else 0
         return Outcome(
-            if (bad) "stop" else if (signs.isNotEmpty()) "wait" else if (p == null) "none" else "ok",
-            if (bad) "Position may be faked" else if (p == null) "${heard.size} heard, no position" else if (signs.isNotEmpty()) "1 odd sign" else "No sign of faking",
-            mapOf("sats" to sats, "signs" to signs, "lat" to p?.latitude, "lon" to p?.longitude, "accuracy" to p?.accuracy),
-            if (bad) listOf(Finding("sat:spoof", "stop", "Your position may be faked", signs.joinToString(". ") + ".", "Don’t rely on maps here. Check for apps that may set a mock location in Developer options.")) else emptyList(),
+            if (bad > 0) "stop" else if (signs.isNotEmpty()) "wait" else if (p == null) "none" else "ok",
+            if (bad > 0) "Position may be faked" else if (p == null) "${all.size} heard, no position" else if (signs.isNotEmpty()) "1 odd sign" else "No sign of faking",
+            mapOf("sats" to sats, "signs" to signs, "lat" to p?.latitude, "lon" to p?.longitude, "accuracy" to p?.accuracy, "fix" to first, "all" to all.size),
+            if (bad > 0) listOf(Finding("sat:spoof", "stop", "Your position may be faked", signs.joinToString(". ") + ".", "Don’t rely on maps here. Check for apps that may set a mock location in Developer options.")) else emptyList(),
         )
     }
 }

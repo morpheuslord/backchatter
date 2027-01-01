@@ -37,7 +37,8 @@ object Proof {
     /** SHA-256 of the public keys that sign every genuine Android chip, from android.googleapis.com/attestation/root. */
     private val ROOTS = setOf("feb2ea7551ee316ed4bb443c8293b884dbfdea40b603ee3e4f4a897e4580fbae", "3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec", "448683040b314116a2de8d318812da1d14ee2102a661859d8a8750ab1e4234c1")
 
-    fun run(c: Context): Outcome {
+    fun run(c: Context, job: Job): Outcome {
+        job.say(mapOf("now" to "The chip is signing its answer"))
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val asked = ByteArray(24).also(SecureRandom()::nextBytes)
         fun make(strong: Boolean) = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
@@ -46,6 +47,7 @@ object Proof {
         try { make(true) } catch (_: Exception) { try { make(false) } catch (_: Exception) { throw Cant("This phone’s chip can’t sign a proof") } }
         val chain = ks.getCertificateChain("proof").map { it as X509Certificate }
         ks.deleteEntry("proof")
+        job.say(mapOf("now" to "Checking the signature"))
         val signed = chain.size > 1 && runCatching { chain.zipWithNext().forEach { (a, b) -> a.verify(b.publicKey) }; chain.last().verify(chain.last().publicKey) }.isSuccess
         val google = sha(chain.last().publicKey.encoded) in ROOTS
         val ext = chain.firstNotNullOfOrNull { it.getExtensionValue("1.3.6.1.4.1.11129.2.1.17") } ?: throw Cant("The chip’s answer has no proof in it")
@@ -94,7 +96,8 @@ object Calls {
         if (tm == null || tm.simState != TelephonyManager.SIM_STATE_READY) throw Cant("No working SIM in the phone")
         val id = SubscriptionManager.getDefaultVoiceSubscriptionId()
         val sim = if (id != SubscriptionManager.INVALID_SUBSCRIPTION_ID) tm.createForSubscriptionId(id) else tm
-        val answers = CODES.mapIndexed { i, (code, name) ->
+        val answers = ArrayList<Map<String, Any?>>()
+        CODES.forEachIndexed { i, (code, name) ->
             if (job.stopped) throw Cant("Stopped before it finished")
             job.say(mapOf("part" to i / 4.0, "now" to name))
             var said: String? = null
@@ -105,7 +108,8 @@ object Calls {
             }, Handler(Looper.getMainLooper()))
             for (w in 1..80) if (job.stopped || done.await(250, TimeUnit.MILLISECONDS)) break
             val to = said?.let(::to)
-            mapOf("code" to code, "when" to name, "said" to said?.take(500), "to" to to, "state" to if (said == null) "unknown" else if (to != null) "wait" else "ok")
+            answers += mapOf("code" to code, "when" to name, "said" to said?.take(500), "to" to to, "state" to if (said == null) "unknown" else if (to != null) "wait" else "ok")
+            job.say(mapOf("answers" to answers.toList()))
         }
         val sims = runCatching { c.getSystemService(SubscriptionManager::class.java).activeSubscriptionInfoList }.getOrNull().orEmpty().map { mapOf("name" to it.displayName?.toString(), "operator" to it.carrierName?.toString(), "country" to it.countryIso, "esim" to it.isEmbedded, "slot" to it.simSlotIndex + 1) }
         val all = answers[0]["to"]

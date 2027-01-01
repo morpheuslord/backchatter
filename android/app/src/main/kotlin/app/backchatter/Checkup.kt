@@ -12,7 +12,8 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 /** Phone settings a normal app can read. Each answers with a state (ok, wait, stop), what was found, and where to change it. */
-class Checkup(private val c: Context, private val store: Store) {
+class Checkup(private val c: Context, private val store: Store, private val each: (List<Map<String, Any?>>) -> Unit = {}) {
+    private val sofar = ArrayList<Map<String, Any?>>()
     fun run(): List<Map<String, Any?>> = listOfNotNull(
         check("patch", "Security update") {
             val days = ChronoUnit.DAYS.between(LocalDate.parse(Build.VERSION.SECURITY_PATCH), LocalDate.now())
@@ -59,7 +60,7 @@ class Checkup(private val c: Context, private val store: Store) {
     /** A check that Android doesn't answer says so. It never counts as fine. */
     private fun check(id: String, name: String, look: () -> Triple<String, String, String>): Map<String, Any?> {
         val r = runCatching(look).getOrNull()
-        return mapOf("id" to id, "name" to name, "state" to (r?.first ?: "unknown"), "found" to (r?.second ?: "Android doesn’t say"), "settings" to r?.third)
+        return mapOf("id" to id, "name" to name, "state" to (r?.first ?: "unknown"), "found" to (r?.second ?: "Android doesn’t say"), "settings" to r?.third).also { sofar += it; each(sofar.toList()) }
     }
 
     private fun named(list: String?, can: String, settings: String): Triple<String, String, String> {
