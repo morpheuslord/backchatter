@@ -1,6 +1,7 @@
 import 'access.dart';
 import 'apps.dart';
 import 'captures.dart';
+import 'cert.dart';
 import 'figures.dart';
 import 'intercept.dart';
 import 'main.dart';
@@ -90,6 +91,12 @@ class HomePage extends StatelessWidget {
           ]),
         ),
         const InterceptionCard(),
+        Line(
+          icon: LucideIcons.badgeCheck, title: 'Backchatter certificate',
+          sub: p.ca['installed'] == true ? 'Installed, until ${day(p.ca['until'] as int? ?? 0)}' : p.ca['made'] == true ? 'Not installed yet' : 'Not set up yet',
+          subColor: p.ca['installed'] == true ? t.ok : t.wait,
+          onTap: () => context.go(const CertificatePage()),
+        ),
         Head('Apps', link: 'All ${p.apps.where((a) => !a.removed && a.real && a.pkg != self).length}', onLink: () => pick(1)),
         const AppsHeader(),
         for (final a in apps) AppLine(a),

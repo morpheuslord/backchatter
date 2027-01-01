@@ -166,6 +166,23 @@ class InterceptorTest {
         assertEquals(t.replace("\"a\"", "\"b\""), Secrets.restore(shown.replace("\"a\"", "\"b\""), kept))
     }
 
+    @Test fun `hides camelCase and new secret names, and numbers come back without quotes`() {
+        val t = "{\"mPin\":\"1111\",\"upiPin\":\"2222\",\"accountNumber\":\"33334444\",\"otp\":567890,\"seed\":\"alpha bravo\",\"aadhaar\":\"999988887777\",\"CVC\":\"321\",\"note\":\"keep me\"}"
+        val (shown, kept) = Secrets.hide(t)
+        for (s in listOf("1111", "2222", "33334444", "567890", "alpha bravo", "999988887777", "321")) assertTrue(s, s !in shown)
+        assertTrue("keep me" in shown)
+        assertEquals(t, Secrets.restore(shown, kept))
+        // The number value has no quotes around the note, before or after.
+        assertTrue("\"otp\":567890" in Secrets.restore(shown, kept))
+        assertFalse("\"otp\":\"" in shown)
+    }
+
+    @Test fun `new names in forms too`() {
+        val (shown, _) = Secrets.hide("/pay?mpin=4321&upi_pin=9999&amount=10")
+        for (s in listOf("4321", "9999")) assertTrue(s, s !in shown)
+        assertTrue("amount=10" in shown)
+    }
+
     @Test fun `finds personal data`() {
         val f = Secrets.personal("{\"email\":\"ana@mail.example\",\"lat\":12.97160,\"lon\":77.59456,\"gaid\":\"38400000-8cf0-11bd-b23e-10b96e40000d\"}", "body").associate { it.kind to it.value }
         assertEquals("ana@mail.example", f["Email address"]); assertEquals("12.97160, 77.59456", f["Location"]); assertEquals("38400000-8cf0-11bd-b23e-10b96e40000d", f["Advertising ID"])
