@@ -23,6 +23,7 @@ flutter:
     - assets/land.json
     - assets/fonts/Archivo-OFL.txt
     - assets/fonts/Iosevka-OFL.txt
+    - LICENSE
   fonts:
     - family: Archivo
       fonts:
