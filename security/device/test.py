@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Runs the app in an Android emulator and checks what the guardrails promise, from the outside.
 
-  python3 -I security/device/test.py FOLDER     needs a booted emulator with the debug app and android/probe installed
+  python3 -I security/device/test.py FOLDER [tour]     needs a booted emulator with the debug app and android/probe installed
 
-Pictures and Android's log go to FOLDER. Needs the debug build, because only that lets adb look into the app's files.
+Pictures and Android's log go to FOLDER. With "tour" it also opens every page and runs the tools, which takes long. Needs the debug build, because only that lets adb look into the app's files.
 """
 
 import html
@@ -182,7 +182,7 @@ TOOLS = ("Wi-Fi", "Bluetooth", "Cell towers", "Satellites", "Sound beacons", "Ma
 def find(what: str) -> bool:
     """Scrolls down to a text that is or starts with this, and taps it."""
     for _ in range(9):
-        if any(w == what or w.startswith(what + "\n") or w.startswith(what + " ") for w, _, y in screen() if y < 2050):
+        if any(w == what or w.startswith((what + "\n", what + " ", what + ".")) for w, _, y in screen() if y < 2050):
             return tap(what, 1)
         sh("input swipe 540 1700 540 1000 400")
         time.sleep(1)
@@ -328,7 +328,8 @@ def main() -> int:
     check("It locks with the screen", "locked" in w or "PIN" in w or "Open Backchatter" in w, w)
     sh(f"input text {PIN}; input keyevent 66")
     time.sleep(3)
-    tour()
+    if "tour" in sys.argv[2:]:
+        tour()
     sh(f"locksettings clear --old {PIN}")
     check("Watching goes on after the app was stopped and opened again", wait(watching))
 
