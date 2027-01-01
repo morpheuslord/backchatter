@@ -150,6 +150,19 @@ def test_gaps_show_once_whatever_the_page(owner, stream):
             assert sorted(seen) == want, (size, back)
 
 
+def test_have_moves_past_messages_the_phone_gave_up(phone, stream):
+    run = str(uuid.uuid4())
+    packet = lambda: [(1, us(), udp(PHONE, 1, NET, 9, b"x"))]
+    assert stream.send(run, 1, packet())["have"] == 1
+    assert stream.send(run, 5, packet())["have"] == 1  # 2 to 4 may still come
+    assert stream.send(run, 9, packet(), skipped=3, lost=40)["have"] == 1
+    assert stream.send(run, 4, packet(), skipped=2)["have"] == 9
+    assert stream.send(run, 3, packet())["have"] == 9
+    for wrong in (10, -1, "2", 1e999):
+        assert "error" in stream.send(run, 10, packet(), skipped=wrong)
+    assert stream.send(run, 10, packet())["have"] == 10
+
+
 def test_two_runs_at_once(owner, phone):
     runs, t = [str(uuid.uuid4()) for _ in range(2)], us()
     f = [flow(1, "old.example"), flow(1, "new.example")]

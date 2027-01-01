@@ -10,7 +10,7 @@ export const KIND: Record<string, [string, string, string]> = {
   flow: ['Connection', 'arrow-left-right', 'traffic'], http: ['Request', 'lock-open', 'traffic'], app: ['App record', 'package', 'apps'], 'app.change': ['App change', 'package', 'apps'],
   'app.use': ['App use', 'smartphone', 'history'], cert: ['Certificate', 'key-round', 'traffic'], server: ['Server', 'server', 'traffic'], 'tower.seen': ['Tower reading', 'radio-tower', 'towers'],
   'tower.alert': ['Tower alert', 'triangle-alert', 'towers'], 'sat.seen': ['Satellite reading', 'satellite', 'satellites'], 'sat.fix': ['Position fix', 'satellite', 'satellites'],
-  'sat.alert': ['Satellite alert', 'triangle-alert', 'satellites'], 'wifi.seen': ['Wi-Fi reading', 'wifi', 'wifi'], 'wifi.alert': ['Wi-Fi alert', 'triangle-alert', 'wifi'], 'nfc.read': ['NFC read', 'nfc', 'nfc'],
+  'sat.alert': ['Satellite alert', 'triangle-alert', 'satellites'], 'wifi.seen': ['Wi-Fi reading', 'wifi', 'wifi'], 'wifi.alert': ['Wi-Fi alert', 'triangle-alert', 'wifi'], 'ble.seen': ['Bluetooth reading', 'bluetooth', 'bluetooth'], 'nfc.read': ['NFC read', 'nfc', 'nfc'],
   'nfc.reader': ['NFC reader', 'nfc', 'nfc'], 'nfc.tag': ['NFC tag', 'nfc', 'nfc'], capture: ['Radio recording', 'audio-lines', 'radio'], 'board.job': ['Board job', 'cpu', 'timeline'],
   event: ['Event', 'flag', 'timeline'], 'tool.run': ['Tool run', 'scan-search', 'timeline'], alert: ['Alert', 'bell', 'timeline'], session: ['Capture sequence', 'clapperboard', 'live'], finding: ['Finding', 'list-checks', 'findings'],
 };
@@ -23,7 +23,7 @@ export const titleOf = (r: any): string => {
 const WORDS: Record<string, string> = {app: 'App', version: 'Version', ip: 'Address', port: 'Port', proto: 'Protocol', tls: 'Encryption', status: 'Answer', type: 'Content type', category: 'Kind of app', mcc: 'Country code', mnc: 'Network code',
   tac: 'Area code', cid: 'Cell', dbm: 'Signal', radio: 'Radio', operator: 'Operator', ssid: 'Name', bssid: 'Hardware', channel: 'Channel', security: 'Security', uid: 'Number', chip: 'Chip', signer: 'Signer', installer: 'Installed from', freq: 'Frequency', rate: 'Samples a second'};
 const word = (k: string) => WORDS[k] ?? (k[0].toUpperCase() + k.slice(1)).replace(/_/g, ' ');
-const SKIP = new Set(['title', 'detail', 'host', 'path', 'method', 'out', 'in', 'ms', 'tracker', 'screen', 'browser', 'ndef', 'name']);
+const SKIP = new Set(['title', 'detail', 'host', 'path', 'method', 'out', 'in', 'ms', 'tracker', 'screen', 'browser', 'ndef', 'name', 'steps', 'fields']);
 const show = (k: string, v: any) => (Array.isArray(v) ? v.map(x => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ') : typeof v === 'object' && v ? JSON.stringify(v) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : k === 'dbm' ? `${v} dBm` : String(v));
 
 export function Facts({r}: {r: any}) {
@@ -34,6 +34,7 @@ export function Facts({r}: {r: any}) {
   if (truthy(b.tracker)) f.Tracker = <span className="c-leak">{b.tracker === true ? 'Yes' : b.tracker}</span>;
   if (b.screen != null) f.Screen = b.screen ? 'On' : 'Off';
   for (const [k, v] of Object.entries(b)) if (!SKIP.has(k) && v != null && v !== '') f[word(k)] = show(k, v);
+  for (const [k, v] of Object.entries(r.kind === 'nfc.read' ? b.fields ?? {} : {})) f[k] = show(k, v);
   if (r.lat != null) f.Place = <><span className="mono">{r.lat.toFixed(4)}, {r.lon.toFixed(4)}</span>{r.rounded_m && `, rounded to ${r.rounded_m >= 1000 ? r.rounded_m / 1000 + ' km' : r.rounded_m + ' m'}`}</>;
   return <KV of={f} />;
 }

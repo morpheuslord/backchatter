@@ -7,7 +7,7 @@ import {useShell} from '@/components/shell';
 
 export const GROUP: Record<string, [string, string]> = {'Network connections': ['arrow-left-right', 'traffic'], 'Decrypted requests': ['lock-open', 'traffic'], 'App records': ['package', 'apps'], Towers: ['radio-tower', 'towers'], Satellites: ['satellite', 'satellites'],
   'Wi-Fi networks': ['wifi', 'wifi'], 'NFC reads': ['nfc', 'nfc'], 'Radio recordings': ['audio-lines', 'radio'], 'Capture sequences': ['clapperboard', 'live'], 'Tool runs and timeline': ['scan-search', 'timeline'], Alerts: ['bell', 'timeline']};
-const JOB: Record<string, [string, string, string]> = {cleaning: ['eraser', 'Cleaning', 'cleaning'], backup: ['database', 'Backup', 'access'], orbits: ['satellite', 'Satellite orbits', 'satellites']};
+const JOB: Record<string, [string, string, string]> = {cleaning: ['eraser', 'Cleaning', 'cleaning'], backup: ['database', 'Backup', 'access'], orbits: ['satellite', 'Satellite orbits', 'satellites'], 'bluetooth cleaning': ['bluetooth', 'Bluetooth cleaning', 'cleaning']};
 let last = 0;
 
 export default function Overview() {

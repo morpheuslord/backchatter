@@ -8,13 +8,13 @@ from datetime import UTC, datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import crypto, db
+from . import ble, crypto, db, taps
 from .cleaning import Cleaner
 
 KINDS = {
     "app", "app.change", "app.use", "finding", "cert", "server", "flow", "http", "tower.seen", "tower.alert",
     "sat.seen", "sat.fix", "sat.alert", "wifi.seen", "wifi.alert", "nfc.read", "nfc.reader", "nfc.tag", "capture",
-    "board.job", "event", "tool.run", "alert", "session",
+    "board.job", "event", "tool.run", "alert", "session", ble.KIND,
 }
 CHANGING = {"session", "finding", "app", "nfc.tag"}
 LABELS = {"location", "personal", "contents", "stranger"}
@@ -24,6 +24,10 @@ MAX_SEALED = 8 * 1024 * 1024
 
 class Refused(Exception):
     pass
+
+
+class Late(Refused):
+    """Refused, but nothing the owner has to look at."""
 
 
 def _whole(text: str) -> int:
@@ -48,6 +52,15 @@ def _text(v, limit=300) -> str | None:
     return str(v)[:limit] if v not in (None, "") else None
 
 
+def plain(v):
+    """Without zero characters and halves of a character."""
+    if isinstance(v, str):
+        return v.replace("\0", "").encode("utf-8", "replace").decode()
+    if isinstance(v, dict):
+        return {plain(k): plain(x) for k, x in v.items()}
+    return [plain(x) for x in v] if isinstance(v, list) else v
+
+
 def check(raw: dict, device: str) -> dict:
     """Turn one line from a phone into a row, or say why not."""
     try:
@@ -55,8 +68,6 @@ def check(raw: dict, device: str) -> dict:
         kind, at, body = raw["kind"], raw["at"], raw["body"]
     except (KeyError, ValueError) as e:
         raise Refused("id, kind, at or body is missing or wrong") from e
-    if isinstance(kind, str) and kind.startswith(("ble.", "bluetooth")):
-        raise Refused("Bluetooth is never stored")
     if kind not in KINDS:
         raise Refused("this server does not know this kind")
     if not isinstance(body, dict) or not isinstance(at, (int, float)) or isinstance(at, bool):
@@ -69,9 +80,23 @@ def check(raw: dict, device: str) -> dict:
         raise Refused("the phone's clock is ahead")
     if when.year < 2015:
         raise Refused("the phone's clock is far behind")
-    size = len(json.dumps(body))
+    text = json.dumps(body)
+    size = len(text)
     if size > MAX_BODY:
         raise Refused("the record is too large")
+    if "\\u0000" in text or "\\ud" in text:  # a device or tag nearby picks its own name, and Postgres takes neither
+        body = plain(body)
+    bank = False
+    try:
+        if kind == ble.KIND:
+            ble.check(body, when)
+        elif kind == "nfc.read":
+            bank = taps.check(body)
+    except ValueError as e:
+        raise (Late if isinstance(e, ble.Late) else Refused)(str(e)) from e
+    if bank:  # only the type and the time stay
+        raw = {k: raw[k] for k in ("id", "kind", "at", "v") if k in raw}
+        size = len(json.dumps(body))
 
     app = _text(body.get("app") if kind != "app" and kind != "app.change" else body.get("pkg"))
     host = _text(body.get("host"))
@@ -145,7 +170,7 @@ def words(r: dict) -> str:
             for x in v[:20]:
                 walk(x, depth + 1)
 
-    walk({k: v for k, v in r["body"].items() if k not in ("ndef", "raw")})
+    walk({k: v for k, v in r["body"].items() if k not in ("ndef", "raw", "steps")})
     return " ".join(out)[:2000].lower()
 
 
@@ -169,15 +194,27 @@ async def store(lines: list, device: str) -> tuple[list[dict], list[dict]]:
         except Refused as e:
             receipts.append({"id": ident, "is": "refused", "why": str(e), "kind": str(raw.get("kind"))[:40]
                              if isinstance(raw, dict) else None})
-    await cleaner.prepare(*(r["body"] for r in good))
+            receipts[-1]["quiet"] = isinstance(e, Late)
+    for r in good:
+        if r["kind"] == "nfc.read":  # bytes, which the cleaner would read as text
+            r["steps"] = r["body"].pop("steps", None)
+    await cleaner.prepare(*(r["body"] for r in good if r["kind"] != ble.KIND))
     new = []
     async with db.pool.connection() as c:
         for r in good:
+            if r["kind"] == ble.KIND:
+                if await ble.keep(c, r):
+                    new.append(r)
+                else:
+                    r["receipt"]["is"] = "duplicate"
+                continue
             ndef = r["body"].pop("ndef", None) if r["kind"] == "nfc.tag" else None
             r["body"] = cleaner.value(r["body"])
             if r["kind"] in ("nfc.reader", "capture", "event", "board.job") or "stranger" in r["labels"]:
                 r["body"] = cleaner.macs(r["body"])
             r["words"] = words(r)
+            if r.get("steps"):
+                r["body"]["steps"] = r["steps"]
             values = [Jsonb(r[f]) if f == "body" else r[f] for f in FIELDS]
             conflict = (
                 "DO UPDATE SET rev=excluded.rev, at=excluded.at, body=excluded.body, app=excluded.app, "
@@ -201,10 +238,11 @@ async def store(lines: list, device: str) -> tuple[list[dict], list[dict]]:
                 await _tag(c, r, ndef)
             new.append(r)
         for x in receipts:
-            if x["is"] == "refused":
+            kind = x.pop("kind", None)
+            if x["is"] == "refused" and not x.pop("quiet"):
                 await c.execute(
                     "INSERT INTO refusals (device,record,kind,reason) VALUES (%s,%s,%s,%s)",
-                    (device, x["id"], x.pop("kind", None), x["why"]),
+                    (device, x["id"], kind, x["why"]),
                 )
     return receipts, new
 

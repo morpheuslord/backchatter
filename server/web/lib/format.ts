@@ -27,7 +27,7 @@ export const clock = (s: number) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
 };
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-export const keep = (d: number | null) => (d == null ? 'Always' : d % 365 === 0 ? `${d / 365} year${d === 365 ? '' : 's'}` : `${d} days`);
+export const keep = (d: number | null) => (d == null ? 'Always' : d % 365 === 0 ? `${d / 365} year${d === 365 ? '' : 's'}` : plural(d, 'day'));
 export const plural = (n: number, one: string, many = one + 's') => `${num(n)} ${n === 1 ? one : many}`;
 export const truthy = (v: any) => v != null && v !== '' && v !== false && v !== 'false';
 export const dir = (a: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(a / 45) % 8];

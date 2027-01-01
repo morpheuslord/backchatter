@@ -91,7 +91,7 @@ def test_the_phone_signs_a_browser_in(services, web, phone, owner):
     assert change() == 200
     for wrong in ("example.com:3333", "8.8.8.8:3333", "192.168.1.5:x"):
         assert web.put("/api/auth/lan", json={"address": wrong}).status_code == 400
-    assert phone.ask("server") == {"lan": "http://192.168.1.5:3333"}
+    assert phone.ask("server") == {"lan": "http://192.168.1.5:3333", "takes": ["scan", "ble", "packets", "wifi.link"]}
     assert json.loads(owner.post("/api/devices/code").json()["qr"])["lan"] == "http://192.168.1.5:3333"
     assert web.post("/api/auth/logout").status_code == 200
     assert web.get("/api/records").status_code == 401
@@ -174,7 +174,7 @@ def test_running_scans_are_shown_and_not_stored(services, owner, phone):
     from websockets.sync.client import connect
     t = now()
     lines = [{"kind": "scan", "tool": tool, "at": at, "place": {"lat": 1, "lon": 2}, "body": {"sats": [{"svid": 7}]}}
-             for tool, at in (("sat", t), ("ble", t), ("wifi", t - 120_000))]
+             for tool, at in (("sat", t), ("bluetooth", t), ("wifi", t - 120_000))]
     import threading
     got = []
 

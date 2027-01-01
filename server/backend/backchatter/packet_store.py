@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from . import config, crypto, db
+from .records import read
 
 FOLDER = config.DATA / "packets"
 HEAD = struct.Struct("<IQII")  # connection, microseconds since 1970, real length, length kept
@@ -126,6 +127,7 @@ class Message:
     flows: list[dict]
     chunks: list[dict] = field(default_factory=list)
     keys: list[tuple[bytes, str, bytes]] = field(default_factory=list)
+    skipped: int = 0
 
 
 def _short(v) -> str | None:
@@ -142,8 +144,8 @@ def unpack(plain: bytes, device: str) -> Message:
     """Read one message and encrypt its packets, connection by connection. Raises ValueError when anything doesn't fit."""
     line, _, _ = plain.partition(b"\n")
     try:
-        h = json.loads(line)
-        m = Message(str(uuid.UUID(h["run"])), _number(h["seq"], 2**31 - 2), _number(h.get("lost") or 0, 2**53), [])
+        h = read(line)
+        m = Message(str(uuid.UUID(h["run"])), _number(h["seq"], 2**31 - 2), _number(h.get("lost") or 0, 2**53), [], skipped=_number(h.get("skipped") or 0, max(0, h["seq"] - 1)))
         if not m.seq:
             raise ValueError("seq starts at 1")
         for f in h.get("flows") or []:
@@ -263,8 +265,9 @@ async def store(device: str, messages: list[Message]) -> tuple[int, list[dict]]:
                 await c.execute("INSERT INTO packet_gaps VALUES (%s,%s,%s)", (r["id"], m.seq, m.lost))
         if keys := {(k[0], k[1]): k for m in new.values() for k in m.keys}:
             await save_keys(c, [keys[k] for k in sorted(keys)])
-        got = await (await c.execute("UPDATE packet_runs SET got=got+(SELECT range_agg(int4range(s,s+1)) FROM unnest(%s::int[]) s) WHERE id=%s RETURNING got",
-                                     (list(new), r["id"]))).fetchone()
+        # A message may say that the phone had to drop the ones just before it. They count as received, or the row would stay broken.
+        got = await (await c.execute("UPDATE packet_runs SET got=got+(SELECT range_agg(int4range(a,s+1)) FROM unnest(%s::int[],%s::int[]) x(a,s)) WHERE id=%s RETURNING got",
+                                     ([m.seq - m.skipped for m in new.values()], list(new), r["id"]))).fetchone()
     return have(got["got"]), moved
 
 

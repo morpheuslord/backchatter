@@ -20,12 +20,12 @@ def one(owner, ident):
 
 def test_batch_is_stored_once(owner, phone):
     a = rec("flow", {"app": APP, "host": "Ads.Example.com", "port": 443, "out": 10, "in": 20, "tracker": "Ads", "screen": False, "version": "1.0"})
-    bad = [rec("ble.seen", {}), rec("flow", {}), {"id": "x"}, rec("flow", {"app": APP}, at=now() + 3_600_000)]
+    bad = [rec("bluetooth.seen", {}), rec("flow", {}), {"id": "x"}, rec("flow", {"app": APP}, at=now() + 3_600_000)]
     b = phone.batch([a, *bad])
     send = lambda: phone.http.post("/ingest/v1/batches", content=b[2], headers=phone.headers("batch", b[0], b[1], b[2]))  # noqa: E731
     r = send().json()
     assert (r["stored"], r["refused"]) == (1, 4)
-    assert "Bluetooth" in r["records"][1]["why"] and "ahead" in r["records"][4]["why"]
+    assert "kind" in r["records"][1]["why"] and "ahead" in r["records"][4]["why"]
     assert send().json() == r  # the same batch again gives the same receipt
     assert phone.send([a]).json()["duplicate"] == 1  # the same record in another batch
     got = one(owner, a["id"])
