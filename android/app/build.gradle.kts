@@ -20,6 +20,23 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // Flutter's gradle plugin sets abiFilters to every ABI it supports, ignoring --target-platform, so the
+        // sqlcipher AAR (which ships all ABIs) leaks libs into folders Flutter built no code for. Flutter passes
+        // the chosen platforms as the `target-platform` property; when it's set, keep only those ABIs, so an
+        // android-arm64 build is arm64-v8a-only and an android-x64 build is x86_64-only. When it's not set (a fat
+        // build, or Gradle run directly) we leave Flutter's defaults alone. A DefaultConfig abiFilters wins because
+        // this runs after the plugin's apply().
+        val abis = (project.findProperty("target-platform") as String?)?.split(",")?.mapNotNull {
+            when (it.trim()) {
+                "android-arm" -> "armeabi-v7a"
+                "android-arm64" -> "arm64-v8a"
+                "android-x64" -> "x86_64"
+                "android-x86" -> "x86"
+                else -> null
+            }
+        }?.toSet()
+        if (!abis.isNullOrEmpty()) ndk { abiFilters.clear(); abiFilters.addAll(abis) }
     }
 
     // The release key comes from the environment (see .github/workflows/release-app.yml) and never from this repository.

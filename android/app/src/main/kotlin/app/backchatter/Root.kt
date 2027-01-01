@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import org.json.JSONObject
 import java.io.File
@@ -34,7 +35,7 @@ object Root {
     private const val SAVED = "rootSession" // key in the "app" prefs for the active session
     private const val CAP = 1 shl 16        // most su output we keep
 
-    class Session(val pkg: String, val until: Long, val name: String, val sdk: Int)
+    class Session(val pkg: String, val until: Long, val name: String, val sdk: Int, val boot: Int)
 
     @Volatile var session: Session? = null
         private set
@@ -57,6 +58,13 @@ object Root {
             if (!have()) throw Cant("This phone isn’t rooted")
             val can = Readable.of(c, pkg)
             kotlin.check(can.first != "never") { can.second }
+            // Refuse up front if a module already mounts certificates over the store. Done BEFORE the session is
+            // saved and before any install work, and with NO rollback: our remove() unmounts everything on both
+            // store folders, so it would tear down a mount we didn't make. When a foreign mount is present the app
+            // changes nothing at all and never calls remove().
+            val scan = su(foreignScan())
+            if (scan.first && foreignMountPresent(scan.second))
+                throw Cant("Another app or module already mounts certificates over the system store. Remove it and reboot first, so this app doesn’t tear down a mount it didn’t make.")
             store = Store.of(c)
             appCtx = c.applicationContext
             session?.let { removeSession(c, it, "replaced") } // take out any earlier session first, without re-entering the gate
@@ -65,7 +73,7 @@ object Root {
             val name = fileName(cert.subjectX500Principal)
             val pem = "-----BEGIN CERTIFICATE-----\n" + android.util.Base64.encodeToString(cert.encoded, android.util.Base64.DEFAULT) + "-----END CERTIFICATE-----\n"
             val src = File(c.filesDir, "rootca.pem").apply { writeText(pem) }
-            val s = Session(pkg, System.currentTimeMillis() + MINUTES * 60_000L, name, sdk)
+            val s = Session(pkg, System.currentTimeMillis() + MINUTES * 60_000L, name, sdk, bootCount(c))
             persist(c, s)   // saved synchronously BEFORE the install, so a kill mid-install still cleans up on next start
             val out = install(sdk, src.absolutePath, name)
             src.delete()
@@ -109,7 +117,12 @@ object Root {
             try {
                 store = Store.of(c)
                 appCtx = c.applicationContext
-                removeSession(c, s, "the app restarted")
+                // On 14+ our mounts are tmpfs/bind and don't survive a reboot. Only unmount when it's the same boot
+                // as the install (ours may still be live); on a new or unknown boot, leave alone what may have
+                // appeared since and just drop the record. On 12/13 the cert is a real /system file that outlives a
+                // reboot, so always remove it.
+                if (resumeShouldRemove(s.sdk, s.boot, bootCount(c))) removeSession(c, s, "the app restarted")
+                else clearPersist(c)
             } finally {
                 gate.set(false)
             }
@@ -141,18 +154,30 @@ object Root {
 
     // commit(), not apply(): the record must be on disk before the install runs, so a kill in between is recoverable.
     private fun persist(c: Context, s: Session) { c.getSharedPreferences("app", Context.MODE_PRIVATE).edit()
-        .putString(SAVED, JSONObject(mapOf("pkg" to s.pkg, "until" to s.until, "name" to s.name, "sdk" to s.sdk)).toString()).commit() }
+        .putString(SAVED, JSONObject(mapOf("pkg" to s.pkg, "until" to s.until, "name" to s.name, "sdk" to s.sdk, "boot" to s.boot)).toString()).commit() }
 
     private fun clearPersist(c: Context) = c.getSharedPreferences("app", Context.MODE_PRIVATE).edit().remove(SAVED).apply()
 
     /** The saved session to clean up, or null if there is none or it can't be read. Pure, so it can be checked without a device. */
     fun leftover(saved: String?): Session? = saved?.let {
-        runCatching { val o = JSONObject(it); Session(o.getString("pkg"), o.getLong("until"), o.getString("name"), o.getInt("sdk")) }.getOrNull()
+        runCatching { val o = JSONObject(it); Session(o.getString("pkg"), o.getLong("until"), o.getString("name"), o.getInt("sdk"), o.optInt("boot", -1)) }.getOrNull()
     }
 
     /** The leftover to clean up at start, or null. When a session is live in THIS process, the saved record
      *  belongs to it, so leave it; only clean up a record no live session owns. Pure, checked without a device. */
     fun resumeLeftover(live: Boolean, saved: String?): Session? = if (live) null else leftover(saved)
+
+    /** The system's boot counter, or -1 if it can't be read. It changes on every reboot, so comparing it tells a
+     *  resume whether our (reboot-volatile) mounts from install time could still be live. Device-only. */
+    private fun bootCount(c: Context): Int =
+        runCatching { Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
+
+    /** At resume, whether to actually unmount/remove. On 14+ our mounts are tmpfs/bind and vanish on reboot, so
+     *  only remove when the boot is unchanged and known (ours may still be live); on a new or unknown boot leave
+     *  alone whatever may have appeared since and just drop the record. On 12/13 the cert is a real /system file
+     *  that survives reboot, so always remove it. Pure, checked without a device. */
+    fun resumeShouldRemove(sdk: Int, savedBoot: Int, currentBoot: Int): Boolean =
+        if (sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) savedBoot >= 0 && savedBoot == currentBoot else true
 
     /** After a failed install, be honest: only call it "nothing changed" when the rollback is confirmed. */
     fun failMessage(reason: String, removed: Pair<Boolean, String>): String =
@@ -205,11 +230,8 @@ object Root {
 
     /** Puts the certificate in. On 14+ it copies the existing CAs into an overlay, refuses if that copy fell short, then mounts. */
     private fun install(sdk: Int, pem: String, name: String): Pair<Boolean, String> {
-        // Refuse if a module (e.g. a Magisk cert module) already mounts over one of the store folders: our
-        // removal only unwinds layers we added, so tearing down a pre-existing mount would be wrong.
-        val scan = su(foreignScan())
-        if (scan.first && foreignMountPresent(scan.second))
-            return false to "Another app or module already mounts certificates over the system store. Remove it and reboot first, so this app doesn’t tear down a mount it didn’t make."
+        // The foreign-mount refusal happens in start() before any install work, so by here no module mounts over
+        // the store and anything we unwind on failure is our own.
         if (sdk < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return su(installPre14(pem, name))
         val build = su(buildOverlay(pem, name))
         if (!build.first) { su(cleanupTmp()); return false to build.second }

@@ -155,10 +155,36 @@ class RootStoreTest {
     }
 
     @Test fun leftoverReadBackForCleanup() {
-        val s = Root.leftover("{\"pkg\":\"com.example\",\"until\":123,\"name\":\"deadbeef.0\",\"sdk\":34}")!!
+        val s = Root.leftover("{\"pkg\":\"com.example\",\"until\":123,\"name\":\"deadbeef.0\",\"sdk\":34,\"boot\":7}")!!
         assertEquals("com.example", s.pkg)
         assertEquals(123L, s.until)
         assertEquals("deadbeef.0", s.name)
         assertEquals(34, s.sdk)
+        assertEquals(7, s.boot)
+    }
+
+    @Test fun leftoverWithoutBootFieldReadsAsUnknown() {
+        // A record saved before boot tracking still reads back, with an unknown (-1) boot count.
+        val s = Root.leftover("{\"pkg\":\"x\",\"until\":1,\"name\":\"a.0\",\"sdk\":34}")!!
+        assertEquals(-1, s.boot)
+    }
+
+    // ---- fault 2: boot-count resume decision ----
+
+    @Test fun resumeRemovesOnFourteenOnlyWhenSameBoot() {
+        // Same boot: our tmpfs/bind mounts may still be live, so remove them.
+        assertTrue(Root.resumeShouldRemove(sdk = plus14, savedBoot = 9, currentBoot = 9))
+        // Boot changed: our mounts are gone; don't touch anything that appeared since.
+        assertFalse(Root.resumeShouldRemove(sdk = plus14, savedBoot = 8, currentBoot = 9))
+        // Unknown boot (unreadable): don't risk tearing down a foreign mount.
+        assertFalse(Root.resumeShouldRemove(sdk = plus14, savedBoot = -1, currentBoot = 9))
+        assertFalse(Root.resumeShouldRemove(sdk = plus14, savedBoot = 9, currentBoot = -1))
+        assertFalse(Root.resumeShouldRemove(sdk = plus14, savedBoot = -1, currentBoot = -1))
+    }
+
+    @Test fun resumeAlwaysRemovesOnTwelveThirteen() {
+        // Pre-14 the cert is a real /system file that survives reboot, so delete it regardless of boot count.
+        assertTrue(Root.resumeShouldRemove(sdk = pre14, savedBoot = 1, currentBoot = 2))
+        assertTrue(Root.resumeShouldRemove(sdk = pre14, savedBoot = -1, currentBoot = -1))
     }
 }
