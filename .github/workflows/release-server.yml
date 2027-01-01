@@ -140,7 +140,8 @@ jobs:
         run: |
           docker buildx create --use
           if [ -z "$TAG" ]; then docker buildx build "server/$PART"; exit; fi
-          docker buildx build "server/$PART" --provenance=false \
+          only=(); [ "$PART" != web ] || only=(--build-arg "VERSION=${TAG#v}")  # the web pages show it
+          docker buildx build "server/$PART" "${only[@]}" --provenance=false \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.version=${TAG#v}" \
             --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" --metadata-file meta.json
           mkdir digests
