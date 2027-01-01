@@ -1,8 +1,8 @@
 # Status
 
-What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released yet. [All methods](methods/index.md) has the same for every single check.
+Version 1.0.0, released on 1 January 2027. The [changelog](changelog.md) lists what it holds. [All methods](methods/index.md) has the same for every single check.
 
-The app runs in emulators with Android 12 and 15, and test versions have been opened on a phone.
+The app runs in emulators with Android 12 and 15, and test versions have been used on one phone.
 
 !!! bug "Known problems"
 
@@ -23,7 +23,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 | Wi-Fi, Bluetooth, towers, satellites, maps | <span class="is-wait">Written, being tested</span> |
 | The other tools, findings, sweeps | <span class="is-wait">Written, being tested</span> |
 | Fingerprint lock | <span class="is-wait">Written, being tested</span> |
-| Sending to your server | <span class="is-wait">Written.</span> No real phone has been paired yet |
+| Sending to your server | <span class="is-ok">Works with a phone,</span> on a pre-release. Whole packets were tested with a simulated phone only |
 | NFC and RFID | <span class="is-no">Not tried with real tags or readers</span> |
 | USB-C | <span class="is-no">Not tried with real devices</span> |
 | Writing or sending outside 13.56 MHz | <span class="is-no">Not built</span> |
@@ -38,11 +38,11 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 | Backup and restore | <span class="is-ok">Tested in running containers</span> |
 | Whole packets, key log import, Bluetooth, places | <span class="is-ok">Tested in running containers</span> with a simulated phone |
 | Sign-in at home, with the phone | <span class="is-ok">Tested in running containers</span> with a simulated phone |
-| Access check for the tunnel | <span class="is-ok">Tested.</span> A real Cloudflare Tunnel hasn't been tried |
+| Cloudflare Tunnel, and the extra lock with Cloudflare Access | <span class="is-ok">Tested in running containers.</span> The tunnel itself works, Cloudflare Access hasn't been tried |
 | AI analysis | <span class="is-wait">Written.</span> Not tried with a real Ollama or a cloud key |
-| Street maps and satellite orbits | <span class="is-wait">Written.</span> Their downloads haven't been tried |
+| Street maps and satellite orbits | <span class="is-ok">Tested in running containers,</span> downloads included |
 | USB NFC reader | <span class="is-wait">Tested with a simulated tag only</span> |
-| A real phone paired with it, ARM machines | <span class="is-no">Not tried</span> |
+| ARM machines | <span class="is-no">Not tried</span> |
 
 ## Board
 

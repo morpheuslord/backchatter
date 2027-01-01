@@ -18,7 +18,7 @@ Tested
 The phone sends every packet of its traffic as it happens, encrypted or not. The server shows each one field by field, and saves a connection or a time span as a file for Wireshark.
 
 Needs
-:   **Watch connections** on, and a server from `1.0.0-dev2` on.
+:   **Watch connections** and **Send whole packets** on.
 
 Limits
 :   Kept for 7 days and up to 20 GB, unless you change that.
@@ -87,7 +87,7 @@ Tested
 Calculates where each navigation satellite was at a given time from published orbit data, and sets that beside what the phone heard.
 
 Limits
-:   Needs orbit data from around that time. Its download hasn't been tried.
+:   Needs orbit data from around that time. The server holds a recent copy and downloads newer data every 6 hours.
 
 Tested
 :   <span class="is-wait">Containers</span>

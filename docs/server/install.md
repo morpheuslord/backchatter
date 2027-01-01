@@ -2,13 +2,13 @@
 
 You need a Linux machine that stays on, Docker with Compose, a domain at Cloudflare, and a Cloudflare Tunnel. Your domain works from everywhere. On your own network you can also open the machine's address.
 
-!!! note "No release yet"
+!!! note "How far this was tested"
 
-    This page describes `1.0.0-dev2`, which isn't released yet. Until then, [build the containers yourself](#before-the-first-release). The older pre-release `v1.0.0-dev1` has no address for your own network. The server hasn't been run on ARM machines yet.
+    In containers on Intel machines, and with a real phone and a real Cloudflare Tunnel on a pre-release. Nobody has run the server on an ARM machine yet.
 
 ## Start it
 
-1. Download `backchatter-server-<version>.tar.gz` from the [releases page](https://github.com/morpheuslord/backchatter/releases) and unpack it:
+1. Download `backchatter-server-1.0.0.tar.gz` from the [releases page](https://github.com/morpheuslord/backchatter/releases) and unpack it:
 
     ```sh
     tar -xzf backchatter-server-1.0.0.tar.gz
@@ -89,9 +89,9 @@ A session from home doesn't work at the domain, and it can't add a passkey or a 
 | `true`, as in `.env.example` | You can open them at your domain. Cloudflare could read what you open |
 | `false`, or not set | Decrypted requests open only with the [lab extra](#your-domain-at-home). Whole packets open there and at the home address |
 
-## Before the first release
+## Build the containers yourself
 
-Get the files from the repository, and build the containers on your machine. The first build takes a while.
+This runs the newest code instead of a release. Get the files from the repository, and build on your machine. The first build takes a while.
 
 ```sh
 git clone https://github.com/morpheuslord/backchatter
