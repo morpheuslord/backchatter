@@ -7,7 +7,7 @@ import {KIND, kindOf, RecordPanel, titleOf} from '@/components/record';
 import {useRef_, useShell} from '@/components/shell';
 
 const local = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const LANE: [string, string[]][] = [['Alerts', ['alert', 'tower.alert', 'wifi.alert', 'sat.alert']], ['Connections', ['flow', 'http']], ['App use', ['app.use', 'session']], ['App changes', ['app', 'app.change', 'cert', 'server', 'finding']], ['Places', ['tower.seen', 'wifi.seen', 'sat.seen', 'sat.fix']], ['NFC and radio', ['nfc.read', 'nfc.reader', 'nfc.tag', 'capture', 'board.job']], ['Events and tools', ['event', 'tool.run']]];
+const LANE: [string, string[]][] = [['Alerts', ['alert', 'tower.alert', 'wifi.alert', 'sat.alert']], ['Connections', ['flow', 'http']], ['App use', ['app.use', 'session']], ['App changes', ['app', 'app.change', 'cert', 'server', 'finding']], ['Places', ['tower.seen', 'wifi.seen', 'wifi.link', 'sat.seen', 'sat.fix']], ['NFC and radio', ['nfc.read', 'nfc.reader', 'nfc.tag', 'capture', 'board.job']], ['Events and tools', ['event', 'tool.run']]];
 
 export default function Timeline() {
   const s = useShell(), ref = useRef_(), [day, setDay] = useState(local(new Date())), [lane, setLane] = useState(''), [sel, setSel] = useState<string | null>(null);

@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import (
-    ai_api, auth, ble, cleaning, config, crypto, db, export, keylog, packet_store, packets, places, radio, sites, sky, street, taps,
+    ai_api, auth, ble, cleaning, config, crypto, db, export, keylog, links, packet_store, packets, places, radio, sites, sky, street, taps,
 )
 from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
@@ -46,6 +46,7 @@ app.include_router(keylog.router, dependencies=[Depends(signed_in)])
 app.include_router(ble.router, dependencies=[Depends(signed_in)])
 app.include_router(taps.router, dependencies=[Depends(signed_in)])
 app.include_router(places.router, dependencies=[Depends(signed_in)])
+app.include_router(links.router, dependencies=[Depends(signed_in)])
 In = Depends(signed_in)
 KIND_OF = {k: name for name, (kinds, _) in cleaning.KEEP_GROUPS.items() for k in kinds}
 
@@ -136,6 +137,8 @@ async def needs(device: str | None) -> list[dict]:
 # Records --------------------------------------------------------------------------------
 
 COLS = "id,device,kind,at,session,labels,lat,lon,rounded_m,app,host,body,sealed IS NOT NULL AS sealed,evidence,bytes"
+# Lists leave out the signal of a whole Wi-Fi connection, which is long
+LIGHT = COLS.replace(",body,", ",CASE WHEN kind='wifi.link' THEN body-'signal' ELSE body END AS body,")
 
 
 @app.get("/api/records")
@@ -159,7 +162,7 @@ async def list_records(
             raise HTTPException(400, "Wrong page marker") from e
         w += (" AND " if w else " WHERE ") + f"(at,id) {'>' if oldest_first else '<'} (%s,%s)"
     order = "ASC" if oldest_first else "DESC"
-    found = await db.rows(f"SELECT {COLS} FROM records{w} ORDER BY at {order}, id {order} LIMIT %s", *a, limit + 1)
+    found = await db.rows(f"SELECT {LIGHT} FROM records{w} ORDER BY at {order}, id {order} LIMIT %s", *a, limit + 1)
     more = found[:limit]
     return {"records": more, "next": f"{int(more[-1]['at'].timestamp() * 1e6)}_{more[-1]['id']}"
             if len(found) > limit else None}
@@ -250,7 +253,7 @@ async def search(q: str, b=In):
                                    "ORDER BY 2 DESC LIMIT 5", p)]
     out += [{"page": "findings", "ref": str(x["id"]), "title": x["title"], "detail": x["app"] or "", "icon": "list-checks"}
             for x in await db.rows("SELECT id,title,app FROM findings WHERE lower(title) LIKE %s LIMIT 5", p)]
-    page = {"tower.seen": "towers", "wifi.seen": "wifi", "nfc.read": "nfc", "capture": "radio", "session": "live"}
+    page = {"tower.seen": "towers", "wifi.seen": "wifi", "wifi.link": "wifi", "nfc.read": "nfc", "capture": "radio", "session": "live"}
     out += [{"page": page[x["kind"]], "ref": str(x["id"]), "icon": "radio",
              "title": x["body"].get("name") or x["body"].get("ssid") or x["body"].get("operator") or x["kind"],
              "detail": x["at"].strftime("%-d %b %Y")}
@@ -327,7 +330,7 @@ async def timeline(day: datetime, device: str | None = None, b=In):
             WHERE at>=%s AND at<%s {d} GROUP BY 1,2 ORDER BY 1,2""", day, day, until, *a)
     rare = [k for k in KIND_OF if k not in ("flow", "http", "sat.seen", "tower.seen", "wifi.seen", "sat.fix")]
     return {"lanes": lanes, "items": await db.rows(
-        f"SELECT {COLS} FROM records WHERE at>=%s AND at<%s AND kind=ANY(%s) {d} ORDER BY at LIMIT 500", day, until, rare, *a)}
+        f"SELECT {LIGHT} FROM records WHERE at>=%s AND at<%s AND kind=ANY(%s) {d} ORDER BY at LIMIT 500", day, until, rare, *a)}
 
 
 # Towers and Wi-Fi -----------------------------------------------------------------------------

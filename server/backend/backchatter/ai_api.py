@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import config, crypto, db
+from . import config, crypto, db, links
 from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
 
@@ -88,6 +88,7 @@ async def build(run: uuid.UUID, src: dict, key=None) -> tuple[int, int]:
     from .api import open_contents
 
     w, a = [], []
+    # Which networks the phone joined, and what ran over which, stays out of every pack.
     if src.get("session"):
         w, a = ["(session=%s OR id=%s)"], [src["session"], src["session"]]
     elif src.get("collection"):
@@ -100,6 +101,7 @@ async def build(run: uuid.UUID, src: dict, key=None) -> tuple[int, int]:
     if src.get("device"):
         w.append("device=%s")
         a.append(src["device"])
+    w.append(f"kind<>'{links.KIND}'")
     found = await db.rows(f"SELECT * FROM records WHERE {' AND '.join(w)} ORDER BY at DESC LIMIT %s", *a, MAX_RECORDS)
     found.reverse()
     cleaner = await Cleaner.load()
@@ -107,7 +109,7 @@ async def build(run: uuid.UUID, src: dict, key=None) -> tuple[int, int]:
     async with db.pool.connection() as c:
         await c.execute("DELETE FROM ai_pack WHERE run=%s", (run,))
         for n, r in enumerate(found, 1):
-            line = {k: v for k, v in r["body"].items() if k not in ("ndef", "raw", "steps")} | {"host": r["host"], "app": r["app"]}
+            line = {k: v for k, v in r["body"].items() if k not in ("ndef", "raw", "steps", "link")} | {"host": r["host"], "app": r["app"]}
             if r["sealed"]:
                 x = await open_contents(r, key)
                 line["contents"] = json.dumps(x, ensure_ascii=False)[:CONTENTS] if x else "locked, not in this pack"
