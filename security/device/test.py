@@ -41,7 +41,7 @@ def shot(name: str) -> bytes:
 
 def screen() -> list[tuple[str, int, int]]:
     """Every text on the screen and where its middle is."""
-    for _ in range(4):
+    for _ in range(2):
         sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
         x = sh("cat /sdcard/ui.xml")
         if "<hierarchy" in x:
