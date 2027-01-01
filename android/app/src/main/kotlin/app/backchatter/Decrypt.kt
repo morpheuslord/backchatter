@@ -54,7 +54,7 @@ object Certificate {
     /** Every certificate someone added to this phone by hand. */
     fun others(): List<X509Certificate> = KeyStore.getInstance("AndroidCAStore").run { load(null); aliases().toList().filter { it.startsWith("user:") }.mapNotNull { getCertificate(it) as? X509Certificate } }
 
-    fun status(c: Context): Map<String, Any?> = current(c).let { mapOf("made" to (it != null), "until" to it?.notAfter?.time, "installed" to installed(c)) }
+    fun status(c: Context): Map<String, Any?> = current(c).let { mapOf("made" to (it != null), "until" to it?.notAfter?.time, "sha" to it?.let { c -> java.security.MessageDigest.getInstance("SHA-256").digest(c.encoded).joinToString(":") { b -> "%02X".format(b) } }, "installed" to installed(c)) }
 
     /** Saves the public part to Downloads, where Android's settings can pick it. */
     fun save(c: Context): String {
@@ -165,7 +165,7 @@ object Decrypt : Sink {
     }
 
     fun waiting() = session?.proxy?.held?.values.orEmpty().sortedBy { it.id }.map {
-        mapOf("id" to it.id, "response" to it.response, "host" to it.exchange.host, "first" to it.text.substringBefore("\r\n"), "text" to Secrets.hide(it.text).first)
+        mapOf("id" to it.id, "at" to it.exchange.at, "response" to it.response, "host" to it.exchange.host, "first" to it.text.substringBefore("\r\n"), "text" to Secrets.hide(it.text).first)
     }
 
     /** Lets a held message go: as it was, as [text], or not at all. */
