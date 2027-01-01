@@ -25,6 +25,15 @@ NEVER = {
 }
 DOMAINS = {"root", "file", "database", "sharedpref", "external", "device_root", "device_file", "device_database", "device_sharedpref"}
 
+# Open to other apps on purpose: name, and the only thing it may take.
+OPEN = {"ShareActivity": ("android.intent.action.SEND", "text/plain")}
+
+
+def only_takes(e, action: str, kind: str) -> bool:
+    f = e.findall("intent-filter")
+    return len(f) == 1 and [a.get(A + "name") for a in f[0].findall("action")] == [action] \
+        and [d.attrib for d in f[0].findall("data")] == [{A + "mimeType": kind}]
+
 
 def manifest(path: Path) -> list[str]:
     tree = ET.parse(path).getroot()
@@ -50,7 +59,8 @@ def manifest(path: Path) -> list[str]:
         if filters and e.get(A + "exported") is None:
             out.append(f"{name}: say android:exported, because it has an intent filter")
         launcher = any(c.get(A + "name") == "android.intent.category.LAUNCHER" for f in filters for c in f.findall("category"))
-        if e.get(A + "exported") == "true" and not launcher and not e.get(A + "permission") and e.get(A + "enabled") != "false":
+        if e.get(A + "exported") == "true" and not launcher and not e.get(A + "permission") and e.get(A + "enabled") != "false" \
+                and not ((o := OPEN.get(name.rsplit(".", 1)[-1])) and only_takes(e, *o)):
             out.append(f"{name}: any app on the phone can open it. Set exported to false, or require a permission")
         if e.tag == "provider" and e.get(A + "grantUriPermissions") == "true" and e.get(A + "exported") == "true":
             out.append(f"{name}: an open provider that grants access to files")
