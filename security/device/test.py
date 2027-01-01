@@ -42,9 +42,20 @@ def shot(name: str) -> bytes:
     return b
 
 
+def other(seen: list[tuple[str, int, int]]) -> tuple[int, int] | None:
+    """Where to tap to close Android's message that another app hangs or stopped. The same message about Backchatter stays, and fails the test."""
+    who = next((m[1] for w, _, _ in seen if (m := re.fullmatch(r"(.+?) (?:isn.t responding|keeps stopping|has stopped)", w))), None)
+    if not who or who in ("Backchatter", "Probe"):
+        return None
+    at = next(((x, y) for w, x, y in seen if w == "Close app"), None)
+    if at:
+        print(f"      Not the app's: {who} hung or stopped, and its message was closed", flush=True)
+    return at
+
+
 def screen() -> list[tuple[str, int, int]]:
     """Every text on the screen and where its middle is."""
-    for _ in range(2):
+    for _ in range(4):
         sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
         x = sh("cat /sdcard/ui.xml")
         if "<hierarchy" in x:
@@ -59,6 +70,10 @@ def screen() -> list[tuple[str, int, int]]:
                     spot = ((x1 + x2) // 2, (y1 + y2) // 2)
                     boxes[spot] = (x1, y1, x2, y2)
                     out.append((words, *spot))
+            if at := other(out):
+                sh(f"input tap {at[0]} {at[1]}")
+                time.sleep(2)
+                continue
             return out
         time.sleep(1)
     return []
@@ -124,13 +139,13 @@ def ours(log: str) -> str:
         elif "Fatal signal" in x and (who := re.search(r"pid \d+ \((.+?)\)", x)) and "chatter" not in who[1]:
             # Android keeps the last 15 letters of a program's name, so the app's own programs all hold "chatter".
             print(f"      Not the app's: the program {who[1]} crashed")
-        elif re.search(r"Fatal signal|ANR in app\.backchatter|E/flutter|Unhandled Exception", x):
+        elif re.search(r"Fatal signal|ANR in app\.backchatter(?![.\w])|E/flutter|Unhandled Exception", x):
             out.append(x)
     return "\n".join(out)
 
 
 def crashes() -> str:
-    return ours(adb("logcat", "-d", "-b", "crash,main", "-v", "brief", t=90))
+    return ours(adb("logcat", "-d", "-b", "crash,main,system", "-v", "brief", t=90))
 
 
 def watching() -> bool:
