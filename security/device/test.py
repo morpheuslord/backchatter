@@ -6,6 +6,7 @@
 Pictures and Android's log go to FOLDER. With "tour" it also opens every page and runs the tools, which takes long. Needs the debug build, because only that lets adb look into the app's files.
 """
 
+import base64
 import html
 import re
 import subprocess
@@ -15,8 +16,9 @@ from pathlib import Path
 
 APP, PROBE, PIN = "app.backchatter", "app.probe", "2580"
 OUT = Path(sys.argv[1])
+SITE = "example.com"
 MARK = "probe-7f3a91"  # travels in the test traffic, and must not turn up in Android's log or readable on disk
-done, failed = [], []
+done, failed, taps = [], [], []
 
 
 def adb(*a: str, t: int = 60) -> str:
@@ -68,6 +70,7 @@ def tap(what: str, tries: int = 8) -> bool:
         for fits in (lambda w: w == what, lambda w: w.startswith(what), lambda w: what in w):
             if hit := next(((x, y) for w, x, y in s if fits(w)), None):
                 sh(f"input tap {hit[0]} {hit[1]}")
+                taps.append(f"{what} at {hit}")
                 time.sleep(1.5)
                 return True
         time.sleep(1)
@@ -91,10 +94,15 @@ def watching() -> bool:
 
 def why() -> None:
     """What Android and the app said about the tunnel, and the last lines about the app."""
-    log = adb("logcat", "-d", "-v", "brief", t=90).splitlines()
-    keep = [x for x in log if re.search(r"Backchatter|[Vv]pn|CaptureService|ForegroundService|app\.backchatter.*(START|Denial|Exception)|(START|Denial|Exception).*app\.backchatter", x)]
-    print("      " + "\n      ".join(x[:260] for x in keep[-45:]), flush=True)
-    print("      " + sh(f"appops get {APP} ACTIVATE_VPN; ip addr | grep -E 'tun|ppp'; dumpsys activity services {APP} | head -30").replace("\n", "\n      "), flush=True)
+    print("      taps: " + "; ".join(taps[-6:]))
+    uid = re.search(rf"package:{re.escape(APP)} uid:(\d+)", sh("cmd package list packages -U"))
+    print(f"      uid {uid and uid[1]}, pid {pid()}")
+    mine = adb("logcat", "-d", "-v", "time", "--pid", pid() or "1", t=90).splitlines()
+    print("      " + "\n      ".join(x[:260] for x in mine[-40:]), flush=True)
+    events = adb("logcat", "-d", "-b", "events", "-v", "time", t=90).splitlines()
+    print("      " + "\n      ".join(x[:260] for x in events if APP in x and "service" in x.lower())[-3000:], flush=True)
+    for f in sorted(OUT.glob("2-*.png")) + sorted(OUT.glob("4-lab*.png")):
+        print(f"PICTURE {f.name} {base64.b64encode(f.read_bytes()).decode()}", flush=True)
 
 
 def say(line: str) -> None:
@@ -145,6 +153,7 @@ def shell() -> None:
     field = next(((x, y) for w, x, y in s if "Type a command" in w), None)
     check("The PIN opens the Shell", bool(run and field), "\n".join(w for w, _, _ in s))
     if not run or not field:
+        why()
         return
 
     def type_in(line: str) -> None:
@@ -254,6 +263,8 @@ def main() -> int:
     check("The first screen shows", "See which apps use the internet" in w, w)
     check("Nothing watches before the owner turns it on", not watching())
     tap("Turn on")  # Usage access and background use are granted above, so this is the step that is open
+    shot("2-after-tap")
+    print("      After the tap: " + words()[-300:].replace("\n", " | "), flush=True)
     if not wait(watching, 6):
         tap("OK", 3)  # Android's own question about the VPN slot
     good = wait(watching)
@@ -286,13 +297,13 @@ def main() -> int:
         shot(f"3-{tab.lower()}")
         if tab == "Traffic":
             w = words()
-            check("The test traffic is on the Traffic screen", "example.com" in w, w)
+            check("The test traffic is on the Traffic screen", SITE in w, w)
     check("No crash so far", not crashes(), crashes())
 
     # What is on disk. The debug build lets adb look.
     head = sh(f"run-as {APP} sh -c 'head -c 15 databases/backchatter.db | od -c | head -1'")
     check("The database is encrypted", bool(head.strip()) and "S   Q   L" not in head and "No such" not in head, head)
-    found = sh(f"run-as {APP} sh -c 'grep -rlE \"{MARK}|example.com\" . 2>/dev/null'")
+    found = sh(f"run-as {APP} sh -c 'grep -rlE \"{MARK}|{SITE}\" . 2>/dev/null'")
     check("No traffic is readable on disk", not [x for x in found.splitlines() if x.startswith("./") and "packets/" not in x and "/flutter_assets/" not in x], found)
     log = "\n".join(x for x in adb("logcat", "-d", "-v", "brief", t=90).splitlines() if "Probe" not in x and "ActivityTaskManager" not in x and "ActivityManager" not in x and "adbd" not in x)
     check("No traffic in Android's log", MARK not in log, "\n".join(x for x in log.splitlines() if MARK in x))
@@ -312,7 +323,7 @@ def main() -> int:
     sh(f"am start -W -n {APP}/.MainActivity")
     time.sleep(8)
     w = words()
-    check("With a screen lock, it asks before it shows anything", "example.com" not in w and ("locked" in w or "PIN" in w or "Open Backchatter" in w), w)
+    check("With a screen lock, it asks before it shows anything", SITE not in w and ("locked" in w or "PIN" in w or "Open Backchatter" in w), w)
     shot("4-locked")
     flags = sh("dumpsys window windows")
     mine = flags[flags.find(f"{APP}/{APP}.MainActivity"):][:3000]
