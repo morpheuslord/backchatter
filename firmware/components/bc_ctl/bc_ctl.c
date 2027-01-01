@@ -312,7 +312,7 @@ static bool get_text(const cJSON *o, const char *key, const char *fallback, char
 
 static bool get_channels(const cJSON *o, int lo, int hi, uint32_t *mask)
 {
-    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, "channels"), *item;
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, "channels"), *item = NULL;
     *mask = 0;
     if (!v) {
         for (int ch = lo; ch <= hi; ch++) {
