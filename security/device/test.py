@@ -105,10 +105,29 @@ def pid(name: str = APP) -> str:
     return sh(f"pidof {name}").strip()
 
 
+def ours(log: str) -> str:
+    """The lines of a log that tell of a fault in the app. Crashes of Android's own apps are left out, but one without a name counts."""
+    lines = log.splitlines()
+    out = []
+    for i, x in enumerate(lines):
+        # The emulator's graphics driver reports "EGL Error: Success", which isn't the app's.
+        if "EGL Error: Success" in x or "ImpellerValidationBreak" in x:
+            continue
+        if "FATAL EXCEPTION" in x:
+            tag = x.split(":", 1)[0]  # level, name and process number, the same on every line of one crash
+            block = [y for y in lines[i:i + 60] if y.startswith(tag + ":")][:12]
+            who = re.search(r"Process: ([\w.:]+)", "\n".join(block))
+            if who and who[1].split(":")[0] != APP:
+                print(f"      Not the app's: {who[1]} crashed. " + " | ".join(y.split(": ", 1)[-1] for y in block[2:4])[:200])
+                continue
+            out += block
+        elif re.search(r"Fatal signal|ANR in app\.backchatter|E/flutter|Unhandled Exception", x):
+            out.append(x)
+    return "\n".join(out)
+
+
 def crashes() -> str:
-    log = adb("logcat", "-d", "-b", "crash,main", "-v", "brief", t=90)
-    # The emulator's graphics driver reports "EGL Error: Success", which isn't the app's.
-    return "\n".join(x for x in log.splitlines() if "EGL Error: Success" not in x and "ImpellerValidationBreak" not in x and re.search(r"FATAL EXCEPTION|Fatal signal|Process: app\.backchatter|ANR in app\.backchatter|E/flutter|Unhandled Exception", x))
+    return ours(adb("logcat", "-d", "-b", "crash,main", "-v", "brief", t=90))
 
 
 def watching() -> bool:

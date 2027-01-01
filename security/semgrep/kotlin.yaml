@@ -22,13 +22,21 @@ rules:
   - id: kotlin-adb-or-root
     languages: [kotlin]
     severity: ERROR
-    message: The app contains no ADB, Shizuku or root code. Spec, "Why ADB is ruled out".
+    message: The app contains no ADB or Shizuku code. Spec, "Why ADB is ruled out". Root is optional and stays in Root.kt.
     metadata: {cwe: CWE-250, masvs: MASVS-RESILIENCE-1}
     pattern-either:
       - pattern-regex: '(?i)\b(?:rikka\.shizuku|moe\.shizuku|com\.topjohnwu|libsu)\b'
-      - pattern-regex: '\b(?:exec|ProcessBuilder)\s*\([^\n]*"(?:su|/system/(?:bin|xbin)/su|adb)"'
+      - pattern-regex: '\b(?:exec|ProcessBuilder)\s*\([^\n]*"adb"'
       - pattern-regex: '_adb-tls-(?:connect|pairing)'
       - pattern-regex: '\bput(?:Int|String)\([^)]*(?:ADB_ENABLED|adb_wifi_enabled|DEVELOPMENT_SETTINGS_ENABLED)'
+
+  - id: kotlin-root-elsewhere
+    languages: [kotlin]
+    severity: ERROR
+    message: Commands run as root belong in Root.kt, where they are optional, end by themselves and are undone.
+    metadata: {cwe: CWE-250, masvs: MASVS-RESILIENCE-1}
+    paths: {exclude: [Root.kt]}
+    pattern-regex: '\b(?:exec|ProcessBuilder)\s*\([^\n]*"(?:/[\w/]+/)?su"'
 
   - id: kotlin-log-with-values
     languages: [kotlin]
@@ -64,9 +72,9 @@ rules:
   - id: kotlin-weak-crypto
     languages: [kotlin]
     severity: ERROR
-    message: This algorithm is broken for security use. SHA-1 in the WebSocket greeting, where the standard fixes it, is fine.
+    message: This algorithm is broken for security use. SHA-1 in the WebSocket greeting and MD5 in a system certificate's file name are fine, because a standard fixes them.
     metadata: {cwe: CWE-327, masvs: MASVS-CRYPTO-1}
-    pattern-regex: '\bgetInstance\(\s*"(?i:MD5|SHA-?1|SHA1withRSA|DES[^"]*|RC4|AES|AES/ECB[^"]*|SSL|SSLv3|TLSv1(?:\.1)?)"(?!.*258EAFA5-E914)'
+    pattern-regex: '\bgetInstance\(\s*"(?i:MD5|SHA-?1|SHA1withRSA|DES[^"]*|RC4|AES|AES/ECB[^"]*|SSL|SSLv3|TLSv1(?:\.1)?)"(?!.*258EAFA5-E914|\)\.digest\(subject\.encoded\))'
 
   - id: kotlin-web-view-scripts
     languages: [kotlin]
