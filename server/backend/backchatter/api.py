@@ -16,8 +16,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import ai_api, auth, cleaning, config, crypto, db, export, radio, sky, sites
-from .auth import contents_key, https_only, proved, signed_in
+from . import ai_api, auth, cleaning, config, crypto, db, export, radio, sites, sky, street
+from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
 
 
@@ -38,6 +38,7 @@ app.include_router(radio.router, dependencies=[Depends(signed_in)])
 app.middleware("http")(auth.keep_cookie)
 app.include_router(sky.router, dependencies=[Depends(signed_in)])
 app.include_router(sites.router, dependencies=[Depends(signed_in)])
+app.include_router(street.router, dependencies=[Depends(signed_in)])
 In = Depends(signed_in)
 KIND_OF = {k: name for name, (kinds, _) in cleaning.KEEP_GROUPS.items() for k in kinds}
 
@@ -336,7 +337,7 @@ async def towers(device: str | None = None, since: datetime | None = None, until
               max((body->>'dbm')::int) AS best, avg((body->>'dbm')::int)::int AS mean,
               coalesce(max((body->>'cell_lat')::float), sum(lat*power(10,(body->>'dbm')::float/20))/nullif(sum(power(10,(body->>'dbm')::float/20)) FILTER (WHERE lat IS NOT NULL),0)) AS lat,
               coalesce(max((body->>'cell_lon')::float), sum(lon*power(10,(body->>'dbm')::float/20))/nullif(sum(power(10,(body->>'dbm')::float/20)) FILTER (WHERE lat IS NOT NULL),0)) AS lon,
-              bool_or(body ? 'cell_lat') AS known
+              bool_or(body ? 'cell_lat') AS known, coalesce(greatest((max(lat)-min(lat))*111320, (max(lon)-min(lon))*111320*cos(radians(avg(lat)))),0)::int AS spread
             FROM records WHERE kind='tower.seen' AND body->>'dbm' ~ '^-?[0-9]+$' {w} GROUP BY 1,2,3,4,5 ORDER BY n DESC LIMIT 3000""", *a)
     points = await db.rows(
         f"""SELECT at, lat, lon, rounded_m, (body->>'dbm')::int AS dbm, body->>'radio' AS radio,
@@ -356,7 +357,10 @@ async def wifi(device: str | None = None, b=In):
               max((body->>'dbm')::int) AS best, count(*) AS n, min(at) AS first, max(at) AS last,
               (array_agg(lat ORDER BY (body->>'dbm')::int DESC) FILTER (WHERE lat IS NOT NULL))[1] AS lat,
               (array_agg(lon ORDER BY (body->>'dbm')::int DESC) FILTER (WHERE lat IS NOT NULL))[1] AS lon,
-              max(rounded_m) AS rounded_m
+              max(rounded_m) AS rounded_m, count(DISTINCT (round(lat::numeric,4),round(lon::numeric,4))) FILTER (WHERE lat IS NOT NULL) AS spots,
+              sum(lat*power(10,(body->>'dbm')::float/20))/nullif(sum(power(10,(body->>'dbm')::float/20)) FILTER (WHERE lat IS NOT NULL),0) AS mid_lat,
+              sum(lon*power(10,(body->>'dbm')::float/20))/nullif(sum(power(10,(body->>'dbm')::float/20)) FILTER (WHERE lat IS NOT NULL),0) AS mid_lon,
+              coalesce(greatest((max(lat)-min(lat))*111320, (max(lon)-min(lon))*111320*cos(radians(avg(lat)))),0)::int AS spread
             FROM records WHERE kind='wifi.seen' AND body->>'channel' ~ '^[0-9]+$' AND body->>'dbm' ~ '^-?[0-9]+$' {w}
             GROUP BY 1 ORDER BY last DESC LIMIT 2000""", *a)
     return {"networks": nets, "alerts": await db.rows(f"SELECT {COLS} FROM records WHERE kind='wifi.alert' {w} ORDER BY at DESC LIMIT 100", *a)}
@@ -385,6 +389,9 @@ async def live(request: Request, b=In):
             await p.subscribe("live")
             on = [k.decode().split(":", 1)[1] async for k in db.redis.scan_iter("live:*")]
             yield f"data: {json.dumps({'type': 'hello', 'live': on})}\n\n"
+            async for k in db.redis.scan_iter("scan:*"):  # scans that are running already
+                if now := await db.redis.get(k):
+                    yield f"data: {now.decode()}\n\n"
             quiet = 0
             while not await request.is_disconnected():
                 m = await p.get_message(ignore_subscribe_messages=True, timeout=5)
@@ -610,7 +617,7 @@ async def devices(b=In):
     return found
 
 
-@app.post("/api/devices/code", dependencies=[Depends(https_only)])
+@app.post("/api/devices/code", dependencies=[Depends(domain_only)])
 async def pairing_code(b=Depends(proved)):
     """What the QR code holds. The code works once, for 5 minutes."""
     code = secrets.token_urlsafe(16)
@@ -630,7 +637,7 @@ class DeviceIn(BaseModel):
 @app.patch("/api/devices/{ident}")
 async def change_device(ident: str, d: DeviceIn, request: Request, b=Depends(proved)):
     if d.confirm:
-        https_only(request)
+        domain_only(request)
         await db.run("UPDATE devices SET state='active' WHERE id=%s AND state='pending'", ident)
         await db.audit(b["name"], "Confirmed a device", device=ident)
     if d.name:
@@ -638,7 +645,7 @@ async def change_device(ident: str, d: DeviceIn, request: Request, b=Depends(pro
     return {"ok": True}
 
 
-@app.delete("/api/devices/{ident}")
+@app.delete("/api/devices/{ident}", dependencies=[Depends(domain_only)])
 async def remove_device(ident: str, records: bool = False, b=Depends(proved)):
     """The device can't send any more. Its records stay, unless asked otherwise. Evidence always stays."""
     await db.run("UPDATE devices SET state='removed' WHERE id=%s", ident)

@@ -18,30 +18,34 @@ If you don't run cloudflared yet, put a tunnel's token in `TUNNEL_TOKEN` and the
 
 Open `https://<DOMAIN>`, enter the setup code and create your passkey. Then pair the phone under Devices.
 
-With Komodo, name the stack `backchatter` and give it `compose.yaml` and the same variables. Add `prepare` to the services its status check ignores: it runs once and ends.
+With Komodo, name the stack `backchatter` and give it `compose.yaml` and the same variables.
 
 ## At home and from outside
 
 Both work at the same time, with the same data.
 
-| | `https://<DOMAIN>` | `http://192.168.x.x:3333` |
+| | `https://<DOMAIN>` | `https://192.168.x.x:3443` |
 |---|---|---|
-| Sign in with | A passkey, then the phone for a new browser | The paired phone, or a recovery code |
-| First setup, new passkeys, new phones, keys and recovery codes | Yes | No |
+| Sign in with | A passkey, then the phone for a new browser | The paired phone |
+| First setup, recovery codes, adding or removing passkeys and phones, AI keys | Yes | No |
 | Decrypted contents | Yes, unless `CONTENTS_THROUGH_TUNNEL=false` | No |
 | Everything else | Yes | Yes |
 
-Browsers allow passkeys only at a name with https, never at a bare address. That's why the phone signs you in at home.
+Browsers allow passkeys only at a name, never at a bare address. That's why the phone signs you in at home.
+
+The server makes the certificate for the address at home itself, so the browser warns once. Accept it, or set `LAN_ADDRESS` in `.env` to this machine's address, download the certificate under Access and install it. Then there is no warning. Keep the Docker volume `home-certificate` to yourself: with the key in it, someone could pose as any site to a browser that trusts the certificate.
+
+Port 3333 is for cloudflared and the phone. A browser that opens it at the bare address is sent to port 3443.
 
 ## Who can read what
 
 **Through the tunnel**, Cloudflare ends the encryption at its edge. It can read everything your browser shows and sends: app names, servers, places, all of it, and decrypted contents when you open them.
 
-**On your network**, the plain address is not encrypted at all. Someone who can listen to your network can read the pages you open and use your session while they pose as your device. A copied session doesn't work at the domain, and it can't add a passkey or a phone. Other web services on the same machine get the session cookie too, because browsers don't tell ports apart. Use the domain on a network you don't trust.
+**On your network**, pages are encrypted between your browser and the server. If you click the certificate warning away, the browser can't tell this server from someone who answers in its place. On a network you don't trust, install the certificate or use the domain. Other HTTPS services on the same machine get the session cookie too, because browsers don't tell ports apart. A session from home doesn't work at the domain, and it can't add a passkey or a phone.
 
 **What the phone sends** is encrypted to your server and signed, on both ways. Neither Cloudflare nor your network can read it.
 
-Don't forward port 3333 from your router to the internet. `BIND=192.168.1.5` opens it on one address of the machine only.
+Point only Cloudflare's tunnel at the server from outside. Don't forward ports 3333 and 3443 from your router to the internet. `BIND=192.168.1.5` opens them on one address of the machine only.
 
 ## Extras
 
@@ -61,16 +65,25 @@ Set them in `COMPOSE_PROFILES`, separated by commas, then run `docker compose up
 
 | Also | How |
 |---|---|
-| Streets on the maps | `scripts/get-map.sh 76.8,12.7,78.0,13.3` (west, south, east, north) |
 | Nightly encrypted backups | `scripts/backup-key.sh`, then `docker compose up -d` |
 | Restore | `scripts/restore.sh backups/<file>.tar.age key.txt` |
+
+## Maps and orbits
+
+Both work from the first start. The image holds a world map and recent satellite orbits.
+
+When you look at a map up close, the server fetches the streets of that square from [OpenFreeMap](https://openfreemap.org), which makes them from OpenStreetMap, and keeps them. OpenFreeMap sees your server's internet address and which squares were opened. It sees nothing about the phone, its networks or its records. `STREET_MAP=false` in `.env` turns this off.
+
+Orbits come from CelesTrak every 6 hours. It sees only your server's address.
 
 ## Updating
 
 Set `VERSION` in `.env` to the release, then:
 
 ```sh
-docker compose pull && docker compose up -d
+docker compose pull && docker compose up -d --remove-orphans
 ```
+
+Your data, keys and sign-ins stay. Versions before 1.0.0-dev2 had a service called `prepare`, and `--remove-orphans` takes its stopped container away.
 
 More in [docs/server](https://github.com/morpheuslord/backchatter/tree/main/docs/server). `PROTOCOL.md` describes what the phone sends.

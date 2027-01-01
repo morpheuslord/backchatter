@@ -9,18 +9,20 @@ import shutil
 import tarfile
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import httpx
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 
-from . import config, db
+from . import config, db, street
 from .ai_api import build
 from .cleaning import DEFAULT_RULES, KEEP_GROUPS, periods
 
 log = logging.getLogger("backchatter.worker")
 CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?GROUP={}&FORMAT=csv"
 SYSTEMS = {"GPS": "gps-ops", "GLONASS": "glo-ops", "Galileo": "galileo", "BeiDou": "beidou"}
+STARTER, FRESH = Path(__file__).parent / "starter", 6 * 3600
 
 
 async def clean() -> str:
@@ -45,20 +47,53 @@ async def clean() -> str:
     await db.run("DELETE FROM ai_runs WHERE at < now()-interval '1 year'")
     await db.run("DELETE FROM batches WHERE received < now()-interval '90 days'")
     await db.run("DELETE FROM browsers WHERE ended < now()-interval '90 days'")
+    await asyncio.to_thread(street.tidy)
     await db.run("INSERT INTO cleanings (deleted,rounded,files,seconds) VALUES (%s,%s,%s,%s)", Jsonb(deleted), rounded, len(gone), time.monotonic() - t0)
     return f"{sum(deleted.values())} records deleted"
 
 
+async def starter() -> None:
+    """Orbits that came with the image, so the page works before the first download, or without one."""
+    for f in STARTER.glob("*.csv"):
+        try:
+            await store_orbits(f.stem, f.read_text())
+        except (ValueError, KeyError) as e:
+            log.warning("starter orbits %s: %s", f.stem, e)
+
+
 async def orbits() -> str:
-    """CelesTrak asks for at most one download of the same data per 2 hours."""
-    n = 0
-    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as h:
+    """One system that fails doesn't hold back the others. CelesTrak blocks servers that ask again after a refusal, or that ask
+    for the same data twice within 2 hours, so what arrived isn't asked for again and a refusal ends the round."""
+    got = await db.setting("orbits_got", {})
+    trouble = None
+    async with httpx.AsyncClient(timeout=60, follow_redirects=True, headers={"User-Agent": street.AGENT}) as h:
         for system, group in SYSTEMS.items():
-            r = await h.get(CELESTRAK.format(group))
-            r.raise_for_status()
-            n += await store_orbits(system, r.text)
+            if time.time() - got.get(system, 0) < FRESH:
+                continue
+            try:
+                r = await h.get(CELESTRAK.format(group))
+                r.raise_for_status()
+                await store_orbits(system, r.text)
+                got[system] = time.time()
+                await db.set_setting("orbits_got", got)
+            except httpx.HTTPError as e:
+                trouble, wait = street.reason(e), 10 if isinstance(e, httpx.TransportError) else 120
+                break
+            except (ValueError, KeyError) as e:
+                trouble, wait = f"{system}: {e}", 120
     await db.run("DELETE FROM orbits WHERE epoch < now()-interval '400 days'")
-    return f"{n} satellites"
+    if trouble:
+        # 10 minutes after no connection, 2 hours after a refusal, and twice as long each time after that
+        n = await db.redis.incr("orbits:failed")
+        await db.redis.set("orbits:wait", "1", ex=min(wait * 2 ** (n - 1), 1440) * 60)
+        raise RuntimeError(trouble)
+    await db.redis.delete("orbits:failed")
+    return f"{(await db.row('SELECT count(DISTINCT norad) AS n FROM orbits'))['n']} satellites"
+
+
+async def orbits_due() -> bool:
+    got = await db.setting("orbits_got", {})
+    return any(time.time() - got.get(s, 0) > FRESH for s in SYSTEMS) and not await db.redis.exists("orbits:wait")
 
 
 async def store_orbits(system: str, text: str) -> int:
@@ -150,7 +185,7 @@ async def job(name: str, fn) -> None:
     except Exception as e:  # noqa: BLE001
         log.warning("%s: %s", name, e)
         if isinstance(e, httpx.TransportError | httpx.ProxyError):
-            e = RuntimeError("the address could not be reached")
+            e = RuntimeError(street.reason(e))
         note, ok = (str(e) if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}")[:300], False
     await db.run("INSERT INTO jobs VALUES (%s,now(),%s,%s) ON CONFLICT (name) DO UPDATE SET last=now(), ok=excluded.ok, note=excluded.note", name, ok, note)
 
@@ -167,6 +202,7 @@ async def main() -> None:
     logging.basicConfig(level="INFO")
     logging.getLogger("httpx").setLevel("WARNING")
     async with db.lifespan():
+        await starter()
         while True:
             last = {j["name"]: j["last"] for j in await db.rows("SELECT * FROM jobs")}
             asked = {n for n in ("cleaning", "backup", "orbits") if await db.redis.delete(f"run:{n}")}
@@ -174,7 +210,7 @@ async def main() -> None:
                 await job("cleaning", clean)
             if "backup" in asked or due(last.get("backup"), 3, 0):
                 await job("backup", backup)
-            if "orbits" in asked or "orbits" not in last or datetime.now().astimezone() - last["orbits"] > timedelta(hours=6):
+            if "orbits" in asked or await orbits_due():
                 await job("orbits", orbits)
             try:
                 await sequences()

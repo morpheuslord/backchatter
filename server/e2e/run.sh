@@ -19,6 +19,8 @@ for _ in $(seq 30); do docker cp bc-cloudflare:/data/caddy/pki/authorities/local
 docker compose exec -T postgres psql -qU backchatter -c "INSERT INTO settings VALUES ('files_through_tunnel', 'true') ON CONFLICT (key) DO UPDATE SET value='true'"
 SETUP_CODE=$(docker compose logs api | sed -n 's/.*Setup code: //p' | tail -1)
 docker compose exec -T worker python - < e2e/orbits.py
+# Made-up streets, for runs where OpenFreeMap can't be reached
+[ ! -d /tmp/e2e/map ] || tar -C /tmp/e2e/map -c . | docker compose exec -T api sh -c 'mkdir -p /data/map && tar -x -C /data/map'
 host=${ORIGIN#https://}
 SPKI=$(openssl s_client -connect "$host:443" -servername "$host" </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)
 export SETUP_CODE SPKI

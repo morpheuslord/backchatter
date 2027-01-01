@@ -1,8 +1,9 @@
 """How a request reached the server.
 
 lab     over the lab service, with a certificate for the domain
-lan     at this machine's plain address, such as http://192.168.1.5:3333
-tunnel  under the domain, which is how Cloudflare hands requests on, and everything else
+lan     a browser at this machine's own address over HTTPS, such as https://192.168.1.5:3443
+plain   the same without HTTPS, such as http://192.168.1.5:3333. Only for phones, which encrypt what they send themselves
+tunnel  under the domain, which is how Cloudflare hands requests on, everything another proxy passed on, and the rest
 
 Caddy is the only way in. It overwrites the X-BC- headers on each of its listeners, so a visitor can't choose them.
 """
@@ -28,11 +29,28 @@ def _ip(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
         return None
 
 
+def _plain(host: str, usual: int = 80) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int] | None:
+    """The address and port, if this is a bare local IP address and not a name."""
+    name, _, port = (host, "", str(usual)) if host.endswith("]") or _ip(host) else host.rpartition(":")
+    ip = _ip(name)
+    return (ip, int(port)) if ip and not ip.is_global and port.isdecimal() and int(port) < 65536 else None
+
+
 def at_home(host: str) -> bool:
     """A bare local IP address, with or without a port."""
-    name, _, port = (host, "", "0") if host.endswith("]") or _ip(host) else host.rpartition(":")
-    ip = _ip(name)
-    return bool(ip) and not ip.is_global and port.isdecimal() and int(port) < 65536
+    return _plain(host) is not None
+
+
+def same_address(origin: str, c: HTTPConnection) -> bool:
+    """Whether a page at our own address sent this. Compares the numbers of both, never their text."""
+    here = _plain(c.headers.get("host", ""), 443)
+    return origin.startswith("https://") and here is not None and _plain(origin.removeprefix("https://"), 443) == here
+
+
+def phone_address(c: HTTPConnection) -> str | None:
+    """Where phones find this machine at home: the address in use now, with the port that is open for them."""
+    at = _plain(c.headers.get("host", ""))
+    return f"http://{f'[{at[0]}]' if at[0].version == 6 else at[0]}:{config.PORT}" if at else None
 
 
 def _at_plain_address(c: HTTPConnection) -> bool:
@@ -48,7 +66,7 @@ def route_of(c: HTTPConnection) -> str:
     door = c.headers.get("x-bc-route") if _ours(c) else None
     if door == "lab":
         return "lab"
-    return "lan" if door == "front" and _at_plain_address(c) else "tunnel"
+    return {"home": "lan", "front": "plain"}.get(door or "", "tunnel") if _at_plain_address(c) else "tunnel"
 
 
 def _sender(c: HTTPConnection) -> tuple[str, str]:

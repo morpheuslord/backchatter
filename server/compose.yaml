@@ -29,21 +29,20 @@ x-ready: &ready
   postgres: {condition: service_healthy}
   redis: {condition: service_healthy}
 
-x-prepared: &prepared
-  prepare: {condition: service_completed_successfully}
-
 services:
-  # The front door, for your own network and for the tunnel: http://<this machine's address>:3333
+  # The front door. For the tunnel and for phones: http://<this machine's address>:3333
+  # For browsers on your own network: https://<this machine's address>:3443
   caddy: &caddy
     <<: *safe
     image: ghcr.io/morpheuslord/backchatter-caddy:${VERSION:-latest}
     build: ./caddy
     cap_add: [NET_BIND_SERVICE] # the program file asks for it and won't start without
-    ports: ["${BIND:-0.0.0.0}:${PORT:-3333}:8080"]
-    tmpfs: [/tmp, /data, /config]
-    volumes: [secret-proxy:/secrets/proxy:ro, "${DATA_DIR:-.}/maps:/maps:ro,z"]
+    ports: ["${BIND:-0.0.0.0}:${PORT:-3333}:8080", "${BIND:-0.0.0.0}:${HTTPS_PORT:-3443}:8443"]
+    environment: {LAN_ADDRESS: "${LAN_ADDRESS:-backchatter.home.arpa}", HTTPS_PORT: "${HTTPS_PORT:-3443}"}
+    tmpfs: [/tmp, /config]
+    volumes: [home-certificate:/data, secret-proxy:/secrets/proxy:ro]
     networks: [edge, front]
-    depends_on: {<<: *prepared, web: {condition: service_started}, api: {condition: service_started}, ingest: {condition: service_started}}
+    depends_on: {web: {condition: service_started}, api: {condition: service_started}, ingest: {condition: service_started}}
 
   # Starts only when TUNNEL_TOKEN is set. Leave it empty if you run cloudflared elsewhere already.
   cloudflared:
@@ -63,7 +62,7 @@ services:
     ports: ["${BIND:-0.0.0.0}:443:443", "${BIND:-0.0.0.0}:443:443/udp", "${BIND:-0.0.0.0}:80:80"]
     environment: {DOMAIN: "${DOMAIN}", CERTIFICATE: "${CERTIFICATE:-internal}", CF_API_TOKEN: "${CF_API_TOKEN:-}"}
     tmpfs: [/tmp]
-    volumes: [caddy:/data, caddy-config:/config, secret-proxy:/secrets/proxy:ro, "${DATA_DIR:-.}/maps:/maps:ro,z"]
+    volumes: [caddy:/data, caddy-config:/config, secret-proxy:/secrets/proxy:ro]
 
   web:
     <<: *safe
@@ -85,6 +84,9 @@ services:
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       CONTENTS_THROUGH_TUNNEL: ${CONTENTS_THROUGH_TUNNEL:-false}
       SETUP_ON_LAB_ONLY: ${SETUP_ON_LAB_ONLY:-false}
+      PORT: ${PORT:-3333}
+      HTTPS_PORT: ${HTTPS_PORT:-3443}
+      STREET_MAP: ${STREET_MAP:-true}
     volumes: [files:/data, keys:/keys, secret-postgres:/secrets/postgres:ro, secret-redis:/secrets/redis:ro, secret-proxy:/secrets/proxy:ro]
     networks: [front, data]
     depends_on: {<<: *ready, egress: {condition: service_started}}
@@ -134,14 +136,16 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [data, out]
 
-  # Runs once at each start and ends. Makes the three passwords the containers use among themselves, if they aren't there
-  # yet, each in a volume that only the containers needing it can see. Also lets the worker write to the backup folder.
-  prepare:
-    <<: *backend
-    restart: "no"
-    user: root
-    cap_add: [CHOWN]
-    command:
+  postgres:
+    <<: *safe
+    image: postgres:18-alpine
+    tmpfs: [/tmp, /run/postgresql]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    shm_size: 256m
+    # Starts first. On the very first start it makes the three passwords the containers use among themselves. Each lies in
+    # a volume of its own, so every other container sees only the ones it needs. It also hands the backup folder, which
+    # Docker makes for root, to the worker.
+    entrypoint:
       - sh
       - -euc
       - |
@@ -153,18 +157,9 @@ services:
           mv $$f.new $$f
         done
         chown 10001:10001 /backups
-    network_mode: none
-    volumes: [secret-postgres:/secrets/postgres, secret-redis:/secrets/redis, secret-proxy:/secrets/proxy, "${DATA_DIR:-.}/backups:/backups:z"]
-
-  postgres:
-    <<: *safe
-    image: postgres:18-alpine
-    tmpfs: [/tmp, /run/postgresql]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
-    shm_size: 256m
+        exec docker-entrypoint.sh postgres
     environment: {POSTGRES_USER: backchatter, POSTGRES_DB: backchatter, POSTGRES_PASSWORD_FILE: /secrets/postgres/postgres, TZ: "${TZ:-UTC}"}
-    volumes: [postgres:/var/lib/postgresql, secret-postgres:/secrets/postgres:ro]
-    depends_on: *prepared
+    volumes: [postgres:/var/lib/postgresql, secret-postgres:/secrets/postgres, secret-redis:/secrets/redis, secret-proxy:/secrets/proxy, "${DATA_DIR:-.}/backups:/backups:z"]
     networks: [data]
     stop_grace_period: 1m
     healthcheck:
@@ -180,7 +175,7 @@ services:
     command: [sh, -c, 'exec redis-server --save "" --appendonly no --maxmemory 256mb --requirepass "$$(cat /secrets/redis/redis)"']
     volumes: [secret-redis:/secrets/redis:ro]
     tmpfs: [/tmp, /data]
-    depends_on: *prepared
+    depends_on: {postgres: {condition: service_healthy}}
     networks: [data]
     healthcheck:
       test: [CMD-SHELL, 'REDISCLI_AUTH="$$(cat /secrets/redis/redis)" redis-cli ping | grep -q PONG']
@@ -206,4 +201,4 @@ networks:
   front: {internal: true}
   data: {internal: true}
 
-volumes: {postgres: , files: , keys: , ai-keys: , caddy: , caddy-config: , secret-postgres: , secret-redis: , secret-proxy: }
+volumes: {postgres: , files: , keys: , ai-keys: , caddy: , caddy-config: , home-certificate: , secret-postgres: , secret-redis: , secret-proxy: }

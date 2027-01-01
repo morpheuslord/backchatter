@@ -13,7 +13,13 @@
 		Strict-Transport-Security "max-age=31536000"
 		Cross-Origin-Opener-Policy same-origin
 	}
-	request_header X-BC-Route {args[0]}
+	# A request that Cloudflare or another proxy passed on doesn't come from whoever connected. Decided here, because Caddy adds
+	# X-Forwarded-For itself later and drops whatever the visitor lists under Connection.
+	map "{header.X-Forwarded-For}{header.X-Forwarded-Host}{header.X-Real-Ip}{header.Forwarded}{header.Via}{header.Cf-Connecting-Ip}{header.Cf-Ray}" {door} {
+		"" {args[0]}
+		default relayed
+	}
+	request_header X-BC-Route {door}
 	request_header X-BC-Address {args[1]}
 	request_header X-Proxy-Secret {file./secrets/proxy/proxy}
 
@@ -29,14 +35,6 @@
 			max_size 1MB
 		}
 		reverse_proxy api:8000
-	}
-	handle_path /maps/* {
-		forward_auth api:8000 {
-			uri /api/auth/ok
-		}
-		root * /maps
-		header Cache-Control "private, max-age=3600"
-		file_server
 	}
 	handle {
 		reverse_proxy web:3000

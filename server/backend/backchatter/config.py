@@ -11,7 +11,7 @@ def _bool(name: str, default: bool = False) -> bool:
 
 
 def _made(name: str) -> str:
-    """A secret that compose.yaml's `prepare` step made on the first start. Each container sees only the ones it needs."""
+    """A secret that the database container made on the first start. Each container sees only the ones it needs."""
     try:
         return Path(f"/secrets/{name}/{name}").read_text().strip()
     except OSError:
@@ -20,6 +20,8 @@ def _made(name: str) -> str:
 
 ORIGIN = os.environ.get("ORIGIN", "http://localhost:3000").rstrip("/")
 RP_ID = urlparse(ORIGIN).hostname or "localhost"
+PORT = int(os.environ.get("PORT") or 3333)
+HTTPS_PORT = int(os.environ.get("HTTPS_PORT") or 3443)
 SECURE = ORIGIN.startswith("https://")
 DATABASE_URL = os.environ.get("DATABASE_URL") or f"postgresql://backchatter:{_made('postgres')}@postgres/backchatter"
 REDIS_URL = os.environ.get("REDIS_URL") or f"redis://:{_made('redis')}@redis:6379/0"
@@ -44,6 +46,9 @@ SETUP_ON_LAB_ONLY = _bool("SETUP_ON_LAB_ONLY")
 # Opening decrypted contents sends their key through Cloudflare, which could read it. Your own network has no such reader.
 CONTENTS_THROUGH_TUNNEL = _bool("CONTENTS_THROUGH_TUNNEL")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
+# Street detail comes from OpenFreeMap, square by square as maps are opened. False leaves only the built-in world map.
+STREET_MAP = _bool("STREET_MAP", True)
+MAP = DATA / "map"
 TRACKERS = os.environ.get("TRACKERS_FILE", "")
 
 

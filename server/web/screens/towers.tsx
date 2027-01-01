@@ -1,6 +1,6 @@
 'use client';
 import {useEffect, useMemo, useState} from 'react';
-import {qs, useData} from '@/lib/api';
+import {qs, useData, useScan} from '@/lib/api';
 import {DAY, date, num, when} from '@/lib/format';
 import {add, css, fc, font, ln, pt, src, type Map_} from '@/lib/map';
 import {AddTo, Chips, Empty, Head, Icon, KV, State, To} from '@/components/ui';
@@ -16,7 +16,10 @@ export default function Towers() {
   const s = useShell(), ref = useRef_(), [days, setDays] = useState(90), [sel, setSel] = useState<string | null>(null), [rec, setRec] = useState<string | null>(null), [L, setL] = useState(new Set(['towers', 'signal'])), [find, setFind] = useState('');
   const since = useMemo(() => new Date(Math.floor(Date.now() / 36e5) * 36e5 - days * DAY).toISOString(), [days]), q = useData(`/towers${qs({device: s.device, since})}`), d = q.data;
   useEffect(() => { if (ref) /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(ref) ? setRec(ref) : setSel(ref); }, [ref]);
-  const cells: any[] = d?.cells ?? [], t = cells.find(c => c.cell === sel), al: any[] = d?.alerts ?? [], placed = cells.filter(c => c.lat != null), reads: any[] = d?.readings ?? [], mine = t ? reads.filter(r => r.cell === t.cell) : [];
+  const scan = useScan('cell', 'tower.seen', s.device, q.reload), heard = new Map<string, any>((scan?.body.cells ?? []).map((c: any) => [[c.mcc, c.mnc, c.tac, c.cid].filter(x => x != null).join('-'), c]));
+  // A tower heard from one spot could be anywhere within kilometres, so it gets no place on the map.
+  const known: any[] = (d?.cells ?? []).map((c: any) => (c.lat != null && !c.known && !(c.spread > 500) ? {...c, lat: null, lon: null, one: true} : c)), had = new Set(known.map(c => c.cell));
+  const cells: any[] = [...[...heard].filter(([k]) => !had.has(k)).map(([cell, c]) => ({...c, cell, n: 1, best: c.dbm, mean: c.dbm, first: scan.at, last: scan.at})), ...known].map(c => ({...c, now: heard.get(c.cell)?.dbm})).sort((a, b) => (b.now ?? -999) - (a.now ?? -999)), t = cells.find(c => c.cell === sel), al: any[] = d?.alerts ?? [], placed = cells.filter(c => c.lat != null), reads: any[] = d?.readings ?? [], mine = t ? reads.filter(r => r.cell === t.cell) : [];
   const draw = (m: Map_) => {
     const ink = css('--ink'), bg = css('--bg'), on = (c: string) => !t || c === t.cell;
     src(m, 'rd', fc(L.has('signal') ? reads.map(r => pt([r.lon, r.lat], {s: r.dbm, on: on(r.cell) ? 1 : 0})) : []));
@@ -32,14 +35,14 @@ export default function Towers() {
   };
   const pick = (id: string | null) => { if (id && al.some(a => a.id === id)) { setRec(id); setSel(null); } else { setSel(id); setRec(null); } };
   const list = cells.filter(c => !find || `${c.cid} ${c.tac} ${c.operator ?? ''}`.toLowerCase().includes(find.toLowerCase()));
-  return <><Head title="Towers" sub={d && `${num(cells.length)} cells, ${num(cells.reduce((a, c) => a + c.n, 0))} readings`} right={<select className="fd" aria-label="Period" value={days} onChange={e => setDays(+e.target.value)}>{[1, 7, 30, 90, 365, 3650].map(n => <option key={n} value={n}>{n === 3650 ? 'All time' : n === 365 ? 'Last year' : `Last ${n === 1 ? 'day' : n + ' days'}`}</option>)}</select>} /><State of={q} />
+  return <><Head title="Towers" sub={d && `${num(cells.length)} cells, ${num(cells.reduce((a, c) => a + c.n, 0))} readings${heard.size ? `. Live: ${heard.size} heard now` : ''}`} right={<select className="fd" aria-label="Period" value={days} onChange={e => setDays(+e.target.value)}>{[1, 7, 30, 90, 365, 3650].map(n => <option key={n} value={n}>{n === 3650 ? 'All time' : n === 365 ? 'Last year' : `Last ${n === 1 ? 'day' : n + ' days'}`}</option>)}</select>} /><State of={q} />
     <div className="split"><div className="mn"><MapView draw={draw} layers={['tw', 'al']} pick={pick} at={[...placed.map(c => [c.lon, c.lat]), ...reads.slice(0, 500).map(r => [r.lon, r.lat])] as any} go={t?.lat != null ? [t.lon, t.lat] : null}>
       <div className="hud tl"><Chips items={[['towers', 'Towers'], ['signal', 'Signal where you were']]} on={L} set={k => { const n = new Set(L); n.has(k) ? n.delete(k) : n.add(k); setL(n); }} /></div><div className="hud bl"><div className="key"><span><Dot open /> tower</span><span><Dot /> reading, bigger is stronger</span><span><Dot c="var(--stop)" /> alert</span></div></div></MapView></div>
       <div className="pan">{rec ? <RecordPanel id={rec} back={() => setRec(null)} /> : t ? <div className="pad"><button className="link" style={{margin: '-4px 0 4px -4px'}} onClick={() => setSel(null)}><Icon n="arrow-left" /> All towers</button><h2>Cell {t.cid}</h2><p className="dim">{t.operator ?? 'Operator not sent'}, heard {num(t.n)} times</p>
-        <h3>Identity</h3><KV of={{Type: t.radio, 'Network code': <span className="mono">{t.mcc}-{t.mnc}</span>, 'Area code': <span className="mono">{t.tac}</span>, Position: t.lat != null ? <span className="mono">{t.lat.toFixed(4)}, {t.lon.toFixed(4)}</span> : 'No reading had a place', 'Comes from': t.lat != null && (t.known ? 'The phone’s tower list' : 'An estimate from your strongest readings'), 'Best signal': `${t.best} dBm`, 'Usual signal': `${t.mean} dBm`, 'First heard': when(t.first), 'Last heard': when(t.last)}} />
+        <h3>Identity</h3><KV of={{Type: t.radio, 'Network code': <span className="mono">{t.mcc}-{t.mnc}</span>, 'Area code': <span className="mono">{t.tac}</span>, Position: t.lat != null ? <span className="mono">{t.lat.toFixed(4)}, {t.lon.toFixed(4)}</span> : t.one ? 'Not clear yet, all readings are from one spot. Move a few hundred metres.' : 'No reading had a place', 'Comes from': t.lat != null && (t.known ? 'The phone’s tower list' : 'An estimate from your strongest readings'), 'Right now': t.now && `${t.now} dBm`, 'Best signal': `${t.best} dBm`, 'Usual signal': `${t.mean} dBm`, 'First heard': when(t.first), 'Last heard': when(t.last)}} />
         {mine.length > 0 && <><h3>Signal where you heard it <span>{mine.length} readings</span></h3><Hist v={mine.map(r => r.dbm)} /></>}</div>
         : <><div className="pad" style={{paddingBottom: 8}}><input className="fd" placeholder="Cell, area or operator" aria-label="Find a tower" value={find} onChange={e => setFind(e.target.value)} /></div>
           {al.map(a => <button key={a.id} className="li" onClick={() => pick(a.id)}><Icon n="triangle-alert" c="c-stop" /><span><b>{a.body.title}</b><small>{when(a.at)}</small></span></button>)}
-          {list.slice(0, 300).map(c => <button key={c.cell} className="li" onClick={() => pick(c.cell)}><Icon n="radio-tower" /><span><b>Cell {c.cid}</b><small>{[c.radio, c.operator, `area ${c.tac}`].filter(Boolean).join(', ')}</small></span><span className="mono dim" style={{textAlign: 'right'}}>{num(c.n)}<small>{date(c.last)}</small></span></button>)}
+          {list.slice(0, 300).map(c => <button key={c.cell} className="li" onClick={() => pick(c.cell)}><Icon n="radio-tower" /><span><b>Cell {c.cid}</b><small>{[c.radio, c.operator, `area ${c.tac}`].filter(Boolean).join(', ')}</small></span><span className="mono dim" style={{textAlign: 'right'}}>{c.now ? `${c.now} dBm` : num(c.n)}<small>{c.now ? 'now' : date(c.last)}</small></span></button>)}
           {d && !cells.length && <Empty title="No towers in this period">Turn on towers in the app, or choose a longer period.</Empty>}</>}</div></div></>;
 }

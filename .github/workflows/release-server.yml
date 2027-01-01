@@ -12,7 +12,7 @@ on:
         required: true
   push:
     branches: [main]
-    paths: [.github/workflows/release-server.yml, server/compose.yaml, server/.env.example, server/scripts/**, "server/*/Dockerfile", server/caddy/**, server/reader/start.sh]
+    paths: [.github/workflows/release-server.yml, server/compose.yaml, server/.env.example, server/scripts/**, "server/*/Dockerfile", server/caddy/**, server/backend/backchatter/starter/**, server/reader/start.sh]
 
 permissions: {}
 
@@ -36,9 +36,26 @@ jobs:
           v="${TAG#v}"
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]] || { echo "::error::Name the tag like v1.0.0, not $TAG"; exit 1; }
           echo "name=$v" >> "$GITHUB_OUTPUT"
+      # Recent satellite orbits go into the image, so the server shows satellites before its first download. Fetched once for all
+      # builds, because CelesTrak asks not to be asked twice for the same data. Without an answer the image has none.
+      - name: Fetch recent orbits
+        run: |
+          mkdir starter
+          for x in GPS:gps-ops GLONASS:glo-ops Galileo:galileo BeiDou:beidou; do
+            curl -sSf --max-time 60 -A BackchatterServer/1.0 -o "starter/${x%%:*}.csv" "https://celestrak.org/NORAD/elements/gp.php?GROUP=${x#*:}&FORMAT=csv" \
+              && head -1 "starter/${x%%:*}.csv" | grep -q NORAD_CAT_ID || { echo "::warning::CelesTrak did not give the ${x%%:*} orbits"; rm -f "starter/${x%%:*}.csv"; break; }
+          done
+          echo "Orbits that come with this server" > starter/README.txt
+          wc -l starter/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: starter
+          path: starter
+          retention-days: 5
 
   # The whole server, started the way the README says, with a throwaway name.
   start:
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -48,6 +65,11 @@ jobs:
         with:
           ref: ${{ env.TAG || github.sha }}
           persist-credentials: false
+      - &orbits
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: starter
+          path: server/backend/backchatter/starter
       - name: Build and start
         working-directory: server
         run: |
@@ -64,9 +86,19 @@ jobs:
           ask() { curl -sSf --retry 5 --retry-all-errors "$@"; }
           ask -H 'Host: backchatter.test' "$tunnel/signin" | grep -qi '<title>'
           ask -H 'Host: backchatter.test' -H 'X-BC-Route: lab' "$tunnel/api/auth/state" | grep '"route":"tunnel"'
-          ask http://127.0.0.1:3333/api/auth/state | grep '"route":"lan"'
+          ask -o /dev/null -w '%{redirect_url}\n' http://127.0.0.1:3333/signin | grep -x https://127.0.0.1:3443/signin
+          ask -k https://127.0.0.1:3443/api/auth/state | grep '"route":"lan"'
           for _ in $(seq 20); do docker compose cp lab:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/ca.crt" && break; sleep 1; done
           ask --cacert "$RUNNER_TEMP/ca.crt" --resolve "backchatter.test:443:$(address lab)" https://backchatter.test/api/auth/state | grep '"route":"lab"'
+      - name: No container has stopped, and the street and orbit sources answer
+        working-directory: server
+        run: |
+          [ -z "$(docker compose ps -a --status exited -q)" ]
+          docker compose exec -T api python -c "import asyncio; from backchatter import db, street
+          async def main():
+              async with db.lifespan(): print(len(await street.fetch(12, 2931, 1899)), 'bytes of streets')
+          asyncio.run(main())"
+          docker compose exec -T postgres psql -U backchatter -c "SELECT name, ok, note FROM jobs" -c "SELECT omm->>'SYSTEM' AS system, count(*), max(epoch) FROM orbits GROUP BY 1"
       - name: The USB reader helper starts
         working-directory: server
         run: |
@@ -98,6 +130,7 @@ jobs:
         with:
           ref: ${{ env.TAG || github.sha }}
           persist-credentials: false
+      - *orbits
       - name: Sign in to ghcr.io
         if: needs.version.outputs.name
         env:

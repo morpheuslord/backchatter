@@ -17,7 +17,7 @@ from webauthn.helpers import structs as wa
 from webauthn.helpers.exceptions import WebAuthnException
 
 from . import config, crypto, db
-from .net import address_of, at_home, limit, route_of, visitor
+from .net import address_of, at_home, limit, phone_address, route_of, same_address, visitor
 
 router = APIRouter(prefix="/api/auth")
 COOKIE = "__Host-bc" if config.SECURE else "bc"
@@ -58,15 +58,19 @@ def gate(request: Request) -> None:
     """Everything under /api passes here, signed in or not."""
     if route_of(request) == "tunnel" and (config.CF_TEAM or config.CF_AUD):
         through_tunnel(request)
-    here = f"http://{request.headers.get('host')}" if route_of(request) == "lan" else config.ORIGIN
-    if request.method not in ("GET", "HEAD") and request.headers.get("origin") != here:
+    if route_of(request) == "plain":  # Caddy sends browsers on to HTTPS before they get here
+        raise HTTPException(403, f"Open this with https and port {config.HTTPS_PORT}")
+    origin = request.headers.get("origin", "")
+    ours = same_address(origin, request) if route_of(request) == "lan" else origin == config.ORIGIN
+    if request.method not in ("GET", "HEAD") and not ours:
         raise HTTPException(403, "This request came from another site")
 
 
-def https_only(request: Request) -> None:
-    """Steps that hand out secrets or let someone new in. On the plain address others on the network could listen."""
+def domain_only(request: Request) -> None:
+    """Steps that hand out secrets or let someone new in. At the bare address the browser can't tell this server from another
+    one that answers in its place, because people click its certificate warning away."""
     if route_of(request) == "lan":
-        raise HTTPException(403, f"Do this at {config.ORIGIN}. This address is not encrypted.")
+        raise HTTPException(403, f"Do this at {config.ORIGIN}")
 
 
 def cookie_name(request: Request) -> str:
@@ -74,8 +78,7 @@ def cookie_name(request: Request) -> str:
 
 
 def set_cookie(request: Request, response: Response, browser, secret: str, days: int | None) -> None:
-    lan = route_of(request) == "lan"
-    response.set_cookie(cookie_name(request), f"{browser}.{secret}", httponly=True, secure=config.SECURE and not lan,
+    response.set_cookie(cookie_name(request), f"{browser}.{secret}", httponly=True, secure=config.SECURE,
                         samesite="strict", path="/", max_age=days * 86400 if days else None)
 
 
@@ -241,7 +244,7 @@ async def start(request: Request, response: Response, passkey: bytes | None, day
         sha(secret), passkey, browser_name(request), days, route_of(request), address_of(request),
         visitor(request) if lan else None)
     if lan and not await db.setting("lan_address"):  # phones learn it from here
-        await db.set_setting("lan_address", f"http://{request.headers['host']}")
+        await db.set_setting("lan_address", phone_address(request))
     set_cookie(request, response, b["id"], secret, days)
     await db.audit(browser_name(request), "Signed in", address=address_of(request), route=route_of(request),
                    trusted_days=days)
@@ -289,7 +292,7 @@ async def setup_code() -> str:
     return await db.setting("setup_code")
 
 
-@router.post("/setup/begin", dependencies=[Depends(setup_gate), Depends(https_only)])
+@router.post("/setup/begin", dependencies=[Depends(setup_gate), Depends(domain_only)])
 async def setup_begin(c: Code, request: Request):
     await slow_down(request, "setup", 10)
     if (await db.row("SELECT count(*) AS n FROM passkeys"))["n"]:
@@ -299,7 +302,7 @@ async def setup_begin(c: Code, request: Request):
     return await creation("setup")
 
 
-@router.post("/setup/finish", dependencies=[Depends(setup_gate), Depends(https_only)])
+@router.post("/setup/finish", dependencies=[Depends(setup_gate), Depends(domain_only)])
 async def setup_finish(f: Finish, request: Request, response: Response):
     """Makes the first passkey, the contents key and the recovery codes. The browser sees both secrets once."""
     async with db.pool.connection() as c:
@@ -341,13 +344,32 @@ async def login_finish(f: Finish, request: Request, response: Response):
     return await ask_phone(request, passkey=crypto.b64(bytes(p["id"])), days=f.days)
 
 
+async def one_each(a: dict) -> None:
+    """On the LAN anyone can make the phone ask, without a passkey. So each device there has one question open, its newest,
+    and all of them together three. The domain's questions come after a passkey and aren't counted."""
+    for who, ident in (await db.redis.hgetall("asked:lan")).items():
+        old = json.loads(await db.redis.get(f"approve:{ident.decode()}") or "null")
+        if not old or old["state"] != "waiting" or who.decode() == a["visitor"]:
+            await db.redis.hdel("asked:lan", who)
+            if old and old["state"] == "waiting":
+                await db.redis.delete(f"approve:{ident.decode()}")
+    if await db.redis.hlen("asked:lan") >= 3:
+        raise HTTPException(429, f"Your phone already has three questions open. Answer them there, wait 3 minutes, or sign in at {config.ORIGIN}.")
+    await db.redis.hset("asked:lan", a["visitor"], a["id"])
+
+
 async def ask_phone(request: Request, **more) -> dict:
     """Show a number here and three on the phone. Only someone who sees both can pick the right one."""
     numbers = random.SystemRandom().sample(range(10, 100), 3)
     a = {"id": secrets.token_urlsafe(18), "state": "waiting", "number": secrets.choice(numbers), "numbers": numbers,
          "name": browser_name(request), "address": address_of(request), "route": route_of(request),
          "at": int(time.time() * 1000), "visitor": visitor(request), **more}
-    await db.redis.set(f"approve:{a['id']}", json.dumps(a), ex=180)
+    if a["route"] == "lan":
+        async with db.redis.lock("asking", timeout=10, blocking_timeout=10):
+            await one_each(a)
+            await db.redis.set(f"approve:{a['id']}", json.dumps(a), ex=180)
+    else:
+        await db.redis.set(f"approve:{a['id']}", json.dumps(a), ex=180)
     await db.redis.publish("live", json.dumps({"type": "approval"}))
     return {"signed_in": False, "approval": a["id"], "number": a["number"]}
 
@@ -363,7 +385,7 @@ async def by_phone(p: ByPhone, request: Request, response: Response):
         raise HTTPException(403, "Use a passkey here")
     await slow_down(request, "phone", 10)
     if not await approver():
-        raise HTTPException(409, f"No paired phone can approve this. Pair one at {config.ORIGIN}, or use a recovery code.")
+        raise HTTPException(409, f"No paired phone can approve this. Pair one at {config.ORIGIN}.")
     b = await browser_of(request, response)
     return await ask_phone(request, prove=str(b["id"]) if b else None, days=p.days)
 
@@ -384,7 +406,7 @@ async def approval(ident: str, request: Request, response: Response):
     return {"state": a["state"]}
 
 
-@router.post("/recover", dependencies=[Depends(setup_gate)])
+@router.post("/recover", dependencies=[Depends(setup_gate), Depends(domain_only)])
 async def recover(c: Code, request: Request, response: Response):
     await slow_down(request, "recover", 6)
     if not await db.run("UPDATE recovery_codes SET used=now() WHERE hash=%s AND used IS NULL", sha(c.code.strip().lower())):
@@ -399,7 +421,7 @@ async def logout(request: Request, response: Response, b: dict = Depends(signed_
     await db.run("UPDATE browsers SET ended=now() WHERE id=%s", b["id"])
     await db.redis.delete(f"unlock:{b['id']}")
     response.delete_cookie(cookie_name(request), path="/", httponly=True, samesite="strict",
-                           secure=config.SECURE and route_of(request) != "lan")
+                           secure=config.SECURE)
     return {"signed_in": False}
 
 
@@ -429,7 +451,8 @@ async def access(b: dict = Depends(signed_in)):
             "log": await db.rows("SELECT at,who,what,detail FROM audit ORDER BY id DESC LIMIT 200"),
             "tunnel": {"ready": bool(config.CF_TEAM and config.CF_AUD), "address": config.ORIGIN,
                        "contents": config.CONTENTS_THROUGH_TUNNEL, "codes": not config.SETUP_ON_LAB_ONLY},
-            "lan": await db.setting("lan_address")}
+            "lan": (lan := await db.setting("lan_address")),
+            "home": f"https://{lan.removeprefix('http://').rpartition(':')[0] if lan else '192.168.x.x'}:{config.HTTPS_PORT}"}
 
 
 class Lan(BaseModel):
@@ -447,7 +470,7 @@ async def set_lan(a: Lan, b: dict = Depends(proved)):
     return {"lan": f"http://{text}" if text else None}
 
 
-@router.post("/passkeys/begin", dependencies=[Depends(https_only)])
+@router.post("/passkeys/begin", dependencies=[Depends(domain_only)])
 async def passkey_begin(b: dict = Depends(signed_in)):
     # After a recovery there is no passkey to ask for, so that browser may add one.
     if b["passkey"]:
@@ -455,7 +478,7 @@ async def passkey_begin(b: dict = Depends(signed_in)):
     return await creation("add")
 
 
-@router.post("/passkeys/finish", dependencies=[Depends(https_only)])
+@router.post("/passkeys/finish", dependencies=[Depends(domain_only)])
 async def passkey_finish(f: Finish, b: dict = Depends(signed_in)):
     if b["passkey"]:
         await proved(b)
@@ -466,7 +489,7 @@ async def passkey_finish(f: Finish, b: dict = Depends(signed_in)):
     return {"passkey": crypto.b64(ident)}
 
 
-@router.delete("/passkeys/{ident}")
+@router.delete("/passkeys/{ident}", dependencies=[Depends(domain_only)])
 async def passkey_remove(ident: str, b: dict = Depends(proved)):
     if (await db.row("SELECT count(*) AS n FROM passkeys"))["n"] < 2:
         raise HTTPException(409, "This is the only passkey. Add another first.")
@@ -483,7 +506,7 @@ async def browser_remove(ident: uuid.UUID, b: dict = Depends(signed_in)):
     return {"ok": True}
 
 
-@router.post("/codes", dependencies=[Depends(https_only)])
+@router.post("/codes", dependencies=[Depends(domain_only)])
 async def codes(b: dict = Depends(proved)):
     await db.audit(b["name"], "Made new recovery codes")
     return {"codes": await new_codes()}
@@ -501,14 +524,14 @@ class Key(BaseModel):
     key: str
 
 
-@router.put("/wrap", dependencies=[Depends(https_only)])
+@router.put("/wrap", dependencies=[Depends(domain_only)])
 async def save_wrap(w: Wrap, b: dict = Depends(proved)):
     """The contents key, encrypted in the browser with a secret only that passkey gives."""
     await db.run("UPDATE passkeys SET wrap=%s WHERE id=%s", w.wrap[:400], crypto.unb64(w.passkey))
     return {"ok": True}
 
 
-@router.post("/unlock", dependencies=[Depends(https_only)])
+@router.post("/unlock", dependencies=[Depends(domain_only)])
 async def unlock(k: Key, request: Request, b: dict = Depends(proved)):
     if route_of(request) == "tunnel" and not config.CONTENTS_THROUGH_TUNNEL:
         raise HTTPException(403, "Contents open through the lab service only. CONTENTS_THROUGH_TUNNEL=true changes that.")

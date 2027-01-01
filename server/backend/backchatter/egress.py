@@ -2,9 +2,10 @@
 
 import asyncio
 import os
+import socket
 from urllib.parse import urlsplit
 
-ALLOWED = {"api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "celestrak.org", "www.celestrak.org"}
+ALLOWED = {"api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "celestrak.org", "www.celestrak.org", "tiles.openfreemap.org"}
 if os.environ.get("CF_ACCESS_TEAM"):
     ALLOWED.add(f"{os.environ['CF_ACCESS_TEAM']}.cloudflareaccess.com")
 OLLAMA = urlsplit(os.environ.get("OLLAMA_URL", ""))
@@ -12,6 +13,17 @@ OLLAMA = urlsplit(os.environ.get("OLLAMA_URL", ""))
 
 def allowed(host: str, port: int) -> bool:
     return (host in ALLOWED and port == 443) or (bool(OLLAMA.hostname) and host == OLLAMA.hostname and port == (OLLAMA.port or 80))
+
+
+def why(host: str, e: Exception) -> str:
+    """What to tell the page. It goes in the status line, which is where the client looks."""
+    if isinstance(e, socket.gaierror):
+        return f"the name {host} could not be looked up, so check this machine's DNS"
+    if isinstance(e, TimeoutError):
+        return f"{host} did not answer within 20 seconds, so it or your network may be blocking this server"
+    if isinstance(e, ConnectionRefusedError):
+        return f"{host} refused the connection"
+    return f"{host} could not be reached: {getattr(e, 'strerror', None) or type(e).__name__}"
 
 
 async def pipe(r, w):
@@ -26,6 +38,7 @@ async def pipe(r, w):
 
 
 async def handle(r, w):
+    host = "the address"
     try:
         head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 20)
         method, target, version = head.split(b"\r\n", 1)[0].decode("latin1").split(" ")
@@ -43,15 +56,16 @@ async def handle(r, w):
             w.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await w.drain()
             return w.close()
-        r2, w2 = await asyncio.wait_for(asyncio.open_connection(host, int(port)), 20)
+        r2, w2 = await asyncio.wait_for(asyncio.open_connection(host, int(port), happy_eyeballs_delay=0.3), 20)
         if method == "CONNECT":
             w.write(b"HTTP/1.1 200 OK\r\n\r\n")
         else:
             w2.write(first)
         await asyncio.gather(pipe(r, w2), pipe(r2, w))
-    except (ValueError, OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+    except (ValueError, OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as e:
+        print(f"{host}: {e!r}", flush=True)
         try:
-            w.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            w.write(f"HTTP/1.1 502 {why(host, e)}".encode("ascii", "replace") + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         finally:
             w.close()
 
