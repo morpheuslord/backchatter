@@ -4,8 +4,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 [ $# -ge 1 ] || { sed -n '2,3p' "$0"; exit 2; }
-run() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/maps:/maps:z" protomaps/go-pmtiles:v1.31.2 "$@"; }
-mkdir -p maps
+# The same folder that compose.yaml uses
+data=${DATA_DIR:-$(sed -n 's/^DATA_DIR=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"'\r")}
+maps=$(mkdir -p "${data:-.}/maps" && cd "${data:-.}/maps" && pwd)
+run() { docker run --rm --user "$(id -u):$(id -g)" -v "$maps:/maps:z" protomaps/go-pmtiles:v1.31.2 "$@"; }
 from=${2:-}
 if [ -z "$from" ]; then
   # Protomaps publishes one build a day and keeps the newest ones.
@@ -16,5 +18,5 @@ if [ -z "$from" ]; then
 fi
 [ -n "$from" ] || { echo "build.protomaps.com did not answer. Try again later." >&2; exit 1; }
 run extract "$from" /maps/new.pmtiles --bbox="$1"
-mv maps/new.pmtiles maps/map.pmtiles && chmod 644 maps/map.pmtiles
-echo "Done. Reload the page to see streets."
+mv "$maps/new.pmtiles" "$maps/map.pmtiles" && chmod 644 "$maps/map.pmtiles"
+echo "Saved in $maps. Reload the page to see streets."
