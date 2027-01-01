@@ -27,7 +27,8 @@ Batches and file parts may be sent late, so their time is not checked. For the o
 
 ## Pairing
 
-The QR code holds `{"backchatter":1,"url":"https://...","key":"<server public key>","code":"<one-time code>"}`. The code works once, for 5 minutes.
+The QR code holds `{"backchatter":1,"url":"https://...","key":"<server public key>","code":"<one-time code>","lan":"http://192.168.1.5:3333"}`. The code works once, for 5 minutes.
+`lan` is there only when the server knows its address at home. Pair over `url`, never over `lan`.
 
 `POST /ingest/v1/pair`, JSON, not encrypted:
 
@@ -111,7 +112,7 @@ A file is named by its SHA-256 and goes in parts of 8 MB (8,388,608 bytes, the l
 - `GET /ingest/v1/files/{sha}`, purpose `file:{sha}`: `{"known":true,"complete":false,"missing":[3,4]}`. When `known` is false, send every part.
 - `PUT /ingest/v1/files/{sha}/{part}?size={bytes}&parts={count}`, purpose `part:{sha}:{part}`: `{"complete":false,"missing":[4]}`
 
-403 means files are only accepted on the lab network. 422 means the finished file doesn't match its name, so start again.
+403 means files are only accepted on your own network, which includes `lan`. 422 means the finished file doesn't match its name, so start again.
 
 ## The live copy
 
@@ -123,6 +124,23 @@ A file is named by its SHA-256 and goes in parts of 8 MB (8,388,608 bytes, the l
 
 The server answers each one with `{"id":"...","stored":12,"duplicate":0,"refused":[...]}`. Keep a batch until its answer arrives. Send an empty batch
 (no lines) every 60 seconds when there is nothing else, because the server hangs up after 120 seconds.
+
+## At home, over plain HTTP
+
+A phone may send to `lan` first and fall back to `url`. `GET /ingest/v1/server`, purpose `server`, answers like the three below with
+`{"lan":"http://192.168.1.5:3333"}` or `{"lan":null}`, for phones that paired before the address was known.
+
+Everything the phone sends is encrypted and signed, so plain HTTP gives away only its id, sizes and times. But anyone on the network could answer in the
+server's place and say "stored". So every answer to a signed request, errors too, has the header `X-BC-Answer`:
+
+    key    = HKDF-SHA256(secret = X25519(phone's seal key, server key), salt = none, info = "backchatter/1 answer {device}", 32 bytes)
+    answer = HMAC-SHA256(key, "backchatter/1 answer {purpose} {device} {id} {time} {status} {sha256 of the answer's body, lowercase hex}")
+
+`purpose`, `id` and `time` are those of the request. Over `lan`, treat an answer without the right `X-BC-Answer` as no answer, whatever its status, and use `url`.
+Some refusals come before the signature is checked and carry none, such as a 401 for an unknown device.
+
+On the live copy, send the header `X-BC-Mac: 1` when opening. Each answer then is `{answer}.{json}`, with the purpose `live`, the message's id and time, and the
+status 200. An answer that is only JSON is an error and proves nothing. `tests/test_lan.py` has both in Python.
 
 ## Answers only this phone can read
 

@@ -4,7 +4,7 @@ import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import Link from 'next/link';
 import {api, listen, onAsk, useData, useLive} from '@/lib/api';
 import {apps} from '@/lib/format';
-import {prove, unlockWith, why as reason} from '@/lib/passkey';
+import {byPhone, prove, unlockWith, why as reason} from '@/lib/passkey';
 import {attempt, Dialog, go, Icon, snack} from './ui';
 
 const NAV: ([string, string, string] | null)[] = [
@@ -21,9 +21,9 @@ export const useRef_ = () => useSearchParams().get('ref');
 
 export function Shell({children}) {
   const path = usePathname().split('/')[1], router = useRouter(), devs = useData<any[]>('/devices'), finds = useData<any[]>('/findings?state=suggested'), names = useData<Record<string, string>>('/apps/names');
-  const [device, setD] = useState(''), [menu, setMenu] = useState(false), [asking, setAsking] = useState<{why: string; open: boolean; done: (ok: boolean) => void} | null>(null), [unlocked, setUnlocked] = useState(0);
+  const [device, setD] = useState(''), [menu, setMenu] = useState(false), [asking, setAsking] = useState<{why: string; open: boolean; done: (ok: boolean) => void} | null>(null), [unlocked, setUnlocked] = useState(0), [domain, setDomain] = useState('');
   useEffect(() => { listen(); onAsk(why => new Promise(done => setAsking({why, open: false, done}))); try { setD(localStorage.getItem('bc-device') ?? ''); } catch {}
-    api('/auth/state').then(s => s.unlocked && setUnlocked(Date.now() + 15 * 6e4)).catch(() => {}); }, []);
+    api('/auth/state').then(s => { if (s.unlocked) setUnlocked(Date.now() + 15 * 6e4); if (s.route === 'lan') setDomain(s.domain); }).catch(() => {}); }, []);
   useEffect(() => { if (!unlocked) return; const t = setTimeout(() => setUnlocked(0), unlocked - Date.now()); return () => clearTimeout(t); }, [unlocked]);
   if (names.data) apps.names = names.data;
   useEffect(() => setMenu(false), [path]);
@@ -44,8 +44,18 @@ export function Shell({children}) {
       <nav className={`side ${menu ? 'open' : ''}`} aria-label="Sections">{NAV.map((n, i) => n ? <Link key={n[0]} href={`/${n[0]}`} aria-current={path === n[0] ? 'page' : undefined}><Icon n={n[2]} />{n[1]}{n[0] === 'findings' && !!finds.data?.length && <span className="n">{finds.data.length}</span>}</Link> : <hr key={i} />)}</nav>
       <main>{children}</main>
     </div><Tip />
-    {asking && <Ask {...asking} close={ok => { asking.done(ok); setAsking(null); }} />}
+    {asking && domain && <AskPhone {...asking} domain={domain} close={ok => { asking.done(ok); setAsking(null); }} />}
+    {asking && !domain && <Ask {...asking} close={ok => { asking.done(ok); setAsking(null); }} />}
   </C.Provider>;
+}
+/** The same question on the plain LAN address, where the phone answers it. */
+function AskPhone({why, open, domain, close}: {why: string; open: boolean; domain: string; close: (ok: boolean) => void}) {
+  const [err, set] = useState(''), [a, setA] = useState<any>(null);
+  useEffect(() => { if (!a) return; const t = setInterval(async () => { const r = await api(`/auth/approval/${a.approval}`).catch(() => null); if (!r || r.state === 'waiting') return; if (r.state === 'approved') return close(true); setA(null); set(r.state === 'refused' ? 'The phone refused.' : 'Nobody answered on the phone in time.'); }, 1500); return () => clearInterval(t); }, [a]); // eslint-disable-line
+  if (open) return <Dialog title="Open contents at your domain" close={() => close(false)}><p className="dim">This address is not encrypted, so the key to your decrypted traffic never goes over it.</p><div className="row" style={{marginTop: 18}}><a className="btn" href={domain + location.pathname + location.search}>Open there</a><button className="btn o" onClick={() => close(false)}>Cancel</button></div></Dialog>;
+  return <Dialog title={a ? 'Pick this number on your phone' : 'Is it you?'} close={() => close(false)}>{a ? <><div className="mono" style={{fontSize: 64, fontWeight: 600, lineHeight: 1.2, padding: '12px 0'}}>{a.number}</div><p className="dim">Open Backchatter on the phone, then Server.</p></> : <p className="dim">{why.replace('passkey', 'phone')}</p>}
+    {err && <p className="c-stop" role="alert" style={{marginTop: 10}}>{err}</p>}
+    <div className="row" style={{marginTop: 18}}>{!a && <button className="btn" autoFocus onClick={() => { set(''); byPhone().then(setA).catch(e => set(reason(e))); }}><Icon n="smartphone" /> Ask my phone</button>}<button className="btn o" onClick={() => close(false)}>Cancel</button></div></Dialog>;
 }
 function Ask({why, open, close}: {why: string; open: boolean; close: (ok: boolean) => void}) {
   const [err, set] = useState(''), [need, setNeed] = useState<any>(null), [key, setKey] = useState(''), [busy, setBusy] = useState(false);

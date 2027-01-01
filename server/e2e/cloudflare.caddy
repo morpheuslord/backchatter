@@ -1,11 +1,11 @@
-# Stands in for Cloudflare and cloudflared in the browser run: ends HTTPS, names the visitor, and passes it on to port 8080.
+# Stands in for Cloudflare and a cloudflared on another machine: ends HTTPS, names the visitor, and passes it on to the plain address.
 {
 	admin off
 	skip_install_trust
 }
 {$DOMAIN} {
 	tls internal
-	reverse_proxy caddy:8080 {
+	reverse_proxy {$LAN} {
 		header_up Cf-Connecting-Ip {remote_host}
 		header_up X-BC-Route lab
 	}

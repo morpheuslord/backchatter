@@ -13,7 +13,8 @@ TUNNEL = {**LAB, "X-BC-Route": "tunnel", "Origin": ORIGIN}
 
 def test_nothing_shows_before_signing_in(services, owner):
     s = httpx.get(services["api"] + "/api/auth/state", headers=TUNNEL).json()
-    assert s == {"setup": False, "signed_in": False, "route": "tunnel", "codes_here": True, "contents_here": False, "unlocked": False, "browser": None}
+    s.pop("phone")  # depends on which tests ran before
+    assert s == {"setup": False, "signed_in": False, "route": "tunnel", "codes_here": True, "contents_here": False, "domain": ORIGIN, "unlocked": False, "browser": None}
     for path in ("records", "overview", "devices", "auth/access", "ai/providers", "cleaning", "auth/ok"):
         assert httpx.get(f"{services['api']}/api/{path}", headers=TUNNEL).status_code == 401, path
     assert httpx.post(services["api"] + "/api/auth/setup/begin", json={"code": "0000"}, headers={**TUNNEL, "X-BC-Address": "192.0.2.1"}).status_code == 409

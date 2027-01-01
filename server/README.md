@@ -4,23 +4,44 @@ Keeps what the phone sends: the long history, maps, radio recordings, NFC tags a
 
 ## Start it
 
-You need Docker with Compose, a domain at Cloudflare, and a tunnel. In Cloudflare, create the tunnel, copy its token, and point its public hostname to `http://caddy:8080`.
+You need Docker with Compose, and a domain at Cloudflare.
 
 ```sh
-cp .env.example .env             # set DOMAIN and TUNNEL_TOKEN
+cp .env.example .env             # set DOMAIN
 docker compose up -d
 docker compose logs api | grep "Setup code"
 ```
 
-Open `https://<DOMAIN>`, enter the setup code and create your passkey. Then pair the phone under Devices.
+The server now answers at `http://<this machine's address>:3333`, for example `http://192.168.1.5:3333`. In your Cloudflare tunnel, add a public hostname: your domain, with that address as the service. Use the address, not a container's name, and `http`, not `https`.
 
-That's all. The server opens no port on the machine, and makes the passwords its containers use by itself. Whoever finds the address sees only the sign-in page.
+If you don't run cloudflared yet, put a tunnel's token in `TUNNEL_TOKEN` and the server runs its own. Don't reuse the token of a tunnel that runs elsewhere: Cloudflare would spread all its sites over both machines.
+
+Open `https://<DOMAIN>`, enter the setup code and create your passkey. Then pair the phone under Devices.
 
 With Komodo, name the stack `backchatter` and give it `compose.yaml` and the same variables. Add `prepare` to the services its status check ignores: it runs once and ends.
 
+## At home and from outside
+
+Both work at the same time, with the same data.
+
+| | `https://<DOMAIN>` | `http://192.168.x.x:3333` |
+|---|---|---|
+| Sign in with | A passkey, then the phone for a new browser | The paired phone, or a recovery code |
+| First setup, new passkeys, new phones, keys and recovery codes | Yes | No |
+| Decrypted contents | Yes, unless `CONTENTS_THROUGH_TUNNEL=false` | No |
+| Everything else | Yes | Yes |
+
+Browsers allow passkeys only at a name with https, never at a bare address. That's why the phone signs you in at home.
+
 ## Who can read what
 
-Cloudflare ends the encryption at its edge. Through the tunnel it can read everything your browser shows and sends: app names, servers, places, all of it. What the phone sends is encrypted to your server first, so Cloudflare can't read that on the way in. `CONTENTS_THROUGH_TUNNEL=true` lets you open decrypted app traffic through the tunnel, and then Cloudflare could read that too. Set it to `false` to open it on your own network only.
+**Through the tunnel**, Cloudflare ends the encryption at its edge. It can read everything your browser shows and sends: app names, servers, places, all of it, and decrypted contents when you open them.
+
+**On your network**, the plain address is not encrypted at all. Someone who can listen to your network can read the pages you open and use your session while they pose as your device. A copied session doesn't work at the domain, and it can't add a passkey or a phone. Other web services on the same machine get the session cookie too, because browsers don't tell ports apart. Use the domain on a network you don't trust.
+
+**What the phone sends** is encrypted to your server and signed, on both ways. Neither Cloudflare nor your network can read it.
+
+Don't forward port 3333 from your router to the internet. `BIND=192.168.1.5` opens it on one address of the machine only.
 
 ## Extras
 
@@ -29,7 +50,7 @@ Set them in `COMPOSE_PROFILES`, separated by commas, then run `docker compose up
 | Extra | What it adds |
 |---|---|
 | `ai` | Analysis with Ollama (`OLLAMA_URL`), or with Claude, OpenAI or Gemini keys, which you add on the page |
-| `lab` | The server on your own network too, on ports 80 and 443, without Cloudflare in between |
+| `lab` | The domain on your own network too, with a certificate, on ports 80 and 443. Passkeys and decrypted contents then work at home without Cloudflare |
 | `nfc` | A USB NFC reader on this machine |
 
 **lab** makes its own certificate, which every browser and phone must be told to trust. Fetch it with `docker compose cp lab:/data/caddy/pki/authorities/local/root.crt .` With `CERTIFICATE=cloudflare` and an API token for the zone in `CF_API_TOKEN` it gets a public one. Your router or DNS has to point the domain to this machine.

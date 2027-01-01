@@ -14,7 +14,7 @@ for x in /api/records /api/overview /api/auth/access /api/ai/providers /maps/map
 want 413 /api/auth/login/finish 2000000
 want 401 /ingest/v1/batches 8000000
 want 413 /ingest/v1/pair 9500000
-[ -z "$(docker compose ps --format '{{.Ports}}' | grep -- '->')" ] && echo "ok no port is open on this machine"
+[ "$(docker compose ps --format '{{.Ports}}' | grep -o '[0-9.]*:[0-9]*->' | sort -u)" = "0.0.0.0:3333->" ] && echo "ok only port 3333 is open on this machine"
 echo "--- backup"
 rm -rf backups && mkdir backups
 scripts/backup-key.sh | sed -n 's/^AGE-SECRET-KEY.*/&/p' > /tmp/e2e/age.txt

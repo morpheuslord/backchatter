@@ -1,7 +1,7 @@
 // Drives the running containers in a real browser: setup, pairing, every screen, and what each one can do.
 // node run.cjs  (env: ORIGIN, SETUP_CODE, BC_CA, PYTHON, SHOTS, SPKI)
 const {chromium} = require('playwright'), {execFileSync, spawn} = require('child_process'), fs = require('fs'), path = require('path');
-const {ORIGIN, SETUP_CODE, PYTHON, SHOTS, SPKI} = process.env;
+const {ORIGIN, LAN, SETUP_CODE, PYTHON, SHOTS, SPKI} = process.env;
 const SCREENS = ['overview', 'live', 'findings', 'collections', 'analysis', 'history', 'traffic', 'apps', 'timeline', 'wifi', 'towers', 'satellites', 'radio', 'nfc', 'cleaning', 'devices', 'access'];
 const phone = (...a) => execFileSync(PYTHON, [path.join(__dirname, 'phone_cli.py'), ...a], {encoding: 'utf8', maxBuffer: 1e8}).trim();
 const bad = [], done = [];
@@ -26,6 +26,8 @@ const ok = (what, cond, more = '') => { (cond ? done : bad).push(what); console.
   const key = async () => { const d = p.getByRole('dialog').filter({hasText: 'Is it you?'}); if (await d.waitFor({timeout: 1500}).then(() => 1, () => 0)) await d.getByRole('button', {name: 'Use a passkey'}).click(); };
 
   // First sign-in
+  const home = `http://${LAN}`, h = await make({});
+  await h.p.goto(home); await h.p.getByText('Set it up at your domain first').waitFor(); await h.p.screenshot({path: `${SHOTS}/lan-setup.png`}); ok('the plain address says where to start', true);
   await p.goto(ORIGIN); await p.getByText('Make this server yours').waitFor(); await shot('signin-setup');
   await p.getByLabel('Setup code').fill('1111-1111-1111-1111'); await p.getByRole('button', {name: 'Make the passkey'}).click();
   await p.getByRole('alert').waitFor(); ok('a wrong setup code is refused', true);
@@ -83,5 +85,15 @@ const ok = (what, cond, more = '') => { (cond ? done : bad).push(what); console.
   await step('the other browser can be signed out', async () => { await open('access'); await p.getByRole('button', {name: 'Sign out', exact: true}).nth(1).click(); await see('Signed out.'); await two.p.goto(`${ORIGIN}/overview`); await two.p.waitForURL('**/signin'); });
   await step('a recovery code works once', async () => { await btn('Use a recovery code', two.p); await two.p.getByLabel('Code').fill(codes[0]); await btn('Sign in', two.p); await two.p.waitForURL('**/access'); });
   await two.c.close();
+
+  // The same server at its plain address, while the domain stays open in the first browser
+  const fromPhone = async () => { await see('Pick this number on your phone', h.p); await h.p.screenshot({path: `${SHOTS}/lan-number.png`}); const r = phone('approve', (await h.p.locator('main .mono, dialog .mono, [role=dialog] .mono').last().innerText()).trim()); if (r !== '200') throw new Error(r); };
+  await step('the phone signs in a browser on the LAN', async () => { await h.p.goto(`${home}/signin`); await see('Sign in on your network', h.p); await h.p.screenshot({path: `${SHOTS}/lan-signin.png`}); await btn('Ask my phone', h.p); await fromPhone(); await h.p.waitForURL('**/overview', {timeout: 15000}); });
+  for (const s of SCREENS) await step(`${s} on the LAN`, async () => { await h.p.goto(`${home}/${s}`); await h.p.waitForLoadState('networkidle').catch(() => {}); await h.p.waitForTimeout(400); const t = await h.p.locator('body').innerText(); if (/went wrong|undefined|NaN|\[object/.test(t) || !h.p.url().endsWith(s)) throw new Error(t.slice(0, 200)); });
+  await step('the address phones use at home', async () => { await h.p.goto(`${home}/access`); await see('On your network', h.p); if (await h.p.getByLabel('Address on your network').inputValue() !== LAN) throw new Error('not filled in'); await h.p.screenshot({path: `${SHOTS}/lan-access.png`}); });
+  await step('contents and new passkeys stay at the domain', async () => { await btn('Unlock', h.p); await see('Open contents at your domain', h.p); await h.p.screenshot({path: `${SHOTS}/lan-contents.png`}); await btn('Cancel', h.p); await btn('Add one', h.p); await h.p.getByLabel('Name').fill('x'); await btn('Make the passkey', h.p); await see(/Do this at https/, h.p); });
+  await step('a step that matters asks the phone again', async () => { execFileSync('docker', ['compose', 'exec', '-T', 'postgres', 'psql', '-qU', 'backchatter', '-c', "UPDATE browsers SET proved=now() - interval '1 hour' WHERE lan IS NOT NULL"]); await h.p.goto(`${home}/cleaning`); await h.p.getByText('How long').click(); await h.p.getByLabel('Keep Towers').selectOption('365'); await see('Is it you?', h.p); await btn('Ask my phone', h.p); await fromPhone(); await see('Saved.', h.p); });
+  await step('the phone delivers over the LAN and through the domain', async () => { process.env.PHONE_URL = home; phone('send'); delete process.env.PHONE_URL; await h.p.goto(`${home}/devices`); await see('Your network', h.p); phone('send'); });
+  await step('both ways stay signed in', async () => { await open('overview'); await h.p.goto(`${home}/overview`); await h.p.waitForTimeout(600); if (!p.url().endsWith('/overview') || !h.p.url().endsWith('/overview')) throw new Error(`${p.url()} ${h.p.url()}`); });
   console.log(`\n${done.length} ok, ${bad.length} failed`); await b.close(); process.exit(bad.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

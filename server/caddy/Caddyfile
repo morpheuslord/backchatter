@@ -1,4 +1,4 @@
-# The way in through the Cloudflare tunnel. Only cloudflared reaches it: the port is not published.
+# The front door, for the LAN and for cloudflared. The server tells them apart by the address in the request (net.py).
 {
 	admin off
 	persist_config off
@@ -19,5 +19,5 @@
 import common.caddy
 
 http://:8080 {
-	import server tunnel {header.Cf-Connecting-Ip}
+	import server front {remote_host}
 }

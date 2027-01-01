@@ -1,6 +1,10 @@
-"""How a request reached the server: over the lab network, or through the Cloudflare tunnel.
+"""How a request reached the server.
 
-Caddy is the only way in. It overwrites these headers on both of its listeners, so a visitor can't choose them.
+lab     over the lab service, with a certificate for the domain
+lan     at this machine's plain address, such as http://192.168.1.5:3333
+tunnel  under the domain, which is how Cloudflare hands requests on, and everything else
+
+Caddy is the only way in. It overwrites the X-BC- headers on each of its listeners, so a visitor can't choose them.
 """
 
 import hmac
@@ -17,23 +21,55 @@ def _ours(c: HTTPConnection) -> bool:
         c.headers.get("x-proxy-secret", "").encode(), config.PROXY_SECRET.encode())
 
 
+def _ip(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(text.strip("[]"))
+    except ValueError:
+        return None
+
+
+def at_home(host: str) -> bool:
+    """A bare local IP address, with or without a port."""
+    name, _, port = (host, "", "0") if host.endswith("]") or _ip(host) else host.rpartition(":")
+    ip = _ip(name)
+    return bool(ip) and not ip.is_global and port.isdecimal() and int(port) < 65536
+
+
+def _at_plain_address(c: HTTPConnection) -> bool:
+    """The address bar holds a bare local IP address, and both ends are local. Cloudflare always names the domain and the
+    visitor, so nothing from outside looks like this. A name never counts, because a web page could point one here."""
+    if "cf-connecting-ip" in c.headers or "cf-ray" in c.headers:
+        return False
+    return at_home(c.headers.get("host", "")) and at_home(c.headers.get("x-bc-address", ""))
+
+
 def route_of(c: HTTPConnection) -> str:
-    """`lab` or `tunnel`. Anything that can't prove it came through Caddy counts as the tunnel."""
-    return "lab" if _ours(c) and c.headers.get("x-bc-route") == "lab" else "tunnel"
+    """Anything that can't prove it came through Caddy counts as the tunnel, which is trusted least."""
+    door = c.headers.get("x-bc-route") if _ours(c) else None
+    if door == "lab":
+        return "lab"
+    return "lan" if door == "front" and _at_plain_address(c) else "tunnel"
+
+
+def _sender(c: HTTPConnection) -> tuple[str, str]:
+    """Who sent this, and who passed it on. Anyone on the LAN can claim to be Cloudflare, so the second is kept too."""
+    peer = (c.headers.get("x-bc-address", "") if _ours(c) else c.client.host if c.client else "")[:45]
+    if c.headers.get("x-bc-route") != "lab" and (ip := _ip(c.headers.get("cf-connecting-ip", ""))):
+        return str(ip), peer
+    return peer, ""
 
 
 def address_of(c: HTTPConnection) -> str:
-    if _ours(c) and (a := c.headers.get("x-bc-address")):
-        return a[:64]
-    return c.client.host if c.client else ""
+    """For the log and the list of browsers."""
+    who, by = _sender(c)
+    return f"{who} via {by}" if by else who
 
 
 def visitor(c: HTTPConnection) -> str:
     """Who to count tries for. One visitor usually holds a whole /64 of IPv6, so that counts as one."""
-    a = address_of(c)
-    try:
-        ip = ipaddress.ip_address(a)
-    except ValueError:
+    a = _sender(c)[0]
+    ip = _ip(a)
+    if not ip:
         return a
     if ip.version == 6 and ip.ipv4_mapped:
         return str(ip.ipv4_mapped)

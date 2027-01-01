@@ -7,6 +7,7 @@ ECDSA P-256. The HPKE info string binds it to one device, one purpose, one id an
 import base64
 import gzip
 import hashlib
+import hmac
 import os
 import zlib
 
@@ -14,6 +15,7 @@ from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, x25519
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.hpke import AEAD, KDF, KEM, Suite
 
 from . import config
@@ -108,6 +110,13 @@ def verify(public_spki: bytes, signature: bytes, text: bytes) -> None:
         key.verify(signature, text, ec.ECDSA(hashes.SHA256()))
     except InvalidSignature as e:
         raise BadEnvelope("bad signature") from e
+
+
+def answer_mac(seal_public: bytes, device: str, text: bytes) -> str:
+    """Proves to a phone that this server answered. Over plain HTTP nothing else does."""
+    shared = private_key("ingest.key").exchange(x25519.X25519PublicKey.from_public_bytes(seal_public))
+    key = HKDF(hashes.SHA256(), 32, salt=None, info=f"backchatter/1 answer {device}".encode()).derive(shared)
+    return b64(hmac.digest(key, text, "sha256"))
 
 
 def gunzip(data: bytes, limit: int = MAX_PLAIN) -> bytes:
