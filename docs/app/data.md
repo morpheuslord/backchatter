@@ -15,7 +15,7 @@ Everything sits in one encrypted database. Its password is random and locked wit
 
 ## What leaves the phone
 
-Without a [server](../server/index.md), your records stay on the phone. These features contact the internet, and only when you use them:
+Without a [server](../server/index.md), your records stay on the phone. With one, [whole packets](../server/index.md#pair-your-phone) go along too. These features contact the internet, and only when you use them:
 
 | Feature | Who sees what |
 |---|---|

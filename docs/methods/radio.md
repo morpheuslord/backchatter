@@ -27,7 +27,7 @@ Needs
 Limits
 :   Tags change their address. One that changes it between two places counts as two tags.
 :   The distance is a guess from signal strength.
-:   Sightings are kept for 1 day and never sent to the server.
+:   Sightings are kept for 1 day, on the phone and on your server.
 
 Tested
 :   <span class="is-wait">Written</span>

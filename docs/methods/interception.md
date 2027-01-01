@@ -124,7 +124,9 @@ Tested
 
 ## TLS key log
 
-!!! note "Planned, not built"
+!!! note "Only the import is built"
+
+    Backchatter can [read a key log](server.md#key-log-import) that another tool made. Getting the keys out of an app is planned.
 
 A key log holds the session secrets of TLS connections. Wireshark uses it to open a packet file. For traffic Backchatter has read itself, the [rebuilt packet file](#rebuilt-packet-file) does the job today. Android apps ignore the `SSLKEYLOGFILE` setting that works for browsers on a computer, so the keys have to come from somewhere else:
 

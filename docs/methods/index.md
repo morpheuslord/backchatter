@@ -38,7 +38,7 @@ Server methods were tested in running containers, with made-up data. None of the
 | [Decode](interception.md#decode) | What an encoded value says | <span class="is-wait">Written</span> |
 | [Forward to Burp](interception.md#forward-to-burp) | Hands one app's traffic to your own proxy | <span class="is-wait">Code tests</span> |
 | [Rebuilt packet file](interception.md#rebuilt-packet-file) | Opens decrypted requests in Wireshark | <span class="is-wait">Code tests</span> |
-| [TLS key log](interception.md#tls-key-log) | Opens the original packets in Wireshark | <span class="is-no">Planned</span> |
+| [TLS key log](interception.md#tls-key-log) | Gets the keys that open the original packets | <span class="is-no">Planned</span> |
 
 ## Certificates and app files
 
@@ -99,6 +99,9 @@ Server methods were tested in running containers, with made-up data. None of the
 | Method | Answers | Tested |
 |---|---|---|
 | [Second cleaning](server.md#second-cleaning) | Removes secrets the phone missed | <span class="is-wait">Containers</span> |
+| [Whole packets](server.md#whole-packets) | Every packet, field by field | <span class="is-wait">Containers</span> |
+| [Key log import](server.md#key-log-import) | What stored packets say, if you have the keys | <span class="is-wait">Containers</span> |
+| [Places from signal strength](server.md#places-from-signal-strength) | Where a transmitter probably stands | <span class="is-wait">Containers</span> |
 | [Recording translation](server.md#recording-translation) | What each byte of a radio frame means | <span class="is-wait">Containers</span> |
 | [Comparison](server.md#comparison) | What changed between two versions or devices | <span class="is-wait">Containers</span> |
 | [Satellite positions](server.md#satellite-positions) | Where each satellite was at a moment | <span class="is-wait">Containers</span> |

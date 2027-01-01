@@ -9,7 +9,8 @@ Backchatter's own code is under the [GNU General Public License, version 3](http
 | [Archivo](https://github.com/Omnibus-Type/Archivo) | Text, and the lettering of the banner | [OFL 1.1](https://github.com/morpheuslord/backchatter/blob/main/assets/fonts/Archivo-OFL.txt) |
 | [Iosevka](https://github.com/be5invis/Iosevka) | Code and numbers | [OFL 1.1](https://github.com/morpheuslord/backchatter/blob/main/assets/fonts/Iosevka-OFL.txt) |
 | [Lucide](https://github.com/lucide-icons/lucide) | Icons | [ISC, and MIT for icons from Feather](https://github.com/morpheuslord/backchatter/blob/main/overrides/.icons/lucide/LICENSE) |
-| [Natural Earth](https://www.naturalearthdata.com/) | Coastlines | Public domain |
+| [Natural Earth](https://www.naturalearthdata.com/) | Coastlines and borders | Public domain |
+| [GeoNames](https://www.geonames.org/) | Cities on the server's map | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [Gradle Wrapper](https://github.com/gradle/gradle) | Building the app | Apache 2.0 |
 
 ## In the app
@@ -56,4 +57,4 @@ Those compiled libraries come without source code. An [extra permission](https:/
 
 ## Fetched while you use it
 
-Street maps come from [OpenStreetMap](https://www.openstreetmap.org/copyright), under the Open Database License. Tower places come from [BeaconDB](https://beacondb.net/), and satellite orbits from [CelesTrak](https://celestrak.org/). None of this data is in the repository.
+Street maps are made from [OpenStreetMap](https://www.openstreetmap.org/copyright), under the Open Database License. The server gets them from [OpenFreeMap](https://openfreemap.org/). Tower places come from [BeaconDB](https://beacondb.net/), and satellite orbits from [CelesTrak](https://celestrak.org/). None of this data is in the repository. Released containers hold a recent copy of the orbits.

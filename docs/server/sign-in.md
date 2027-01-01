@@ -17,17 +17,18 @@ Choose how long to trust the browser: 7, 30 or 90 days. Without that, it is sign
 
 ## On your own network
 
-At the plain address, such as `http://192.168.1.5:3333`, browsers don't allow passkeys. Your paired phone signs you in alone, with the same three numbers. A recovery code works too.
+Open `https://192.168.1.5:3443`, with your machine's address. The browser [warns about the certificate](install.md#the-certificate-warning-at-home) the first time.
 
-This sign-in counts only there, and only for the same device. Setup, pairing, passkeys, new recovery codes and decrypted contents need your [domain](install.md#at-home-and-from-outside).
+Passkeys don't work at a bare address. Your paired phone signs you in alone, with the same three numbers.
 
-Nothing is encrypted at that address, so others on the network could listen.
+This sign-in counts only there. Setup, pairing, passkeys, recovery codes and the contents of decrypted requests need your [domain](install.md#at-home-and-from-outside).
 
 ## Extra steps for sensitive things
 
 | Action | Needs |
 |---|---|
 | Open decrypted contents | Your passkey again. They lock after 15 minutes |
+| Open whole packets, import a key log | Your passkey within the last 5 minutes, or the phone at home |
 | Start a cloud AI run | Your passkey within the last 5 minutes |
 | Add or remove a passkey, make new recovery codes | Your passkey within the last 5 minutes |
 
@@ -35,4 +36,4 @@ The server can't open decrypted contents by itself. Their key is locked with you
 
 ## Locked out
 
-Use a recovery code. Each works once. With `SETUP_ON_LAB_ONLY=true`, they don't work through the tunnel. Then open your domain and add a new passkey under **Access**, where you can also sign out browsers you don't know.
+Use a recovery code at your domain. Each works once. With `SETUP_ON_LAB_ONLY=true`, they don't work through the tunnel. Then add a new passkey under **Access**, where you can also sign out browsers you don't know.
