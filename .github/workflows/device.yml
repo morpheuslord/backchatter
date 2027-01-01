@@ -40,6 +40,7 @@ jobs:
       - uses: ./.github/actions/flutter
         with:
           gradle: emulator
+      - run: .github/patient.sh flutter build apk --release --target-platform android-x64 # without the release key it is signed with a debug key
       - run: .github/patient.sh flutter build apk --debug --target-platform android-x64
       - run: ../.github/patient.sh ./gradlew --console=plain -q :probe:assembleDebug
         working-directory: android
@@ -56,9 +57,13 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: |
+            adb install -g build/app/outputs/flutter-apk/app-release.apk
+            python3 -I security/device/test.py "$RUNNER_TEMP/seen" release || touch "$RUNNER_TEMP/release-failed"
+            adb uninstall app.backchatter
             adb install -g build/app/outputs/flutter-apk/app-debug.apk
             adb install -g "$(find build android -name 'probe-debug.apk' | head -1)"
             python3 -I security/device/test.py "$RUNNER_TEMP/seen" ${{ inputs.pictures && 'tour' || '' }} ${{ inputs.soak && 'soak' || '' }}
+            test ! -e "$RUNNER_TEMP/release-failed"
       - if: always() && inputs.pictures && matrix.api == 35
         run: |
           for f in "$RUNNER_TEMP"/seen/*.png; do echo "PICTURE $(basename "$f") $(base64 -w0 "$f")"; done
