@@ -94,8 +94,8 @@ def records(p: Phone) -> list[dict]:
             rec("finding", {"title": "Location sent to an ad company", "detail": "Corner Shop sends coordinates to AppsFlyer on every start.", "severity": "leak", "area": "PRIVACY", "app": "com.shop.app",
                             "target": "t.appsflyer.com", "facts": {"Seen": "14 times"}, "next": "Deny the location permission and compare."}, t - 2 * HOUR),
             rec("finding", {"title": "Cart can be changed without a token", "severity": "stop", "area": "AUTH", "app": "com.shop.app", "target": "api.shop.example", "detail": "POST /v2/cart answers 200 without the authorization header."}, t - HOUR),
-            rec("nfc.read", {"type": "NTAG215", "chip": "NTAG215", "uid": "04:a1:b2:c3:d4:e5:f6", "ndef": "0QELVQNleGFtcGxlLm9yZw==", "locked": False}, t - 5 * HOUR),
-            rec("nfc.tag", {"name": "Lab door link", "type": "link", "ndef": "0QELVQRleGFtcGxlLm9yZw==", "lock": False, "written": 1}, t - 4 * HOUR),
+            rec("nfc.read", {"type": "NTAG215", "chip": "NTAG215", "uid": "04:a1:b2:c3:d4:e5:f6", "ndef": "0QEMVQNleGFtcGxlLm9yZw==", "locked": False}, t - 5 * HOUR),
+            rec("nfc.tag", {"name": "Lab door link", "type": "link", "ndef": "0QEMVQRleGFtcGxlLm9yZw==", "lock": False, "written": 1}, t - 4 * HOUR),
             rec("event", {"title": "Interception started", "detail": "Corner Shop", "app": "com.shop.app"}, t - 52 * MIN),
             rec("tool.run", {"tool": "posture", "title": "Posture check", "detail": "2 of 14 need attention", "new": 1, "gone": 0}, t - 3 * HOUR),
             rec("board.job", {"name": "Wi-Fi survey", "title": "Survey finished", "detail": "13 channels"}, t - 6 * HOUR)]

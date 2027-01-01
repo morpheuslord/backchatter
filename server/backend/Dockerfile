@@ -20,7 +20,8 @@ RUN uv sync --locked --no-dev --no-editable
 FROM python:3.13-slim-trixie
 COPY --from=age /go/bin/age /go/bin/age-keygen /usr/local/bin/
 COPY --from=pg /out /opt/pg
-RUN for x in pg_dump pg_restore; do printf '#!/bin/sh\nLD_LIBRARY_PATH=/opt/pg/lib exec /opt/pg/bin/%s "$@"\n' $x > /usr/local/bin/$x; chmod 755 /usr/local/bin/$x; done \
+RUN python -m pip uninstall -qy pip \
+ && for x in pg_dump pg_restore; do printf '#!/bin/sh\nLD_LIBRARY_PATH=/opt/pg/lib exec /opt/pg/bin/%s "$@"\n' $x > /usr/local/bin/$x; chmod 755 /usr/local/bin/$x; done \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin backchatter \
  && install -d -o backchatter -g backchatter -m 700 /data /keys /ai-keys /backups
 COPY --from=build /app /app
