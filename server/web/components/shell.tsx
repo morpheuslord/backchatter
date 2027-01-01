@@ -3,6 +3,7 @@ import {createContext, useCallback, useContext, useEffect, useRef, useState} fro
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import Link from 'next/link';
 import {api, listen, onAsk, useData, useLive} from '@/lib/api';
+import {apps} from '@/lib/format';
 import {prove, unlockWith, why as reason} from '@/lib/passkey';
 import {attempt, Dialog, go, Icon, snack} from './ui';
 
@@ -19,13 +20,14 @@ export const useShell = () => useContext(C);
 export const useRef_ = () => useSearchParams().get('ref');
 
 export function Shell({children}) {
-  const path = usePathname().split('/')[1], router = useRouter(), devs = useData<any[]>('/devices'), finds = useData<any[]>('/findings?state=suggested');
+  const path = usePathname().split('/')[1], router = useRouter(), devs = useData<any[]>('/devices'), finds = useData<any[]>('/findings?state=suggested'), names = useData<Record<string, string>>('/apps/names');
   const [device, setD] = useState(''), [menu, setMenu] = useState(false), [asking, setAsking] = useState<{why: string; open: boolean; done: (ok: boolean) => void} | null>(null), [unlocked, setUnlocked] = useState(0);
   useEffect(() => { listen(); onAsk(why => new Promise(done => setAsking({why, open: false, done}))); try { setD(localStorage.getItem('bc-device') ?? ''); } catch {}
     api('/auth/state').then(s => s.unlocked && setUnlocked(Date.now() + 15 * 6e4)).catch(() => {}); }, []);
   useEffect(() => { if (!unlocked) return; const t = setTimeout(() => setUnlocked(0), unlocked - Date.now()); return () => clearTimeout(t); }, [unlocked]);
+  if (names.data) apps.names = names.data;
   useEffect(() => setMenu(false), [path]);
-  useLive(m => { if (['pairing', 'device'].includes(m.type)) devs.reload(); if (m.type === 'run') finds.reload(); if (m.type === 'pairing') snack('A device wants to pair. Confirm it under Devices.'); });
+  useLive(m => { if (m.type === 'records' && m.records.some((r: any) => r.kind === 'app')) names.reload(); if (['pairing', 'device'].includes(m.type)) devs.reload(); if (m.type === 'run') finds.reload(); if (m.type === 'pairing') snack('A device wants to pair. Confirm it under Devices.'); });
   const setDevice = useCallback((d: string) => { setD(d); try { localStorage.setItem('bc-device', d); } catch {} }, []);
   const list = devs.data ?? [], known = !device || list.some(d => d.id === device) ? device : '';
   const unlock = () => new Promise<boolean>(done => setAsking({why: 'Decrypted contents open for 15 minutes, then lock again.', open: true, done: ok => { if (ok) setUnlocked(Date.now() + 15 * 6e4); done(ok); }}));

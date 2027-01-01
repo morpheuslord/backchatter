@@ -149,6 +149,8 @@ async def job(name: str, fn) -> None:
         note, ok = await fn(), True
     except Exception as e:  # noqa: BLE001
         log.warning("%s: %s", name, e)
+        if isinstance(e, httpx.TransportError | httpx.ProxyError):
+            e = RuntimeError("the address could not be reached")
         note, ok = (str(e) if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}")[:300], False
     await db.run("INSERT INTO jobs VALUES (%s,now(),%s,%s) ON CONFLICT (name) DO UPDATE SET last=now(), ok=excluded.ok, note=excluded.note", name, ok, note)
 

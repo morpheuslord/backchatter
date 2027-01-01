@@ -62,7 +62,7 @@ def data(owner, phone):
          "nfc": rec("nfc.read", {"type": "NTAG215", "uid": "04a1", "ndef": "0QEIVQRlLmNvbS9h"}, t),
          "finding": rec("finding", {"title": "Sends the ad id", "severity": "leak", "area": "PRIVACY", "app": "com.shop"}, t)}
     bits = "101100111000111100001010"
-    for name, form, blob, link in (("wifi_pcap", "pcap", pcap(105, [BEACON]), None), ("ook", "cu8", ook(bits), None), ("tag", "ndef", bytes.fromhex("d101085504652e636f6d2f61"), None)):
+    for name, form, blob in (("wifi_pcap", "pcap", pcap(105, [BEACON])), ("ook", "cu8", ook(bits)), ("tag", "ndef", bytes.fromhex("d101085504652e636f6d2f61"))):
         sha = phone.upload(blob)
         d[name] = rec("capture", {"name": name, "format": form, "rate": 250_000, "source": "board"}, t, files=[f"sha256:{sha}"])
         d[name]["sha"] = sha
@@ -230,7 +230,7 @@ def test_cleaning_keeps_evidence(owner, phone, data, env):
     s = owner.get("/api/satellites").json()
     g = s["satellites"][0]
     assert g["prn"] == 13 and 19_000 < g["km"] < 21_500 and abs(g["lat"]) < 57 and "el" in g and len(g["path"]) == 25
-    assert owner.get(f"/api/satellites/passes?norad=24876&lat=52.5&lon=13.4").json()
+    assert owner.get("/api/satellites/passes?norad=24876&lat=52.5&lon=13.4").json()
 
 
 def test_cleaning_trial(owner):
@@ -289,3 +289,28 @@ def test_hostile_text_is_cleaned_quickly():
     Cleaner({}).text("password" * 32_000)
     Cleaner({}).text("token_" * 40_000)
     assert time.monotonic() - t < 2
+
+
+def test_cloudflare_access_is_checked(monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from fastapi import HTTPException
+
+    from backchatter import auth, config
+
+    ours, other = (rsa.generate_private_key(65537, 2048) for _ in range(2))
+    monkeypatch.setattr(config, "CF_TEAM", "lab")
+    monkeypatch.setattr(config, "CF_AUD", "this-app")
+    monkeypatch.setattr(auth, "_jwks", SimpleNamespace(get_signing_key_from_jwt=lambda _: SimpleNamespace(key=ours.public_key())))
+
+    def enter(key=ours, **claims):
+        token = jwt.encode({"aud": "this-app", "iss": "https://lab.cloudflareaccess.com", "exp": time.time() + 60} | claims, key, "RS256")
+        auth.through_tunnel(SimpleNamespace(headers={"cf-access-jwt-assertion": token}))
+
+    enter()
+    for bad in ({"key": other}, {"aud": "another-app"}, {"iss": "https://evil.cloudflareaccess.com"}, {"exp": time.time() - 60}):
+        with pytest.raises(HTTPException):
+            enter(**bad)

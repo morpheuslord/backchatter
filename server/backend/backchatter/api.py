@@ -270,6 +270,11 @@ async def apps(device: str | None = None, b=In):
             ORDER BY findings DESC, connections DESC""", *a * 3)
 
 
+@app.get("/api/apps/names")
+async def app_names(b=In):
+    return {r["app"]: r["name"] for r in await db.rows("SELECT DISTINCT ON (app) app, body->>'name' AS name FROM records WHERE kind='app' AND body->>'name' IS NOT NULL ORDER BY app, at DESC")}
+
+
 @app.get("/api/apps/{pkg}")
 async def one_app(pkg: str, device: str | None = None, b=In):
     d, a = ("AND device=%s", [device]) if device else ("", [])
@@ -581,7 +586,7 @@ async def compare(by: Literal["device", "version"], left: str, right: str, app: 
     info = {}
     if by == "version":
         for side, v in (("left", left), ("right", right)):
-            x = await db.row("SELECT body FROM records WHERE kind IN ('app','app.change') AND app=%s AND body->>'version'=%s ORDER BY at DESC LIMIT 1", app, v)
+            x = await db.row("SELECT body FROM records WHERE kind IN ('app','app.change') AND app=%s AND body->>'version'=%s ORDER BY kind, at DESC LIMIT 1", app, v)
             info[side] = x["body"] if x else None
     return {"rows": sorted(table.values(), key=lambda r: (("left" in r) == ("right" in r), r["host"])), "info": info}
 
