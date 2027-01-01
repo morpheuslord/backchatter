@@ -11,8 +11,9 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
@@ -39,6 +40,16 @@ app.include_router(auth.router)
 app.include_router(ai_api.router, dependencies=[Depends(signed_in)])
 app.include_router(radio.router, dependencies=[Depends(signed_in)])
 app.middleware("http")(auth.keep_cookie)
+
+
+@app.exception_handler(psycopg.DataError)
+async def unfit(request: Request, e: psycopg.DataError):
+    """A text with a NUL never reaches the database. Everything that the database itself refuses is our mistake, and stays one."""
+    if e.sqlstate:
+        raise e
+    return JSONResponse({"detail": "This holds a character that can't be stored"}, 400)
+
+
 app.include_router(sky.router, dependencies=[Depends(signed_in)])
 app.include_router(sites.router, dependencies=[Depends(signed_in)])
 app.include_router(street.router, dependencies=[Depends(signed_in)])

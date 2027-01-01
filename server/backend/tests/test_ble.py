@@ -139,6 +139,12 @@ def test_gone_after_a_day(owner, phone):
     owner.put("/api/cleaning", json={"keep": {}})
 
 
+def test_the_apps_word_for_a_payment_card(owner, phone):
+    r = rec("nfc.read", {"kind": "Payment card", "uid": "04FF", "fields": {"Number": "4111"}})
+    assert phone.send([r]).json()["stored"] == 1
+    assert owner.get(f"/api/records/{r['id']}").json()["body"] == {"type": "Payment card"}
+
+
 def test_backups_leave_it_out(owner, phone, monkeypatch, tmp_path):
     """The arguments the real backup uses. With a pg_dump as new as the server, also a real dump."""
     from backchatter import worker

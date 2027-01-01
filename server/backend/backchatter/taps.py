@@ -14,6 +14,8 @@ BANK = re.compile(r"payment|(bank|credit|debit)[\s_-]?card|\bemv\b", re.I)
 def check(body: dict) -> bool:
     """Look at a read's new parts. True for a bank card, which keeps nothing but its type."""
     kind = str(body.get("type") or "")
+    if not BANK.search(kind) and BANK.search(str(body.get("kind") or "")):
+        kind = str(body["kind"])  # the app's own word for it
     if BANK.search(kind) or BANK.search(str(body.get("chip") or "")):
         kind = re.sub(r"\d[\d -]{3,}", "", kind)[:60].strip()  # in case the number came along
         body.clear()
