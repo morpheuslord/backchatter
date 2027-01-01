@@ -85,7 +85,7 @@ class EnvelopeTest {
         override fun setSoTimeout(t: Int) = Unit
         override fun close() = Unit
     }
-    private fun call(answer: String) = Peer.call(Address.of("https://a.b")!!, { Fixed(answer) }, "GET", "/x", emptyList(), null, 100)
+    private fun call(answer: String) = Peer.call(Address.of("https://a.b")!!, { _, _ -> Fixed(answer) }, "GET", "/x", emptyList(), null, 100)
 
     @Test fun `reads a proper answer and refuses the rest`() {
         assertArrayEquals("hello".toByteArray(), call("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"))

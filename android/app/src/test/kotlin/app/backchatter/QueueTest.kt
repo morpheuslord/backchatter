@@ -160,7 +160,7 @@ class QueueTest {
     @Test fun `a real server takes it all`() {
         val url = System.getenv("BC_SERVER"); assumeTrue(url != null)
         val f = java.io.File(System.getenv("BC_CODE")); val o = JSONObject(f.readText())
-        val at = Address.of(url, plain = true)!!; val dial = { a: Address -> Socket(a.host, a.port) }
+        val at = Address.of(url, plain = true)!!; val dial = { a: Address, _: Int -> Socket(a.host, a.port) }
         val sign = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val secret = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
         val ask = JSONObject().put("code", o.getString("code")).put("sign_key", Envelope.b64(sign.public.encoded)).put("seal_key", Envelope.b64(Envelope.public(secret))).put("name", "Kotlin").put("kind", "phone").put("approves", true)
