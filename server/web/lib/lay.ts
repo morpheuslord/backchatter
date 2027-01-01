@@ -2,7 +2,7 @@
 const M = 111320;
 /** What the server says about where something stands. `placed` is false while only the spot it was heard from is known, `moves` is how
  *  far apart the spots are that can't both be right, `off` the circle it should lie in. All in metres. */
-export type Place = {lat?: number; lon?: number; off?: number; places: number; phones: number; placed: boolean; rounded: boolean; moves?: number};
+export type Place = {lat?: number; lon?: number; off?: number; places: number; phones: number; placed: boolean; rounded: boolean; moves?: number; why?: 'line' | 'agree'};
 type In = {id: string; place?: Place | null; near: number};
 /** Something placed stands where the server guesses. Of anything else only its distance is known, so it goes that far from the spot, each
  *  in another direction. `near` is that distance in metres. */
@@ -31,5 +31,7 @@ export function basis(w?: Place | null, near?: number) {
   if (w.moves) return `${from}, ${far(w.moves)} apart. It moves, so it is shown where it was last heard`;
   if (w.lat == null) return `${from}. A position needs 4 spots, at least 300 m apart`;
   if (w.rounded) return `${from}, within about ${far(w.off!)}, because the phone rounded the places`;
+  if (w.why === 'line') return `${from}, all along one line, so it could be on either side of it. Walk around a corner to find out. About ${far(near ?? w.off!)} from the strongest spot`;
+  if (w.why === 'agree') return `${from}, but the signals don’t fit one place. About ${far(near ?? w.off!)} from the strongest spot`;
   return w.placed ? `${from}, within about ${far(w.off!)}` : `${from}, about ${far(near ?? w.off!)} away, direction not known`;
 }
