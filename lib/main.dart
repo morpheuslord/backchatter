@@ -61,7 +61,7 @@ class Running extends StatelessWidget {
       child: Column(children: [
         if (on) Material(color: r != null ? t.read : t.ink, child: Padding(padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top), child: Column(children: [
           if (r != null) row(LucideIcons.lockOpen, t.read, t.bg, 'Decrypting ${p.name(r.pkg)}', const DecryptPage(), (now) => clock(r.until - now), part: (now) => (r.until - now) / 900000),
-          if (c != null) row(LucideIcons.circleDot, t.ink, t.dark ? t.stop : Tones.night.stop, 'Recording ${c.name}', const RecordingPage(), (now) => clock(now - c.start)),
+          if (c != null) row(LucideIcons.circleDot, t.ink, t.dark ? Tones.day.wait : Tones.night.wait, 'Recording ${c.name}', const RecordingPage(), (now) => clock(now - c.start)),
         ]))),
         Expanded(key: const ValueKey('pages'), child: MediaQuery.removePadding(context: context, removeTop: on, child: child)),
       ]),
