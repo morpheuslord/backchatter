@@ -380,7 +380,11 @@ class _PlacesMapState extends State<PlacesMap> {
   }
   @override
   void dispose() { Phone.it.about('runs').removeListener(load); Phone.it.removeListener(ask); super.dispose(); }
-  Future<void> load() async { final l = await Ground.load(widget.kind); if (mounted) { setState(() => g = l); ask(); } }
+  /// While a scan goes on, new places join the map every 15 seconds.
+  @override
+  void didUpdateWidget(PlacesMap o) { super.didUpdateWidget(o); if (!identical(o.now, widget.now) && DateTime.now().difference(read).inSeconds >= 15) load(); }
+  DateTime read = DateTime.now();
+  Future<void> load() async { read = DateTime.now(); final l = await Ground.load(widget.kind); if (mounted) { setState(() => g = l); ask(); } }
 
   /// Looks up the towers heard right now, one after another. The others wait until the owner taps them.
   Future<void> ask() async {
