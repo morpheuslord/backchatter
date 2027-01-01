@@ -120,7 +120,7 @@ object Link {
 
     private fun pair(c: Context, text: String) {
         if (stage(c) !in setOf(NONE, COMPARE)) throw Cant("This phone is already paired. Disconnect that server first.")
-        val o = try { JSONObject(text.trim().take(2000)) } catch (_: JSONException) { throw Cant("That isn’t a Backchatter pairing code") }
+        val o = pairing(text) ?: throw Cant("That isn’t a Backchatter pairing code")
         if (o.optInt("backchatter") != 1) throw Cant(if (o.has("backchatter")) "Your server speaks a newer version than this app. Update the app." else "That isn’t a Backchatter pairing code")
         val at = Address.of(o.optString("url")) ?: throw Cant("The server’s address has to start with https://")
         val code = o.optString("code")

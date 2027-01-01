@@ -26,6 +26,17 @@ class Address private constructor(val url: String, val host: String, val port: I
     }
 }
 
+/** The pairing code as JSON. Takes what the QR code holds, or the address, code and key as the server's page shows them. */
+fun pairing(text: String): org.json.JSONObject? {
+    val t = text.trim().take(2000)
+    runCatching { return org.json.JSONObject(t) }
+    val url = Regex("https?://[^\\s,]+").find(t) ?: return null
+    val words = Regex("[A-Za-z0-9_-]{16,}").findAll(t.removeRange(url.range)).map { it.value }.toList()
+    val key = words.singleOrNull { it.length == 43 } ?: return null
+    val code = words.singleOrNull { it.length == 22 } ?: return null
+    return org.json.JSONObject().put("backchatter", 1).put("url", url.value).put("key", key).put("code", code)
+}
+
 /** The server answered, and it wasn't yes. */
 class Turned(val status: Int, val why: String) : IOException("$status $why")
 
