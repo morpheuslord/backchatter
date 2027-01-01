@@ -16,10 +16,10 @@ const _kinds = <String, (IconData, String, String)>{
   'sat': (LucideIcons.satellite, 'Satellites', 'Which satellites were heard, how well, and where you were'),
   'wifi': (LucideIcons.wifi, 'Wi-Fi networks', 'Name, channel, security and place'),
   'nfc': (LucideIcons.nfc, 'NFC tags', 'Tags you read, and tags you made'),
-  'ble': (LucideIcons.bluetooth, 'Bluetooth devices', 'Devices noticed near you, kept one day. Goes only when your server takes it.'),
+  'ble': (LucideIcons.bluetooth, 'Bluetooth devices', 'Devices noticed near you. Sent when your server takes them, and kept there one day.'),
   'board': (LucideIcons.circuitBoard, 'Board jobs', 'What the aux board was asked to do, and what came back'),
   'radio': (LucideIcons.audioWaveform, 'Radio recordings', 'The files the aux board recorded, as Wireshark reads them'),
-  'packets': (LucideIcons.package, 'Packet files', 'Every packet of a capture, as it is. Off unless you need it.'),
+  'packets': (LucideIcons.package, 'Capture packet files', 'The whole capture saved as one file your server can read, as it is. Live packets already go on their own.'),
   'runs': (LucideIcons.listChecks, 'Tool results', 'Every run, with what it found'),
   'alerts': (LucideIcons.bell, 'Warnings', 'With the app they’re about'),
 };
@@ -207,14 +207,15 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
 
   List<Widget> _gets(Tones t) {
     final on = Map<String, dynamic>.from(s!['kinds'] as Map), o = Map<String, dynamic>.from(s!['options'] as Map), n = Map<String, dynamic>.from(s!['waiting'] as Map);
+    final takes = (s!['takes'] as List?)?.cast<String>() ?? const [];
     return [
       for (final e in _kinds.entries) Line(icon: e.value.$1, title: e.value.$2, sub: (n[e.key] ?? 0) > 0 ? '${many(n[e.key] as int, 'entry', 'entries')} waiting' : e.value.$3, lines: 2, end: Toggle(on[e.key] == true, (v) => kind(e.key, v), name: e.value.$2)),
       const Head('Changed before it leaves'),
       Line(icon: LucideIcons.atSign, title: 'Email addresses and phone numbers', sub: 'In decrypted traffic, replaced with a label, so you can still count them', lines: 2, end: Toggle(o['mask'] == true, (v) => option('mask', v), name: 'Replace email addresses and phone numbers')),
       Line(icon: LucideIcons.mapPin, title: 'Exact places', sub: o['round'] == true ? 'Rounded to about 1 km' : 'Sent as they are. Turn on to round them to about 1 km.', lines: 2, end: Toggle(o['round'] == true, (v) => option('round', v), name: 'Round places')),
       const Head('Never sent'),
-      Line(icon: LucideIcons.keyRound, title: 'Passwords and session tokens', sub: on['packets'] == true ? 'Except in packet files, which go as they are' : null, lines: 2),
-      const Line(icon: LucideIcons.landmark, title: 'Contents of bank, payment and health apps', sub: 'Only the fact that they connected', lines: 2, rule: false),
+      Line(icon: LucideIcons.keyRound, title: 'Passwords and session tokens', sub: takes.contains('packets') ? 'Except inside the whole packets, which your server gets as they are, so anything unencrypted stays readable' : null, lines: 3),
+      const Line(icon: LucideIcons.landmark, title: 'Contents of bank, payment and health apps', sub: 'Only the fact that they connected. Their packets go encrypted, never the contents.', lines: 2, rule: false),
     ];
   }
 
@@ -247,6 +248,7 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
       ],
       if (takes.contains('packets') || packetBytes > 0) ...[
         const Head('Network packets'),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('Every packet of your phone’s traffic goes to your server in real time, encrypted or not, so anything unencrypted inside stays readable there. They’re kept on this phone only while the server can’t be reached.', style: sans(13, c: t.dim))),
         Line(icon: LucideIcons.package, title: 'Kept here while the server is off', sub: packetBytes > 0 ? '${size(packetBytes)} waiting, up to ${size(packetLimit)}' : 'Up to ${size(packetLimit)}, then the oldest go first', lines: 2, onTap: () => packetSize(packetLimit)),
       ],
       const Head('When to send'),

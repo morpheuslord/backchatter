@@ -153,6 +153,30 @@ class QueueTest {
         val l = next(); assertTrue(l.single().lines.isEmpty()); q.gone(l); assertEquals(0, q.count())
     }
 
+    @Test fun `a flow carries the wifi link it ran over, as the wifi_link uuid`() {
+        q.enable("net")
+        val link = WifiLink.idFor(5)
+        java.util.UUID.fromString(link) // the link id the server gets is a real UUID, like the wifi.link record's own id
+        db.put("flow", "id" to 1, "at" to t0 + 1, "ended" to t0 + 9, "pkg" to "com.example.a", "proto" to 6, "ip" to "192.0.2.1", "port" to 443, "host" to "h", "up" to 1, "down" to 2, "failed" to 0, "blocked" to 0, "link" to link)
+        flow(2, t0 + 9) // opened before tracking caught a link, so it sends none
+        val byLink = recs().partition { it.getJSONObject("body").has("link") }
+        assertEquals("one flow sends a link, one none", 1 to 1, byLink.first.size to byLink.second.size)
+        assertEquals(link, byLink.first.single().getJSONObject("body").getString("link"))
+    }
+
+    @Test fun `a tower carries its timing advance and the open map's position`() {
+        db.put("seen", "kind" to "cell", "key" to "404-45-7-42", "last" to t0, "data" to "{\"gen\":\"4G\",\"mcc\":\"404\",\"mnc\":\"45\",\"area\":7,\"cell\":42,\"operator\":\"Op\",\"ta\":11}")
+        db.put("place", "kind" to "cell", "key" to "404-45-7-42", "at" to t0 / 600_000 * 600_000, "lat" to 12.9, "lon" to 77.5, "level" to -85)
+        db.put("seen", "kind" to "mast", "key" to "404-45-7-42", "first" to t0, "last" to t0, "n" to 1, "lat" to 12.91, "lon" to 77.51, "data" to "{\"radius\":1200.0}")
+        q.enable("cell")
+        val tower = recs().first { it.getString("kind") == "tower.seen" }.getJSONObject("body")
+        assertEquals("timing advance, for the distance ring", 11, tower.getInt("ta"))
+        assertEquals(12.91, tower.getDouble("cell_lat"), 0.0)
+        assertEquals(77.51, tower.getDouble("cell_lon"), 0.0)
+        assertEquals(1200.0, tower.getDouble("cell_m"), 0.0)
+        assertEquals("BeaconDB", tower.getString("cell_from"))
+    }
+
     /**
      * Against a real server: BC_SERVER is its address and BC_CODE a file with the pairing code from the screen. It pairs,
      * writes the digits next to that file, and goes on once a file "<code>.ok" says the owner confirmed.

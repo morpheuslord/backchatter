@@ -22,8 +22,9 @@ import kotlin.concurrent.thread
  * Backchatter's own talk to its server is never captured: the VPN already leaves this app out, and [mine] guards it
  * again by uid and by the server's address.
  *
- * [base] is the VPN start time in microseconds, so a flow's uuid here, `base + flow id`, is the same id the flow has
- * in the store and the screens can line packets up with the connection they belong to.
+ * [base] is the VPN start time in microseconds. The flow's store id is `base + flow id`, and a packet carries the
+ * SAME server-side uuid the connection is sent under — `Envelope.uuid(flow start, salt, "flow:<store id>")`, exactly as
+ * [Queue] builds it from the store row — so the server can line packets up with the connection they belong to.
  */
 class Grabber(
     private val run: String,
@@ -31,6 +32,7 @@ class Grabber(
     private val packets: Packets,
     private val ownUid: Int,
     private val serverHost: String?,
+    private val salt: String,
     private val flowOf: (Int, InetSocketAddress, InetSocketAddress) -> Forwarder.Tapped?,
     private val ownerOf: (Int) -> String,
 ) {
@@ -80,7 +82,8 @@ class Grabber(
         val there = if (sent) InetSocketAddress(dst, dp) else InetSocketAddress(src, sp)
         val f = flowOf(proto, here, there) ?: return null
         if (mine(f.uid, ownUid, there.address, server)) return null
-        return Made(f.id.toInt(), (base + f.id).toString(), f.uid, f.host, length, there.address, sent)
+        // The id the connection is sent under, so packets and their flow record share one id on the server.
+        return Made(f.id.toInt(), Envelope.uuid(f.start, salt, "flow:${base + f.id}"), f.uid, f.host, length, there.address, sent)
     }
 
     private fun drain() {

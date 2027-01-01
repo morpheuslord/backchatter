@@ -20,8 +20,8 @@ import org.json.JSONObject
  * [sealed] is standard-base64 contents sealed to the contents key, or null.
  */
 object Emit {
-    /** Groups the server must advertise before anything is sent. */
-    private val GATED = setOf("ble")
+    /** Groups the server must advertise before anything is sent, by the name it lists in `takes`. */
+    private val GATED = mapOf("ble" to "ble", "wifi" to "wifi.link")
 
     /** Returns whether the record was taken for sending. False means the switch is off or the server doesn't take it. */
     fun record(
@@ -29,7 +29,7 @@ object Emit {
         place: Map<String, Any?>? = null, labels: List<String>? = null, rev: Long? = null, sealed: String? = null,
     ): Boolean {
         if (!Link.sends(c, group)) return false
-        if (group in GATED && !Link.takes(c, group)) return false
+        GATED[group]?.let { if (!Link.takes(c, it)) return false }
         val line = JSONObject().put("id", id).put("kind", kind).put("v", 1).put("at", at)
         rev?.let { line.put("rev", it) }
         spot(place, Link.option(c, "round"))?.let { line.put("place", it) }

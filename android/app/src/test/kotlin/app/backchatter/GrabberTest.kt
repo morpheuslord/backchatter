@@ -18,9 +18,12 @@ class GrabberTest {
     }
     private val phone = InetAddress.getByName("10.0.0.5")
     private val serverIp = InetAddress.getByName("1.2.3.4")
+    private val base = 1_700_000_000_000_000L
+    private val salt = "salt-x"
+    private val start = 1_700_000_000_456L
 
     private fun grabber(ownUid: Int = 10000, flow: Forwarder.Tapped?) = Grabber(
-        "run-1", 1_700_000_000_000_000L, Packets(noDb), ownUid, null,
+        "run-1", base, Packets(noDb), ownUid, null, salt,
         { _, _, _ -> flow }, { uid -> "app.$uid" },
     )
 
@@ -41,10 +44,11 @@ class GrabberTest {
     }
 
     @Test fun `a captured packet maps to the right Grab fields`() {
-        val g = grabber(flow = Forwarder.Tapped(123, 10234, "x.example"))
+        val g = grabber(flow = Forwarder.Tapped(123, 10234, "x.example", start))
         val m = g.read(v4tcp(), 40, sent = true)!!
         assertEquals("flow number is the forwarder's id", 123, m.n)
-        assertEquals("flow uuid is the store's flow id", (1_700_000_000_000_000L + 123).toString(), m.id)
+        // The packet's flow id is the very id the connection is sent under, so the server can match the two.
+        assertEquals("flow uuid equals the connection's sent id", Envelope.uuid(start, salt, "flow:${base + 123}"), m.id)
         assertEquals(10234, m.uid)
         assertEquals("x.example", m.host)
         assertEquals("real length", 40, m.len)
@@ -53,15 +57,15 @@ class GrabberTest {
     }
 
     @Test fun `a packet of Backchatter's own connection is not read`() {
-        val g = grabber(ownUid = 10234, flow = Forwarder.Tapped(1, 10234, null))
+        val g = grabber(ownUid = 10234, flow = Forwarder.Tapped(1, 10234, null, start))
         assertNull(g.read(v4tcp(), 40, sent = true))
     }
 
     @Test fun `a packet with no open flow, or not TCP or UDP, is not read`() {
         assertNull("no flow", grabber(flow = null).read(v4tcp(), 40, true))
         val icmp = v4tcp().also { it[9] = 1 }
-        assertNull("not TCP or UDP", grabber(flow = Forwarder.Tapped(1, 10234, null)).read(icmp, 40, true))
-        assertNull("too short", grabber(flow = Forwarder.Tapped(1, 10234, null)).read(ByteArray(8), 8, true))
+        assertNull("not TCP or UDP", grabber(flow = Forwarder.Tapped(1, 10234, null, start)).read(icmp, 40, true))
+        assertNull("too short", grabber(flow = Forwarder.Tapped(1, 10234, null, start)).read(ByteArray(8), 8, true))
     }
 
     @Test fun `direction is read back from a stored packet's own bytes`() {
