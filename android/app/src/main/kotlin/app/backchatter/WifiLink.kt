@@ -28,19 +28,32 @@ object WifiLink {
     /** Whether the row changed enough to send again with a higher rev: first time, it ended, or a new sample arrived. */
     fun bump(old: Snap?, new: Snap): Boolean = old == null || new.left != old.left || new.why != old.why || new.samples != old.samples
 
-    /** The UUID a row has on the server, the same every time so a higher rev replaces the earlier record. */
-    fun idFor(row: Long): String = java.util.UUID.nameUUIDFromBytes("wifi.link:$row".toByteArray()).toString()
+    /**
+     * The UUID a row has on the server: the same every time so a higher rev replaces the earlier record, yet unique per
+     * device because the pairing [salt] is folded in the way [Envelope.uuid] does. Without the salt, row 1 would be the
+     * same UUID on every phone and after every reinstall, and the server would drop the second as a duplicate.
+     */
+    fun idFor(at: Long, row: Long, salt: String): String = Envelope.uuid(at, salt, "wifi.link:$row")
 
     @Volatile private var tracking = false
+    @Volatile private var answered = false
     @Volatile private var linkId: String? = null
+    @Volatile private var salt: String = ""
+
+    /** Pure so it can be tested: null until a callback has answered, else the spell's UUID or "mobile". */
+    internal fun link(tracking: Boolean, answered: Boolean, linkId: String?): String? =
+        if (!tracking || !answered) null else linkId ?: "mobile"
+
     /**
-     * The link id a connection runs over: the current spell's UUID, "mobile" when not on Wi-Fi, or null before tracking
-     * has started (so the flow sends no link at all). The same id goes in the wifi.link record and in the flow's `link`.
+     * The link id a connection runs over: the current spell's UUID, "mobile" when not on Wi-Fi, or null before the first
+     * network callback has answered (so a connection opened in that window is not wrongly marked "mobile" on Wi-Fi). The
+     * same id goes in the wifi.link record and in the flow's `link`.
      */
-    fun current(): String? = if (!tracking) null else linkId ?: "mobile"
+    fun current(): String? = link(tracking, answered, linkId)
 
     private var cm: ConnectivityManager? = null
     private var cb: ConnectivityManager.NetworkCallback? = null
+    private var defaultCb: ConnectivityManager.NetworkCallback? = null
     private val pool = Executors.newSingleThreadScheduledExecutor { Thread(it, "wifi-link").apply { isDaemon = true } }
 
     private class Live(val row: Long, val bssid: String?, var rev: Long, val joined: Long, var left: Long, var why: String?, val signal: ArrayList<List<Long>>, var snap: Snap)
@@ -52,19 +65,29 @@ object WifiLink {
         val ctx = c.applicationContext
         val m = ctx.getSystemService(ConnectivityManager::class.java) ?: return
         cm = m
+        salt = Link.prefs(ctx).getString("salt", "") ?: ""
         val callback = object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
-            override fun onCapabilitiesChanged(n: Network, k: NetworkCapabilities) { (k.transportInfo as? WifiInfo)?.let { runCatching { onWifi(ctx, store, it) } } }
-            override fun onLost(n: Network) { runCatching { close(ctx, store, "lost") } }
+            override fun onCapabilitiesChanged(n: Network, k: NetworkCapabilities) { answered = true; (k.transportInfo as? WifiInfo)?.let { runCatching { onWifi(ctx, store, it) } } }
+            override fun onLost(n: Network) { answered = true; runCatching { close(ctx, store, "lost") } }
         }
         cb = callback
         runCatching { m.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback) }
+        // The Wi-Fi callback above is silent on a phone that is on mobile data, so the default-network callback is what
+        // tells us "we have looked" there: until one of them answers, current() stays null rather than guessing "mobile".
+        val dflt = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) { answered = true }
+            override fun onLost(n: Network) { answered = true }
+        }
+        defaultCb = dflt
+        runCatching { m.registerDefaultNetworkCallback(dflt) }
         pool.scheduleWithFixedDelay({ runCatching { sample(ctx, store) } }, 10, 10, TimeUnit.SECONDS)
         tracking = true
     }
 
     fun stop(): Unit = synchronized(this) {
         cb?.let { c -> runCatching { cm?.unregisterNetworkCallback(c) } }
-        cb = null; live = null; linkId = null; tracking = false
+        defaultCb?.let { c -> runCatching { cm?.unregisterNetworkCallback(c) } }
+        cb = null; defaultCb = null; live = null; linkId = null; tracking = false; answered = false
     }
 
     /** A fresh WifiInfo. When the bssid changed, the old spell ends and a new row opens. */
@@ -85,7 +108,7 @@ object WifiLink {
             "place" to place?.let { org.json.JSONObject(mapOf("lat" to it.latitude, "lon" to it.longitude)).toString() },
         )
         val l = Live(row, bssid, 0, now, 0, null, sig, Snap(-1, "", -1))
-        live = l; linkId = idFor(row)
+        live = l; linkId = idFor(now, row, salt)
         emit(c, store, l)
     }
 
@@ -136,7 +159,7 @@ object WifiLink {
             "signal" to runCatching { JSONArray(row["signal"] as? String ?: "[]") }.getOrNull(),
         )
         val p = (row["place"] as? String)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }?.let { mapOf("lat" to it.optDouble("lat"), "lon" to it.optDouble("lon")) }
-        Emit.record(c, store, "wifi", "wifi.link", idFor(l.row), l.joined, body, place = p, rev = l.rev)
+        Emit.record(c, store, "wifi", "wifi.link", idFor(l.joined, l.row, salt), l.joined, body, place = p, rev = l.rev)
     }
 
     private fun channel(mhz: Int) = when (mhz) { 2484 -> 14; in 2400..2500 -> (mhz - 2407) / 5; in 4900..5895 -> (mhz - 5000) / 5; in 5925..7125 -> (mhz - 5950) / 5; else -> 0 }

@@ -254,6 +254,14 @@ object Radio {
         "place" to place?.let { mapOf("lat" to it.latitude, "lon" to it.longitude, "accuracy" to it.accuracy.toDouble()) }, "at" to at,
     )
 
+    /**
+     * The server id of one BLE reading: its own record, not a running one. Salted per device (the pairing salt), and
+     * unique per reading through the time and the fingerprint of what the advertisement carried, so two sightings of one
+     * device differ and two phones never collide. The server groups the readings by their `address`. No `rev`.
+     */
+    internal fun bleId(at: Long, salt: String, address: String, fingerprint: String) =
+        Envelope.uuid(at, salt, "ble:$address$fingerprint")
+
     /** Writes a ble_seen row and sends the record, both kept one day. [c] null skips sending (tests). */
     private fun record(c: Context?, store: Store, h: Heard, at: Long, place: Location?) {
         val b = body(h, at, place)
@@ -263,8 +271,9 @@ object Radio {
             "fields" to h.fields, "unknown" to h.unknown, "place" to place?.let { org.json.JSONObject(mapOf("lat" to it.latitude, "lon" to it.longitude, "accuracy" to it.accuracy.toDouble())).toString() }, "at" to at,
         )
         if (c != null) runCatching {
-            val id = java.util.UUID.nameUUIDFromBytes("ble:${h.key}:${h.fp()}".toByteArray()).toString()
-            Emit.record(c, store, "ble", "ble.seen", id, at, b, place = place?.let { mapOf("lat" to it.latitude, "lon" to it.longitude) }, rev = at)
+            // No rev: the server accepts rev only up to 2^31, and epoch ms is larger. Each reading is its own record.
+            val salt = Link.prefs(c).getString("salt", "") ?: ""
+            Emit.record(c, store, "ble", "ble.seen", bleId(at, salt, h.key, h.fp()), at, b, place = place?.let { mapOf("lat" to it.latitude, "lon" to it.longitude) })
         }
     }
 
