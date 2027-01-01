@@ -133,17 +133,19 @@ class InterceptionCard extends StatelessWidget {
 
 Future<void> stopReading() async { await Phone.it.order('UNREAD'); await Future.delayed(const Duration(milliseconds: 400)); await Phone.it.glance(); }
 
-/// Asks for the one app to read. True when there is one now.
-Future<bool> pickTarget(BuildContext context) async {
+/// Asks for the one app to read, or for all apps. True when the pick changed.
+/// [all] offers an “All apps” choice that clears the target so the lists show everything.
+Future<bool> pickTarget(BuildContext context, {bool all = false}) async {
   if (Phone.it.reading != null) { context.say('Stop this session before changing the app'); return false; }
-  final p = await Navigator.of(context).push<Object?>(MaterialPageRoute(builder: (_) => const TargetsPage()));
+  final p = await Navigator.of(context).push<Object?>(MaterialPageRoute(builder: (_) => TargetsPage(all: all)));
   if (p is! String) return false;
-  Phone.it.set('target', p);
+  Phone.it.set('target', p.isEmpty ? null : p);
   return true;
 }
 
 class TargetsPage extends StatefulWidget {
-  const TargetsPage({super.key});
+  const TargetsPage({super.key, this.all = false});
+  final bool all;
   @override
   State<TargetsPage> createState() => _TargetsPageState();
 }
@@ -163,6 +165,10 @@ class _TargetsPageState extends State<TargetsPage> {
     final yes = of('yes'), no = of('no'), never = of('never');
     return Page(title: 'Pick a target', children: [
       Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: Field(hint: 'App or package', icon: LucideIcons.search, onChanged: (v) => setState(() => find = v.trim().toLowerCase()))),
+      if (widget.all && find.isEmpty) Line(
+        lead: Icon(LucideIcons.layoutGrid, size: 22, color: t.ink), title: 'All apps', sub: 'Show every app’s connections',
+        onTap: () => Navigator.pop(context, ''), end: Phone.it.prefs['target'] == null ? const Icon(LucideIcons.check, size: 18) : const SizedBox(),
+      ),
       if (yes.isNotEmpty) const Head('Can be read', top: 14),
       for (final r in yes) Line(lead: AppIcon(r['pkg'] as String), title: r['label'] as String, sub: r['why'] as String, onTap: () => Navigator.pop(context, r['pkg']), end: Phone.it.prefs['target'] == r['pkg'] ? const Icon(LucideIcons.check, size: 18) : Icon(LucideIcons.lockOpen, size: 16, color: t.read)),
       if (no.isNotEmpty) ...[
@@ -364,9 +370,9 @@ class _WorkbenchState extends State<Workbench> {
     final p = Phone.it, t = context.t, target = p.reading?.pkg ?? p.prefs['target'], r = p.reading;
     final bench = Bench(
       root: widget.root,
-      head: Semantics(button: true, label: 'Target: ${target == null ? 'none' : p.name(target)}', excludeSemantics: true, child: InkWell(onTap: () => pickTarget(context), child: SizedBox(height: 48, child: Row(children: [
+      head: Semantics(button: true, label: 'Target: ${target == null ? 'all apps' : p.name(target)}', excludeSemantics: true, child: InkWell(onTap: () => pickTarget(context, all: true), child: SizedBox(height: 48, child: Row(children: [
         if (target != null) Padding(padding: const EdgeInsets.only(right: 8), child: AppIcon(target, size: 22)),
-        Flexible(child: Text(target == null ? 'Traffic' : p.name(target), maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(widget.root ? 19 : 17, w: 700, c: t.ink))), const SizedBox(width: 6), const Icon(LucideIcons.chevronDown, size: 16),
+        Flexible(child: Text(target == null ? 'All apps' : p.name(target), maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(widget.root ? 19 : 17, w: 700, c: t.ink))), const SizedBox(width: 6), const Icon(LucideIcons.chevronDown, size: 16),
       ])))),
       actions: [
         const SizedBox(width: 8),
@@ -380,13 +386,52 @@ class _WorkbenchState extends State<Workbench> {
       ],
       tabs: Tabs([('Connections', null), ('Requests', null), ('Held', held.isEmpty ? null : held.length), ('Endpoints', null), ('Personal', null), ('Resend', drafts.value.isEmpty ? null : drafts.value.length), ('Decode', null)], tab, (i) => setState(() => tab = i)),
     );
+    // A picked target filters every list to that app; none means all apps.
     return switch (tab) {
-      0 => FlowsPage(title: 'Traffic', bench: bench), 1 => RequestsPage(bench: bench), 2 => HeldPage(bench: bench, held: held), 3 => EndpointsPage(bench: bench), 4 => PersonalPage(bench: bench), 5 => ResendPage.tab(bench), _ => DecodePage(bench: bench),
+      0 => FlowsPage(title: 'Traffic', pkg: target, bench: bench), 1 => RequestsPage(pkg: target, bench: bench), 2 => HeldPage(bench: bench, held: held), 3 => EndpointsPage(pkg: target, bench: bench), 4 => PersonalPage(pkg: target, bench: bench), 5 => ResendPage.tab(bench), _ => DecodePage(bench: bench),
     };
   });
 }
 
 Widget _nothing(BuildContext context, String title) => Empty(LucideIcons.lockOpen, title, 'Pick an app and decrypt it to read what it sends.', action: 'Set up interception', onAction: () => context.go(const DecryptPage()));
+
+/// The capture state above a live list: a word, a detail and a tone.
+/// [on] is whether watching is running, [seen] the newest connection’s time (null if none yet).
+/// So a list that has stopped updating, or an app that has gone quiet, can’t be mistaken for live.
+(String, String, String) captureState(bool on, int? seen, int now) {
+  final ago = seen == null ? null : ((now - seen) / 1000).round().clamp(0, 1 << 31);
+  if (on) {
+    if (ago == null) return ('Capturing', 'Waiting for the first connection', 'ok');
+    if (ago < 75) return ('Capturing', 'Newest connection just now', 'ok');
+    return ('Capturing', 'Quiet, newest connection ${span(ago)} ago', 'ok');
+  }
+  if (ago == null) return ('Stopped', 'Watching is off', 'wait');
+  return ('Stopped', 'Watching is off, last seen ${span(ago)} ago', 'wait');
+}
+
+/// A line above the Connections list that shows whether packets are being captured now
+/// and how fresh the newest row is, with a way to turn watching back on.
+class CaptureBar extends StatelessWidget {
+  const CaptureBar(this.seen, {super.key});
+  final int? seen;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Phone.it, builder: (context, _) {
+    final t = context.t, on = Phone.it.on;
+    return Ticking(builder: (_, now) {
+      final (word, detail, tone) = captureState(on, seen, now);
+      final c = t.state(tone);
+      return Container(
+        constraints: const BoxConstraints(minHeight: 40), padding: const EdgeInsets.fromLTRB(16, 7, 12, 7),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line, width: .8))),
+        child: Row(children: [
+          Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)), const SizedBox(width: 10),
+          Expanded(child: Text.rich(TextSpan(children: [TextSpan(text: word, style: sans(13.5, w: 700, c: c)), TextSpan(text: '  $detail', style: sans(13.5, c: t.dim))]), maxLines: 1, overflow: TextOverflow.ellipsis)),
+          if (!on) InkWell(onTap: () => watch(context), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10), child: Text('Turn on', style: sans(13.5, w: 600, c: t.read)))),
+        ]),
+      );
+    });
+  });
+}
 
 Color statusColor(Tones t, int s) => s == 0 || s >= 400 ? t.stop : t.ink;
 String _method(String m) => m == 'DELETE' ? 'DEL' : m == 'OPTIONS' ? 'OPT' : m;
@@ -972,8 +1017,9 @@ class EndpointLine extends StatelessWidget {
 }
 
 class EndpointsPage extends StatefulWidget {
-  const EndpointsPage({super.key, this.bench});
+  const EndpointsPage({super.key, this.bench, this.pkg});
   final Bench? bench;
+  final String? pkg;
   @override
   State<EndpointsPage> createState() => _EndpointsPageState();
 }
@@ -988,7 +1034,7 @@ class _EndpointsPageState extends State<EndpointsPage> {
   @override
   void dispose() { Phone.it.about('http').removeListener(later); soon?.cancel(); super.dispose(); }
   void later() => soon ??= Timer(const Duration(seconds: 1), () { soon = null; load(); });
-  Future<void> load() async { final v = await Phone.rows('endpoints'); if (mounted) setState(() => l = v); }
+  Future<void> load() async { final v = await Phone.rows('endpoints', {'pkg': ?widget.pkg}); if (mounted) setState(() => l = v); }
 
   @override
   Widget build(BuildContext context) {
@@ -1087,8 +1133,9 @@ class _EndpointPageState extends State<EndpointPage> {
 }
 
 class PersonalPage extends StatefulWidget {
-  const PersonalPage({super.key, this.bench});
+  const PersonalPage({super.key, this.bench, this.pkg});
   final Bench? bench;
+  final String? pkg;
   @override
   State<PersonalPage> createState() => _PersonalPageState();
 }
@@ -1107,7 +1154,7 @@ class _PersonalPageState extends State<PersonalPage> {
   @override
   Widget build(BuildContext context) {
     final t = context.t, b = widget.bench, by = <String, Map<String, List<Rec>>>{};
-    for (final r in l ?? const <Rec>[]) { ((by[r['kind'] as String] ??= {})[r['value'] as String] ??= []).add(r); }
+    for (final r in l ?? const <Rec>[]) { if (widget.pkg == null || r['pkg'] == widget.pkg) ((by[r['kind'] as String] ??= {})[r['value'] as String] ??= []).add(r); }
     return Page(title: 'Personal', root: b?.root ?? false, head: b?.head, tabs: b?.tabs, actions: b?.actions ?? const [], refresh: load, children: [
       if (l != null && by.isEmpty) _nothing(context, 'No personal data seen')
       else if (by.isNotEmpty) const Note('Found in what your apps sent. Tap one to see the requests that held it.'),
