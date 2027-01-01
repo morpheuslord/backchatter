@@ -16,7 +16,7 @@ List<Widget> acceptBody(BuildContext context, Rec d) {
     ('yes', 'read', 'Take your certificate as they are', 'Backchatter could read their traffic right away.'),
     ('copy', 'wait', 'Would with a test copy', 'They refuse your certificate now. A re-signed copy with other network settings accepts it. Tap one to make the copy.'),
     ('no', 'stop', 'Won’t, and why', 'They keep their own trust in native code, which a test copy can’t change.'),
-    ('never', 'none', 'Never a target', 'Money, password and health apps are never read, and there’s no switch for it.'),
+    ('never', 'none', 'Never a target', 'Backchatter itself and Android’s own parts are never read.'),
   ];
   return [
     Padding(
