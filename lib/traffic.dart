@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'apps.dart';
 import 'figures.dart';
@@ -41,12 +42,11 @@ class TrafficPage extends StatelessWidget {
 
 /// Every connection, newest first, live while the page is open.
 class FlowsPage extends StatefulWidget {
-  const FlowsPage({super.key, required this.title, this.pkg, this.host, this.from, this.to, this.root = false, this.tabs});
-  final Widget? tabs;
+  const FlowsPage({super.key, required this.title, this.pkg, this.host, this.from, this.to, this.bench});
+  final Bench? bench;
   final String title;
   final String? pkg, host;
   final int? from, to;
-  final bool root;
   @override
   State<FlowsPage> createState() => _FlowsPageState();
 }
@@ -56,14 +56,15 @@ class _FlowsPageState extends State<FlowsPage> {
   String find = '', show = 'all';
   bool more = true, busy = false, paused = false;
   Timer? timer;
+  int known = 1 << 62, waiting = 0;
   final scroll = ScrollController();
 
   @override
   void initState() {
     super.initState();
     load();
-    timer = Timer.periodic(const Duration(seconds: 2), (_) { if (Phone.it.on && !paused && (!scroll.hasClients || scroll.offset < 40) && TickerMode.valuesOf(context).enabled && widget.to == null) load(); });
-    scroll.addListener(() { if (more && !busy && scroll.position.pixels > scroll.position.maxScrollExtent - 600) load(older: true); });
+    timer = Timer.periodic(const Duration(seconds: 2), (_) { if (Phone.it.on && !paused && TickerMode.valuesOf(context).enabled && widget.to == null) load(); });
+    scroll.addListener(() { if (waiting > 0 && scroll.offset < 30) load(); if (more && !busy && scroll.position.pixels > scroll.position.maxScrollExtent - 600) load(older: true); });
   }
 
   @override
@@ -79,23 +80,27 @@ class _FlowsPageState extends State<FlowsPage> {
         if (older && flows.isNotEmpty) 'before': flows.last.id, 'limit': 150,
       })) Conn(r)];
       if (!mounted || q != find) return;
-      setState(() { flows = older ? [...flows, ...l] : l; more = l.length == 150; });
+      // Whoever reads further down keeps their place.
+      if (!older && flows.isNotEmpty && scroll.hasClients && scroll.offset > 30) { final n = l.where((f) => f.id > flows.first.id).length; if (n != waiting) setState(() => waiting = n); return; }
+      setState(() { if (!older) { known = flows.firstOrNull?.id ?? 1 << 62; waiting = 0; } flows = older ? [...flows, ...l] : l; more = l.length == 150; });
     } finally { busy = false; if (mounted && q != find) load(); }
   }
 
   @override
   Widget build(BuildContext context) {
-    final t = context.t;
+    final t = context.t, b = widget.bench;
     final list = flows.where((f) => switch (show) { 'leak' => f.track != null, 'plain' => f.plain, 'open' => f.open, 'bad' => f.failed, 'cut' => f.blocked, _ => true }).toList();
     return Page(
-      title: widget.title, root: widget.root, scroll: scroll, refresh: load, tabs: widget.tabs,
-      actions: [if (Phone.it.on && widget.to == null) Tap(paused ? LucideIcons.play : LucideIcons.pause, paused ? 'Continue' : 'Hold the list still', () => setState(() => paused = !paused))],
+      title: widget.title, root: b?.root ?? false, head: b?.head, tabs: b?.tabs, scroll: scroll, refresh: load, data: widget.host != null, lead: widget.pkg == null ? null : AppIcon(widget.pkg!, size: 22),
+      pill: waiting == 0 ? null : NewPill(waiting, scroll),
+      actions: b?.actions ?? [if (Phone.it.on && widget.to == null) Tap(paused ? LucideIcons.play : LucideIcons.pause, paused ? 'Continue' : 'Hold the list still', () => setState(() => paused = !paused))],
       children: [
-        Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 4), child: Field(hint: widget.pkg == null ? 'Server, address or app' : 'Server or address', icon: LucideIcons.search, onChanged: (v) { find = v.trim(); load(); })),
+        Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 8), child: Field(hint: widget.pkg == null ? 'Server, address or app' : 'Server or address', icon: LucideIcons.search, onChanged: (v) { find = v.trim(); flows = []; load(); })),
+        TimeFigure([for (final f in flows) (f.at, f.failed || f.blocked ? 'stop' : f.track != null ? 'leak' : null)]),
         Chips(const {'all': 'All', 'leak': 'Trackers', 'plain': 'Not encrypted', 'open': 'Open now', 'bad': 'No answer', 'cut': 'Blocked'}, show, (v) => setState(() => show = v), pad: 12),
         const SizedBox(height: 6),
-        if (widget.root && !Phone.it.on) Note('Watching is off. This is what was seen before.', action: 'Turn on', onAction: () => watch(context)),
-        for (final f in list) FlowLine(f, app: widget.pkg == null),
+        if (b != null && !Phone.it.on) Note('Watching is off. This is what was seen before.', action: 'Turn on', onAction: () => watch(context)),
+        for (final f in list) Fresh(key: ValueKey(f.id), on: f.id > known, child: FlowLine(f, app: widget.pkg == null)),
         if (list.isEmpty && !busy) Empty(LucideIcons.arrowRightLeft, 'No connections', find.isNotEmpty || show != 'all' ? 'Nothing fits this filter.' : Phone.it.on ? 'Connections appear the moment an app makes one.' : 'Turn on watching to see them.'),
         if (list.isNotEmpty && !more) Padding(padding: const EdgeInsets.all(16), child: Text('Connections clear after 7 days.', style: sans(12.5, c: t.faint))),
       ],
@@ -120,6 +125,77 @@ class FlowPage extends StatelessWidget {
   ]);
 }
 
+/// How many entries wait above the place being read.
+class NewPill extends StatelessWidget {
+  const NewPill(this.n, this.scroll, {super.key});
+  final int n;
+  final ScrollController scroll;
+  @override
+  Widget build(BuildContext context) => Semantics(button: true, child: Material(
+    color: context.t.ink, shape: const StadiumBorder(),
+    child: InkWell(customBorder: const StadiumBorder(), onTap: () => scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut), child: Container(constraints: const BoxConstraints(minHeight: 44), padding: const EdgeInsets.symmetric(horizontal: 16), child: Center(widthFactor: 1, child: Text('$n new', style: sans(13, w: 600, c: context.t.bg))))),
+  ));
+}
+
+/// Everything that moves right now: how fast, and who talks to whom over the last day.
+class LivePage extends StatefulWidget {
+  const LivePage({super.key});
+  @override
+  State<LivePage> createState() => _LivePageState();
+}
+
+class _LivePageState extends State<LivePage> {
+  int tab = 0;
+  List<Rec>? l;
+  List<Conn> log = const [];
+  Timer? timer;
+  @override
+  void initState() { super.initState(); load(); timer = Timer.periodic(const Duration(seconds: 3), (_) { if (Phone.it.on && TickerMode.valuesOf(context).enabled) load(); }); }
+  @override
+  void dispose() { timer?.cancel(); super.dispose(); }
+  Future<void> load() async {
+    if (tab == 3) { final v = [for (final r in await Phone.rows('flows', {'limit': 60})) Conn(r)]; if (mounted) setState(() => log = v); return; }
+    final v = await Phone.rows('talks', 86400000);
+    if (mounted) setState(() => l = [for (final r in v) if (r['pkg'] != self) r]);
+  }
+
+  Widget bar(String title, String sub, int bytes, int most, {Widget? lead, bool leak = false, required VoidCallback onTap}) {
+    final t = context.t;
+    return InkWell(onTap: onTap, child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8), decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line, width: .8))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [if (lead != null) Padding(padding: const EdgeInsets.only(right: 9), child: lead), Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14.5, w: 500, c: leak ? t.leak : t.ink))), const SizedBox(width: 8), Text(size(bytes), style: mono(13.5, c: t.ink))]),
+        const SizedBox(height: 5),
+        TweenAnimationBuilder(tween: Tween(end: (bytes / most).clamp(.01, 1).toDouble()), duration: const Duration(milliseconds: 300), builder: (_, v, _) => FractionallySizedBox(widthFactor: v, child: Container(height: 3, color: leak ? t.leak : t.ink))),
+        const SizedBox(height: 4),
+        Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(12.5, c: t.dim)),
+      ]),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = this.l ?? const <Rec>[], by = <String, (int, Set<String>)>{};
+    final app = tab == 0;
+    for (final r in l) { final k = r[app ? 'pkg' : 'host'] as String? ?? '', o = by[k] ?? (0, <String>{}); by[k] = (o.$1 + (r['bytes'] as int? ?? 0), o.$2..add(r[app ? 'host' : 'pkg'] as String? ?? '')); }
+    final rows = by.entries.toList()..sort((a, b) => b.value.$1 - a.value.$1);
+    final most = rows.isEmpty ? 1 : max(1, rows.first.value.$1);
+    return Page(title: 'Network activity', refresh: load, children: [
+      ValueListenableBuilder(valueListenable: Phone.it.minute, builder: (_, m, _) => Column(children: [Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Align(alignment: Alignment.centerLeft, child: Speed(m, big: true))), MinuteFigure(m, height: 120)])),
+      if (!Phone.it.on) Note('Watching is off. This is what was seen before.', action: 'Turn on', onAction: () => watch(context)),
+      const SizedBox(height: 8),
+      Tabs(const [('Apps', null), ('Servers', null), ('Who talks to whom', null), ('Log', null)], tab, (i) { setState(() => tab = i); load(); }),
+      if (this.l != null && l.isEmpty && tab < 3 || tab == 3 && log.isEmpty) const Empty(LucideIcons.activity, 'Nothing in the last day', 'Apps and servers appear here the moment they talk.')
+      else if (tab == 3) for (final f in log) FlowLine(f)
+      else if (tab == 2) Padding(padding: const EdgeInsets.only(top: 8), child: Ribbons([for (final r in l) (r['pkg'] as String, r['host'] as String? ?? '', r['bytes'] as int? ?? 0)], leak: (h) => tracker(h) != null, onApp: (p) => context.go(AppPage(p)), onServer: (h) => context.go(ServerPage(h))))
+      else for (final e in rows.take(100)) app
+          ? bar(Phone.it.name(e.key), many(e.value.$2.length, 'server'), e.value.$1, most, lead: AppIcon(e.key, size: 20), onTap: () => context.go(AppPage(e.key)))
+          : bar(e.key, e.value.$2.map(Phone.it.name).join(', '), e.value.$1, most, leak: tracker(e.key) != null, onTap: () => context.go(ServerPage(e.key))),
+      if (tab < 3 && l.isNotEmpty) const Note('From the last 24 hours.'),
+    ]);
+  }
+}
+
 /// One server, and every app that talks to it.
 class ServerPage extends StatefulWidget {
   const ServerPage(this.host, {super.key});
@@ -129,21 +205,30 @@ class ServerPage extends StatefulWidget {
 }
 
 class _ServerPageState extends State<ServerPage> {
-  List<Rec> l = const [];
+  List<Rec> l = const [], points = const [];
+  List<Conn> flows = const [];
   @override
-  void initState() { super.initState(); Phone.rows('server', widget.host).then((v) { if (mounted) setState(() => l = v); }); }
+  void initState() { super.initState(); load(); }
+  Future<void> load() async {
+    final r = await Future.wait([Phone.rows('server', widget.host), Phone.rows('endpoints'), Phone.rows('flows', {'host': widget.host, 'limit': 5})]);
+    if (mounted) setState(() { l = r[0]; points = [for (final e in r[1]) if (e['host'] == widget.host) e]; flows = [for (final f in r[2]) Conn(f)]; });
+  }
   @override
   Widget build(BuildContext context) {
-    final k = tracker(widget.host);
-    int sum(String f) => l.fold(0, (a, r) => a + (r[f] as int));
+    final k = tracker(widget.host), t = context.t;
+    int sum(String f) => l.fold(0, (a, r) => a + (r[f] as int? ?? 0));
+    void all() => context.go(FlowsPage(title: widget.host, host: widget.host));
     return Page(
-      title: 'Server', bottom: [Btn('Connections', () => context.go(FlowsPage(title: widget.host, host: widget.host)), icon: LucideIcons.arrowRightLeft, wide: true)],
+      title: widget.host, data: true, refresh: load, bottom: [Btn('Show traffic', all, icon: LucideIcons.arrowRightLeft, kind: Kind.outline, wide: true)],
       children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: SelectableText(widget.host, style: mono(18, w: 600, c: context.t.ink))),
-        if (k != null) Note('$k uses this server for ads or analytics.', state: 'leak', icon: LucideIcons.eye),
+        if (k != null) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), child: Row(children: [Icon(LucideIcons.eye, size: 17, color: t.leak), const SizedBox(width: 9), Expanded(child: Text('$k uses this server for ads or analytics', style: sans(14, w: 600, c: t.leak)))])),
         Totals([('Contacts', '${sum('n')}'), ('Sent', size(sum('up'))), ('Received', size(sum('down')))]),
-        const Head('Apps that use it', top: 12),
+        const Head('Server'),
+        Facts([('Belongs to', k), ('Address', {for (final f in flows) f.ip}.join(', ')), ('Port', {for (final f in flows) '${f.port}'}.join(', ')), if (l.isNotEmpty) ('First seen', when(l.map((r) => r['first'] as int).reduce(min))), if (l.isNotEmpty) ('Last seen', when(l.map((r) => r['last'] as int).reduce(max)))], color: {if (k != null) 'Belongs to': t.leak}),
+        const Head('Apps that contact it'),
         for (final r in l) Line(lead: AppIcon(r['pkg'] as String), title: Phone.it.name(r['pkg'] as String), sub: '${many(r['n'] as int, 'time')}, first ${when(r['first'] as int)}', onTap: () => context.go(AppPage(r['pkg'] as String))),
+        if (points.isNotEmpty) ...[const Head('Endpoints'), for (final e in points.take(8)) EndpointLine(e)],
+        if (flows.isNotEmpty) ...[Head('Latest traffic', link: 'All', onLink: all), for (final f in flows) FlowLine(f)],
       ],
     );
   }

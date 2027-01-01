@@ -23,8 +23,11 @@ String day(int ms, {int? now}) {
   final n = now ?? DateTime.now().millisecondsSinceEpoch, d = at(ms), k = _days(ms, n);
   if (k == 0) return 'Today';
   if (k == 1) return 'Yesterday';
-  return '${months[d.month - 1]} ${d.day}${d.year == at(n).year ? '' : ', ${d.year}'}';
+  return '${d.day} ${months[d.month - 1].substring(0, 3)}${d.year == at(n).year ? '' : ' ${d.year}'}';
 }
+
+/// Today and yesterday inside a sentence. Names of months keep their capital.
+String uncap(String s) => RegExp('^(Today|Yesterday|Just)').hasMatch(s) ? s.toLowerCase() : s;
 
 String when(int ms, {int? now}) => '${day(ms, now: now)}, ${hm(ms)}';
 

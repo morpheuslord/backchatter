@@ -10,7 +10,7 @@ Everything sits in one encrypted database. Its password is random and locked wit
 | Networks, towers and devices the tools have seen, with places | 90 days. Bluetooth devices 1 day |
 | Tool results and honeypot visits | 90 days |
 
-**Settings** has a button that deletes all connections, decrypted requests and captures at once. App records and tool results stay.
+**Storage** in Settings deletes all connections, decrypted requests and captures at once. App records and tool results stay.
 
 ## Fingerprint lock
 
