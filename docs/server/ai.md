@@ -15,7 +15,7 @@ Keys stay on the server. Only the AI worker can decrypt them, and the phone neve
 
 1. Choose the source: a capture, an app, a collection or a time span.
 2. The server copies those records into a fixed set of up to 5,000 and cleans it again.
-3. Search that set yourself. It is everything the model can see.
+3. Search that set yourself. It is everything the model can see. Cleaning can miss a secret under an unusual name, so look before a cloud run.
 4. Start the run. A cloud run asks for your passkey first.
 
 The model can count, list and open records in the set, and suggest findings. It has no internet access and can't reach the phone. Every lookup is logged, so you can follow how it got to its answer.

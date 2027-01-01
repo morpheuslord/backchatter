@@ -13,7 +13,7 @@ Backchatter is an Android app that records which servers every app on your phone
 [![Security](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml)
 [![Docs](https://github.com/morpheuslord/backchatter/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/docs.yml)
 
-**[Install](docs/app/index.md)** &nbsp; **[First capture](docs/app/captures.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
+**[Docs](https://morpheuslord.github.io/backchatter/)** &nbsp; **[Install](docs/app/index.md)** &nbsp; **[First capture](docs/app/captures.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
 
 > [!NOTE]
 > Version 1.0.0 is being tested and isn't released yet. The four phone pictures show the design with sample data. [Status](docs/status.md) lists what is built, what is tested and what has never touched real hardware.
@@ -50,7 +50,7 @@ The server's tower map, with made-up data. The red tower dropped the phone to 2G
 ## Where your data goes
 
 - On the phone, everything is in a database encrypted with a key from the phone's secure hardware. Connections clear after 7 days.
-- Nothing leaves the phone unless you set up your own server. What goes there is encrypted to that server's key, so a tunnel provider can't read it.
+- Your records stay on the phone unless you set up your own server. What goes there is encrypted to that server's key, so a tunnel provider can't read it. [A few tools](docs/app/data.md#what-leaves-the-phone), such as the street map, contact other sites when you use them.
 - Bank, payment, password, authenticator and health apps are never decrypted. There is no switch for it.
 
 [Security](docs/security.md) explains the rules in full, and [Limits](docs/reference/limits.md) what Android doesn't allow and what Backchatter refuses to do.
@@ -66,7 +66,7 @@ flutter run
 
 You need the Flutter version named in `.flutter-version`, JDK 17 or newer and the Android SDK. [Build from source](docs/develop.md) covers the server, the firmware, the tests and the security scans.
 
-To read the docs as a website:
+The docs are online at [morpheuslord.github.io/backchatter](https://morpheuslord.github.io/backchatter/). To see your own changes to them first:
 
 ```sh
 pip install --require-hashes -r docs/requirements.txt

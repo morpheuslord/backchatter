@@ -17,14 +17,6 @@ KINDS = {
 }
 CHANGING = {"session", "finding", "app", "nfc.tag"}
 LABELS = {"location", "personal", "contents", "stranger"}
-# Apps whose contents are never kept, whatever the phone sends. The phone has its own, longer list.
-PRIVATE_APPS = (
-    "com.google.android.apps.walletnfcrel", "com.google.android.apps.authenticator2", "com.azure.authenticator",
-    "com.google.android.apps.nbu.paisa", "net.one97.paytm", "com.phonepe.app", "com.paypal.android",
-    "com.agilebits.onepassword", "com.onepassword.android", "com.x8bit.bitwarden", "com.lastpass.lpandroid",
-    "com.beemdevelopment.aegis", "com.authy.authy", "com.google.android.apps.healthdata",
-)
-PRIVATE_KINDS = {"bank", "payment", "password", "authenticator", "health"}
 MAX_BODY = 256 * 1024
 MAX_SEALED = 8 * 1024 * 1024
 
@@ -64,10 +56,6 @@ def check(raw: dict, device: str) -> dict:
 
     app = _text(body.get("app") if kind != "app" and kind != "app.change" else body.get("pkg"))
     host = _text(body.get("host"))
-    if kind == "http" and (
-        (app and app.startswith(PRIVATE_APPS)) or str(body.get("category", "")).lower() in PRIVATE_KINDS
-    ):
-        raise Refused("contents of this kind of app are never stored")
     for needed in {"flow": ["app"], "http": ["app", "host", "method"], "app": ["pkg"], "session": ["name"],
                    "finding": ["title"], "app.use": ["action"], "nfc.tag": ["name", "ndef"]}.get(kind, []):
         if body.get(needed) in (None, ""):

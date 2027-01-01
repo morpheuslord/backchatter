@@ -16,6 +16,8 @@ A capture records everything that happens between start and stop: connections, t
 | Test one app | Use it, wait, lock |
 | Overnight | Phone locked for 8 hours |
 
+To open the capture in Wireshark later, turn on **Packets** before you start. It keeps up to 64 MB of raw packets, encrypted ones included.
+
 ## Steer it from the notification
 
 The notification shows the current step and a running clock.

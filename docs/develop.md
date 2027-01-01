@@ -75,12 +75,15 @@ Name a part to run only that one, such as `security/scan.sh secrets`. The parts 
 | Workflow | Runs when | Does |
 |---|---|---|
 | App | The app changes | Dart analysis and tests, Kotlin tests, permission check, library vulnerabilities |
+| Device | The app changes | Runs the app in Android 12 and 15 emulators and checks it from the outside |
 | Server | The server changes | Backend tests on real Postgres and Redis, USB reader tests, web build |
 | Firmware | The firmware changes | Tests in the simulator, then a build for both chips |
 | Security | Every push, and Mondays | See [Security](security.md#what-github-checks) |
-| Docs | The docs change | Builds this site. A release also publishes it |
+| Docs | Every push | Builds this site and publishes it |
 | Release server | A release is published | Builds the containers for Intel and ARM, starts them once, then publishes them on ghcr.io |
 | Release app | A release is published | Builds the signed APK and adds it to the release |
+
+Started by hand, **Device** has two options: `pictures` photographs every page, and `soak` uses the app for 20 minutes to look for a freeze.
 
 Name release tags like `v1.0.0`. The release build needs two repository secrets: `ANDROID_KEYSTORE_BASE64`, the signing key file as Base64, and `ANDROID_KEYSTORE_PASSWORD`.
 

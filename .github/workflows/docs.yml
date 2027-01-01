@@ -1,45 +1,22 @@
-# Builds the docs and fails on a broken link. Publishes them to GitHub Pages when a release goes out, or by hand with
-# the publish box ticked. Needs Settings > Pages > Source: GitHub Actions.
+# Builds the docs on every push and fails on a broken link. On main it then publishes them to GitHub Pages.
+# Needs Settings > Pages > Source: GitHub Actions.
 name: Docs
 
 on:
   push:
     branches: [main]
-    paths: &paths [docs/**, overrides/**, mkdocs.yml, firmware/PROTOCOL.md, server/PROTOCOL.md, .github/workflows/docs.yml]
   pull_request:
-    paths: *paths
-  release:
-    types: [released]
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish to GitHub Pages
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: docs-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }} # on main the newest push waits, so publishing is never cut off
 
 jobs:
-  # A release runs on its tag, and GitHub lets only the main branch publish. So this starts the workflow again on main.
-  released:
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - run: gh workflow run docs.yml --ref main -f publish=true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-
   build:
-    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -56,13 +33,13 @@ jobs:
           name: docs-site
           path: site
           retention-days: 7
-      - if: inputs.publish && github.ref == 'refs/heads/main'
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
 
   publish:
-    if: inputs.publish && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

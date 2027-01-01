@@ -27,6 +27,8 @@ Backchatter sees every connection on your phone, which makes it worth attacking.
 
 Every push runs the [Security workflow](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml): code scans for every language here, a search for passwords and keys in the whole history, and known vulnerabilities in the packages. On Mondays it also covers the finished server containers.
 
+When the app changes, the [Device workflow](https://github.com/morpheuslord/backchatter/actions/workflows/device.yml) also runs it in emulators with Android 12 and 15. From the outside, it checks that the record is encrypted, the lock holds, no port is open and other apps can't reach closed parts.
+
 CodeQL can't read Dart, so the app's screens are checked with Semgrep rules written for this project. Those match patterns and can miss a problem that spans several files. [SECURITY.md](https://github.com/morpheuslord/backchatter/blob/main/SECURITY.md) lists each check and what none of them covers.
 
 To run the same scans on your computer, see [Build from source](develop.md#security-scans).
