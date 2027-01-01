@@ -59,4 +59,6 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
     implementation("net.zetetic:sqlcipher-android:4.22.0@aar")
     testImplementation("junit:junit:4.13.2")
+    // Android's own JSON classes are empty shells in tests on a computer.
+    testImplementation("org.json:json:20250517")
 }
