@@ -14,4 +14,4 @@ description = "Made-up keys that prove the Dart rules work, and a cache key that
 condition = "AND"
 paths = ['''^security/semgrep/dart\.fixture$''', '''^\.github/actions/flutter/action\.yml$''']
 regexTarget = "line"
-regexes = ['''Zm9vYmFyYmF6cXV4MTIz''', '''key: flutter-3''']
+regexes = ['''(Zm9vYmFyYmF6cXV4MTIz|foobarbazqux123)''', '''key: flutter-3'''] # Gitleaks also looks at the decoded text

@@ -43,7 +43,7 @@ jobs:
       - name: Mistakes and insecure patterns
         # Left out: asserts in tests, FastAPI's Depends() defaults, commands with fixed arguments, and SQL text, which
         # CodeQL follows from the request to the database instead of guessing.
-        run: uvx ruff@0.17.8 check server/backend server/reader --select E9,F,B,S --ignore B008,S101,S603,S607,S608 --per-file-ignores '**/tests/**:S105,S106' --output-format github
+        run: uvx ruff@0.17.8 check server/backend server/reader --select E9,F,B,S --ignore B008,S101,S603,S607,S608 --per-file-ignores '**/tests/**:S105,**/tests/**:S106' --output-format github
       - run: uv sync --locked
         working-directory: server/backend
       - run: uv run --no-sync pytest -q
