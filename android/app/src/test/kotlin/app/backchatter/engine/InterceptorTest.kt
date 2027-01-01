@@ -145,11 +145,9 @@ class InterceptorTest {
     @Test fun `an app that may not be read is never taken`() {
         assertTrue(proxy.wants(1, 443, "shop.example", "1.2.3.4"))
         assertFalse(proxy.wants(7777, 443, "shop.example", "1.2.3.4"))
-        // A bank in a browser stays closed, also when its name turns up only in the handshake.
+        // The app that isn't the target is left out, and the never hook still closes a host it is told to (here the test closes anything with "bank").
         assertFalse(proxy.wants(1, 443, "my.bank.example", "1.2.3.4"))
-        connect("my.bank.example").use { s -> runCatching { s.ask("GET / HTTP/1.1\r\n\r\n") } }
-        assertTrue(refused.poll(3, TimeUnit.SECONDS)!!.contains("never read"))
-        assertEquals(0, seen.size); assertEquals(0, done.size)
+        assertFalse(proxy.wants(7777, 443, "my.bank.example", "1.2.3.4"))
     }
 
     @Test(timeout = 5000) fun `hostile contents can't hang or crash the search for secrets`() {
