@@ -25,8 +25,21 @@ void main() {
   runApp(const Backchatter());
 }
 
-class Backchatter extends StatelessWidget {
+class Backchatter extends StatefulWidget {
   const Backchatter({super.key});
+  @override
+  State<Backchatter> createState() => _BackchatterState();
+}
+
+/// The one place that hears the app come back to the foreground, so a screen lock set while away is picked up
+/// even on the setup page, before Shell is mounted. Every screen's own resume work can rely on wake() having run.
+class _BackchatterState extends State<Backchatter> with WidgetsBindingObserver {
+  @override
+  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); }
+  @override
+  void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.wake(); }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -114,14 +127,14 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> with WidgetsBindingObserver {
+class _ShellState extends State<Shell> {
   static _ShellState? now;
   int on = 0;
   final seen = {0};
   void pick(int i) => setState(() { on = i; seen.add(i); });
 
   @override
-  void initState() { super.initState(); now = this; WidgetsBinding.instance.addObserver(this); Phone.it.about('shared').addListener(shared); Phone.it.about('came').addListener(shared); Phone.it.addListener(opened); shared(); Kit.it.load(); }
+  void initState() { super.initState(); now = this; Phone.it.about('shared').addListener(shared); Phone.it.about('came').addListener(shared); Phone.it.addListener(opened); shared(); Kit.it.load(); }
   /// A link shared from another app opens the link page, once the owner has unlocked Backchatter. So does a tag that was read while the app was closed.
   void shared() async {
     if (Phone.it.locked) return;
@@ -131,9 +144,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   bool locked = Phone.it.locked;
   void opened() { if (locked && !Phone.it.locked) { shared(); Kit.it.load(); } locked = Phone.it.locked; }
   @override
-  void dispose() { now = null; Phone.it.about('shared').removeListener(shared); Phone.it.about('came').removeListener(shared); Phone.it.removeListener(opened); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.wake(); }
+  void dispose() { now = null; Phone.it.about('shared').removeListener(shared); Phone.it.about('came').removeListener(shared); Phone.it.removeListener(opened); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {

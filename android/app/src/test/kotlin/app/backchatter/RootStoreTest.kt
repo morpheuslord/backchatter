@@ -130,6 +130,36 @@ class RootStoreTest {
         assertTrue(s.contains("FOREIGN="))
     }
 
+    // ---- start(): take out our own session before scanning, so our mounts aren't mistaken for a module's ----
+
+    @Test fun scanWhenNoSessionOfOursWasRunning() {
+        // Nothing of ours to remove first: go straight on to the foreign scan.
+        assertTrue(Root.clearedOwnSession(null))
+    }
+
+    @Test fun scanAfterOurSessionWasConfirmedRemoved() {
+        // Our session came out cleanly; its mounts are gone, so the scan below can trust a foreign count.
+        assertTrue(Root.clearedOwnSession(true to ""))
+    }
+
+    @Test fun stopWhenOurSessionCouldNotBeConfirmedRemoved() {
+        // A leftover mount of ours that isn't confirmed gone would look foreign: stop, don't scan or install.
+        assertFalse(Root.clearedOwnSession(false to "The certificate is still in the store."))
+    }
+
+    // ---- start(): stop when the foreign scan itself failed, rather than install blind ----
+
+    @Test fun goesOnWhenTheScanRan() {
+        assertTrue(Root.scanSucceeded(true to "FOREIGN=0"))
+        assertTrue(Root.scanSucceeded(true to "FOREIGN=1"))
+    }
+
+    @Test fun stopsWhenTheScanDidNotRun() {
+        // su refused or timed out: whose mounts are present is unknown, so don't fall through to install/remove.
+        assertFalse(Root.scanSucceeded(false to "This phone isn’t rooted"))
+        assertFalse(Root.scanSucceeded(false to "The root step took too long and was stopped."))
+    }
+
     // ---- resume-skip-when-live decision ----
 
     @Test fun resumeSkipsCleanupWhenASessionIsLive() {

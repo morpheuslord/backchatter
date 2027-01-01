@@ -58,16 +58,23 @@ object Root {
             if (!have()) throw Cant("This phone isn’t rooted")
             val can = Readable.of(c, pkg)
             kotlin.check(can.first != "never") { can.second }
-            // Refuse up front if a module already mounts certificates over the store. Done BEFORE the session is
-            // saved and before any install work, and with NO rollback: our remove() unmounts everything on both
-            // store folders, so it would tear down a mount we didn't make. When a foreign mount is present the app
-            // changes nothing at all and never calls remove().
-            val scan = su(foreignScan())
-            if (scan.first && foreignMountPresent(scan.second))
-                throw Cant("Another app or module already mounts certificates over the system store. Remove it and reboot first, so this app doesn’t tear down a mount it didn’t make.")
             store = Store.of(c)
             appCtx = c.applicationContext
-            session?.let { removeSession(c, it, "replaced") } // take out any earlier session first, without re-entering the gate
+            // Take out any session of OURS first, BEFORE the foreign scan below, so our own mounts aren't mistaken
+            // for a foreign module's: on 14+ a second start while one of ours runs would otherwise refuse itself.
+            // Confirm it's gone; if a leftover mount of ours can't be confirmed removed, stop and change nothing more.
+            val removed = session?.let { removeSession(c, it, "replaced") }
+            if (!clearedOwnSession(removed))
+                throw Cant("A root session was already running and removing it isn’t confirmed, so nothing more was changed. ${removed!!.second} Reboot the phone to be sure, then try again.".trim())
+            // Now refuse if a FOREIGN module already mounts certificates over the store. Done BEFORE the session is
+            // saved and before any install work, and with NO rollback: our remove() unmounts everything on both
+            // store folders, so it would tear down a mount we didn't make. If the scan itself didn't run (su refused
+            // or timed out) we can't tell whose mounts are present, so stop rather than install or remove blind.
+            val scan = su(foreignScan())
+            if (!scanSucceeded(scan))
+                throw Cant("Couldn’t check the system store for other certificate mounts, so nothing was changed. ${scan.second}".trim())
+            if (foreignMountPresent(scan.second))
+                throw Cant("Another app or module already mounts certificates over the system store. Remove it and reboot first, so this app doesn’t tear down a mount it didn’t make.")
             val sdk = Build.VERSION.SDK_INT
             val cert = Certificate.ca(c).certificate
             val name = fileName(cert.subjectX500Principal)
@@ -130,7 +137,7 @@ object Root {
     }
 
     /** Takes the session's certificate out, logs the result, and keeps the saved state only if it isn't gone yet. */
-    private fun removeSession(c: Context, s: Session, why: String) {
+    private fun removeSession(c: Context, s: Session, why: String): Pair<Boolean, String> {
         session = null
         cancelSchedule()
         disarmScreenOff(c)
@@ -140,6 +147,7 @@ object Root {
             else Steps.log(store, "rootca", s.pkg, s.until, "stop", "Check the store", "Tried to remove the certificate ($why) but it isn’t confirmed gone. ${out.second} Reboot the phone to be sure it’s gone.".trim())
         }
         Live.changed()
+        return out
     }
 
     fun answer(a: MainActivity, call: MethodCall): Any? = when (call.method) {
@@ -281,6 +289,15 @@ object Root {
 
     /** A foreign certificate mount is already present on one of the store folders (not one we made). */
     fun foreignMountPresent(scan: String): Boolean = num(scan, "FOREIGN") > 0
+
+    /** After taking out any session of ours at the top of start(), whether it's safe to go on to the foreign scan
+     *  and install: only when there was none (null) or its removal is confirmed. A half-removed session of ours
+     *  would otherwise show up in the scan as a "foreign" mount and refuse the start. Pure, checked without a device. */
+    fun clearedOwnSession(removed: Pair<Boolean, String>?): Boolean = removed == null || removed.first
+
+    /** Whether the foreign scan actually ran. A scan that didn't (su refused or timed out) tells us nothing about
+     *  whose mounts are present, so start() must stop, never fall through to install or remove. Pure, no device. */
+    fun scanSucceeded(scan: Pair<Boolean, String>): Boolean = scan.first
 
     // ---- pure path logic ----
 
