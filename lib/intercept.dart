@@ -7,10 +7,12 @@ import 'package:flutter/services.dart';
 
 import 'apps.dart';
 import 'captures.dart';
+import 'certs.dart';
 import 'figures.dart';
 import 'home.dart';
 import 'main.dart';
 import 'phone.dart';
+import 'testcopy.dart';
 import 'traffic.dart';
 import 'ui.dart';
 import 'words.dart';
@@ -166,7 +168,7 @@ class _TargetsPageState extends State<TargetsPage> {
       if (no.isNotEmpty) ...[
         const Head('Stay encrypted'),
         Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('These refuse a certificate you add. You still see their servers, times and sizes.', style: sans(13, c: t.dim))),
-        for (final r in no) Line(lead: AppIcon(r['pkg'] as String), title: r['label'] as String, end: Icon(LucideIcons.lock, size: 17, color: t.faint)),
+        for (final r in no) Line(lead: AppIcon(r['pkg'] as String), title: r['label'] as String, end: Icon(LucideIcons.lock, size: 17, color: t.faint), onTap: () => context.go(CertsPage(r['pkg'] as String))),
       ],
       if (yes.isEmpty && no.isEmpty && never.isEmpty) Empty(LucideIcons.searchX, 'No app found', 'Nothing matches “$find”.'),
       if (never.isNotEmpty) ...[
@@ -270,7 +272,7 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
         ])),
         Stage(2, 'Certificate', state: shut ? never ? 'next' : 'stop' : installed ? 'ok' : target != null ? 'now' : 'next', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (never) _small('Not needed.')
-          else if (shut) Text.rich(TextSpan(children: [TextSpan(text: '$name refuses it. ', style: sans(13.5, w: 600, c: t.stop)), const TextSpan(text: 'A normal app can’t change that, so its contents stay private.')]), style: sans(13.5, c: t.dim))
+          else if (shut) Text.rich(TextSpan(children: [TextSpan(text: '$name refuses it. ', style: sans(13.5, w: 600, c: t.stop)), const TextSpan(text: 'A test copy of it can accept it.')]), style: sans(13.5, c: t.dim))
           else if (installed) _small('Installed, works until ${day(until ?? 0)}. Its key never leaves this phone’s secure hardware.')
           else ...[
             _small('Android makes you install this yourself. It stays on this phone and works for 7 days.'), const SizedBox(height: 8),
@@ -283,6 +285,8 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
         ])),
         Stage(3, shut ? 'What you can still do' : 'Decrypt', state: shut ? 'now' : r != null ? 'ok' : installed && ok ? 'now' : 'next', last: true, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (shut) ...[const SizedBox(height: 6), _box([
+            if (!never && target != null) CopyLine(target, then: check),
+            if (!never) Line(icon: LucideIcons.fileBadge, title: 'Its certificates', sub: 'In its files and from its servers', onTap: () => context.go(CertsPage(target!))),
             Line(icon: LucideIcons.list, title: 'Read its connection log', sub: 'Server, time and size', onTap: () => context.go(FlowsPage(title: name, pkg: target))),
             Line(icon: LucideIcons.fileChartColumn, title: 'Open its record', sub: 'Servers, findings and permissions', onTap: () => context.go(AppPage(target!)), rule: r != null),
           ])]
