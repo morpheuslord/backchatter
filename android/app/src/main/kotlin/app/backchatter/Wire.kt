@@ -40,26 +40,61 @@ fun pairing(text: String): org.json.JSONObject? {
 /** The server answered, and it wasn't yes. */
 class Turned(val status: Int, val why: String) : IOException("$status $why")
 
+/** A LAN answer that carried no valid X-BC-Answer: it proves nothing, so the caller drops to the domain. */
+class NotOurs : IOException("The answer on the home network couldn’t be proved")
+
 /** One paired server: signs, seals and reads its answers. Knows nothing about Android, so it can be tried anywhere. */
 class Peer(
     val at: Address, private val device: String, private val server: ByteArray, private val secret: ByteArray,
-    private val sign: (ByteArray) -> ByteArray, private val dial: (Address) -> Socket, private val now: () -> Long = System::currentTimeMillis,
+    private val sign: (ByteArray) -> ByteArray, private val dial: (Address, Int) -> Socket, private val now: () -> Long = System::currentTimeMillis,
+    /** The home address to try first when it's known and the phone is on the local network, else null. */
+    private val lan: Address? = null,
 ) {
+    /** The shared key that proves a plain-http answer came from this server. Derived once, kept in memory only. */
+    private val answerKey: ByteArray by lazy { Envelope.answerKey(secret, server, device) }
+
+    /** The home address first, then the domain. Over the domain TLS proves the server; over home the X-BC-Answer does. */
+    private fun routes() = if (lan != null) listOf(lan, at) else listOf(at)
+
     private fun signed(purpose: String, id: String, time: Long, body: ByteArray) = listOf(
         "X-BC-Device" to device, "X-BC-Id" to id, "X-BC-Time" to "$time", "X-BC-Signature" to Envelope.b64(sign(Envelope.signedText(purpose, device, id, time, body))),
     )
+
+    /**
+     * One signed request whose plain-JSON answer is proved by its X-BC-Answer. Home first, then the domain. Over home a
+     * missing or wrong proof, any 401, and in fact every answer but a proved 200 is treated as "not this server" and
+     * drops to the domain, so a home answer can never refuse the phone or get it removed. Over the domain TLS is enough.
+     */
+    private fun fetch(purpose: String, method: String, path: String, id: String, time: Long, body: ByteArray?, most: Int): ByteArray {
+        val headers = signed(purpose, id, time, body ?: ByteArray(0))
+        val routes = routes()
+        var last: IOException? = null
+        for ((k, at) in routes.withIndex()) {
+            val home = at === lan; val more = k < routes.lastIndex
+            try {
+                val r = exchange(at, dial, method, path, headers, body, most, if (home) HOME_CONNECT else 10_000)
+                if (home) {
+                    if (r.status != 200 || !Envelope.answerOk(r.answer, answerKey, purpose, device, id, time, r.status, r.body)) throw NotOurs()
+                    return r.body
+                }
+                if (r.status != 200) throw Turned(r.status, detail(r.body))
+                return r.body
+            } catch (e: IOException) { last = e; if (home && more) continue else throw e }
+        }
+        throw last ?: IOException("The server doesn’t answer")
+    }
 
     /** Returns the server's receipt and how many bytes went out. */
     fun batch(lines: List<String>): Pair<String, Int> {
         val id = UUID.randomUUID().toString(); val t = now()
         val body = Envelope.seal(Envelope.gzip(lines.joinToString("\n").toByteArray()), server, Envelope.info("batch", device, id, t))
         if (body.size > MOST) throw Turned(413, "Too large")
-        return String(call(at, dial, "POST", "/ingest/v1/batches", signed("batch", id, t, body), body, 4 shl 20)) to body.size
+        return String(fetch("batch", "POST", "/ingest/v1/batches", id, t, body, 4 shl 20)) to body.size
     }
 
     /** The parts of a file that the server lacks. None when it has all of it. */
     fun file(sha: String, parts: Int): List<Int> {
-        val o = org.json.JSONObject(String(call(at, dial, "GET", "/ingest/v1/files/$sha", signed("file:$sha", UUID.randomUUID().toString(), now(), ByteArray(0)), null, 50_000)))
+        val o = org.json.JSONObject(String(fetch("file:$sha", "GET", "/ingest/v1/files/$sha", UUID.randomUUID().toString(), now(), null, 50_000)))
         return if (o.getBoolean("known")) missing(o, parts) else List(parts) { it }
     }
 
@@ -67,7 +102,7 @@ class Peer(
     fun part(sha: String, n: Int, size: Long, parts: Int, b: ByteArray): List<Int> {
         val id = UUID.randomUUID().toString(); val t = now()
         val body = Envelope.seal(b, server, Envelope.info("part:$sha:$n", device, id, t))
-        return missing(org.json.JSONObject(String(call(at, dial, "PUT", "/ingest/v1/files/$sha/$n?size=$size&parts=$parts", signed("part:$sha:$n", id, t, body), body, 50_000))), parts)
+        return missing(org.json.JSONObject(String(fetch("part:$sha:$n", "PUT", "/ingest/v1/files/$sha/$n?size=$size&parts=$parts", id, t, body, 50_000))), parts)
     }
 
     private fun missing(o: org.json.JSONObject, parts: Int): List<Int> {
@@ -77,7 +112,10 @@ class Peer(
         return l
     }
 
-    /** sessions, tags or approvals. */
+    /**
+     * sessions, tags or approvals. The answer is a sealed envelope with no X-BC-Answer, so it can't be proved on the
+     * home network; it always goes over the domain, where TLS proves the server.
+     */
     fun ask(what: String): String {
         val id = UUID.randomUUID().toString(); val t = now()
         val got = call(at, dial, "GET", "/ingest/v1/$what", signed(what, id, t, ByteArray(0)), null, 8 shl 20)
@@ -87,46 +125,63 @@ class Peer(
     fun approve(ident: String, number: Int?): String {
         require(ident.length <= 80 && ident.all { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' }) { "Odd id" }
         val body = "{\"number\":$number}".toByteArray()
-        return String(call(at, dial, "POST", "/ingest/v1/approvals/$ident", signed("approve:$ident", UUID.randomUUID().toString(), now(), body), body, 20_000))
+        return String(fetch("approve:$ident", "POST", "/ingest/v1/approvals/$ident", UUID.randomUUID().toString(), now(), body, 20_000))
     }
 
-    /** Opens the live copy. */
+    /**
+     * Opens the live copy. Home first, then proved by a sign-of-life whose MAC must check out. A home copy that can't
+     * be opened or proved drops to the domain, so it can never refuse or remove the phone.
+     */
     fun live(): Live {
-        val (s, i) = upgrade("/ingest/v1/live", "live")
-        return Live(s, i)
+        val (s, i, home) = upgrade("/ingest/v1/live", "live", skipHome = false)
+        val live = Live(s, i, home)
+        if (!home) return live.also { it.send(emptyList()) }
+        try { live.send(emptyList()); return live } catch (_: Exception) { runCatching { live.close() } }
+        val (s2, i2, _) = upgrade("/ingest/v1/live", "live", skipHome = true)
+        return Live(s2, i2, false).also { it.send(emptyList()) }
     }
 
     /** Opens the packets channel, framed like the live copy but with the purpose "packets". */
     fun openPackets(): PacketLink {
-        val (s, i) = upgrade("/ingest/v1/packets", "packets")
-        return PacketLink(Live(s, i))
+        val (s, i, home) = upgrade("/ingest/v1/packets", "packets", skipHome = false)
+        return PacketLink(Live(s, i, home))
     }
 
     /** What the server already keeps on disk for a run, or 0 when it has none or is too old to answer. */
     fun packetsHave(run: String): Int {
         require(Regex("[0-9a-fA-F-]{1,64}").matches(run)) { "Odd run" }
         val id = UUID.randomUUID().toString(); val t = now()
-        return try { org.json.JSONObject(String(call(at, dial, "GET", "/ingest/v1/packets/$run", signed("packets:$run", id, t, ByteArray(0)), null, 50_000))).optInt("have", 0) }
-        catch (_: Turned) { 0 }
+        return try { org.json.JSONObject(String(fetch("packets:$run", "GET", "/ingest/v1/packets/$run", id, t, null, 50_000))).optInt("have", 0) }
+        catch (_: Turned) { 0 } catch (_: NotOurs) { 0 }
     }
 
-    private fun upgrade(path: String, purpose: String): Pair<Socket, DataInputStream> {
-        val s = dial(at)
-        try {
-            s.soTimeout = 30_000
-            val key = Base64.getEncoder().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
-            s.getOutputStream().write(head("GET", path, at, signed(purpose, UUID.randomUUID().toString(), now(), ByteArray(0)) + listOf("Upgrade" to "websocket", "Connection" to "Upgrade", "Sec-WebSocket-Version" to "13", "Sec-WebSocket-Key" to key)))
-            val i = s.getInputStream().buffered()
-            val h = Http.head(i) ?: throw IOException("The server hung up")
-            if (h.status != 101) throw Turned(h.status, "No channel")
-            val want = Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
-            if (h["Sec-WebSocket-Accept"] != want || h["Sec-WebSocket-Extensions"] != null) throw IOException("The server answered with something else")
-            return s to DataInputStream(i)
-        } catch (e: Exception) { runCatching { s.close() }; throw e }
+    /**
+     * Opens the channel at [path]. Home first when it's known, unless [skipHome]; if opening the home copy fails, the
+     * domain follows. Returns the socket, the stream and whether it is the home network (where answers carry a MAC).
+     */
+    private fun upgrade(path: String, purpose: String, skipHome: Boolean): Triple<Socket, DataInputStream, Boolean> {
+        val routes = if (skipHome) listOf(at) else routes()
+        var err: Exception? = null
+        for ((k, at) in routes.withIndex()) {
+            val home = at === lan; val more = k < routes.lastIndex
+            val s = dial(at, if (home) HOME_CONNECT else 10_000)
+            try {
+                s.soTimeout = 30_000
+                val key = Base64.getEncoder().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
+                s.getOutputStream().write(head("GET", path, at, signed(purpose, UUID.randomUUID().toString(), now(), ByteArray(0)) + listOf("Upgrade" to "websocket", "Connection" to "Upgrade", "Sec-WebSocket-Version" to "13", "Sec-WebSocket-Key" to key, "X-BC-Mac" to "1")))
+                val i = s.getInputStream().buffered()
+                val h = Http.head(i) ?: throw IOException("The server hung up")
+                if (h.status != 101) throw Turned(h.status, "No channel")
+                val want = Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
+                if (h["Sec-WebSocket-Accept"] != want || h["Sec-WebSocket-Extensions"] != null) throw IOException("The server answered with something else")
+                return Triple(s, DataInputStream(i), home)
+            } catch (e: Exception) { runCatching { s.close() }; err = e; if (home && more) continue else throw e }
+        }
+        throw err ?: IOException("The server doesn’t answer")
     }
 
-    /** A small WebSocket client. One message out, one answer back. */
-    inner class Live(private val s: Socket, private val i: DataInputStream) : Closeable {
+    /** A small WebSocket client. One message out, one answer back. Over [home] every answer must carry the MAC. */
+    inner class Live(private val s: Socket, private val i: DataInputStream, val home: Boolean) : Closeable {
         private val random = SecureRandom()
 
         /** Sends one batch and waits for its answer. No lines means a sign of life. Returns the answer and the size. */
@@ -136,20 +191,31 @@ class Peer(
             if (body.size > MOST) throw Turned(413, "Too large")
             val head = "{\"id\":\"$id\",\"time\":$t,\"sig\":\"${Envelope.b64(sign(Envelope.signedText("live", device, id, t, body)))}\"}".toByteArray()
             frame(2, byteArrayOf((head.size shr 8).toByte(), head.size.toByte()) + head + body)
-            return text().also { if (id !in it && "\"error\"" !in it) throw IOException("The server sent something unreadable") } to body.size
+            return proved("live", id, t, text()).also { if (id !in it && "\"error\"" !in it) throw IOException("The server sent something unreadable") } to body.size
         }
 
-        /** Sends one already-built message under [purpose] and does not wait. For a channel that answers out of order. */
-        fun post(purpose: String, raw: ByteArray) {
+        /** Sends one already-built message under [purpose] and does not wait. Returns its id and time. */
+        fun post(purpose: String, raw: ByteArray): Pair<String, Long> {
             val id = UUID.randomUUID().toString(); val t = now()
             val body = Envelope.seal(Envelope.gzip(raw), server, Envelope.info(purpose, device, id, t))
             if (body.size > MOST) throw Turned(413, "Too large")
             val head = "{\"id\":\"$id\",\"time\":$t,\"sig\":\"${Envelope.b64(sign(Envelope.signedText(purpose, device, id, t, body)))}\"}".toByteArray()
             frame(2, byteArrayOf((head.size shr 8).toByte(), head.size.toByte()) + head + body)
+            return id to t
         }
 
-        /** Reads the next message as text, blocking. Throws when the socket closes. */
-        fun read(): String = text()
+        /** The next answer exactly as it arrived, MAC and all. */
+        fun raw(): String = text()
+
+        /**
+         * Strips and, on the home network, checks the MAC of a live answer for the message with [id]/[time]. An answer
+         * that is only JSON is the server's own error over the domain, but proves nothing over the home network.
+         */
+        fun proved(purpose: String, id: String, time: Long, text: String): String {
+            val json = Envelope.openMac(text, answerKey, purpose, device, id, time)
+            if (home) return json ?: throw NotOurs()
+            return json ?: text
+        }
 
         private fun frame(op: Int, b: ByteArray) {
             val o = ByteArrayOutputStream(b.size + 14)
@@ -188,22 +254,41 @@ class Peer(
 
     /** The packets channel over one [Live] socket: messages out under the purpose "packets", answers read as they come. */
     inner class PacketLink(private val ws: Live) : PacketWire, Closeable by ws {
+        /** The time of each message still waiting for an answer, by its id, to check the MAC of the answer it gets. */
+        private val sentAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
         override fun have(run: String) = packetsHave(run)
-        override fun send(raw: ByteArray) = ws.post("packets", raw)
-        override fun answer() = org.json.JSONObject(ws.read())
+        override fun send(raw: ByteArray) { val (id, t) = ws.post("packets", raw); sentAt[id] = t }
+        override fun answer(): org.json.JSONObject {
+            val raw = ws.raw()
+            val dot = raw.indexOf('.')
+            val json = if (dot == 64) raw.substring(dot + 1) else raw
+            val o = org.json.JSONObject(json)
+            val t = sentAt.remove(o.optString("id"))
+            if (ws.home && (t == null || ws.proved("packets", o.optString("id"), t, raw) != json)) throw NotOurs()
+            return o
+        }
     }
 
     companion object {
         /** The server takes no batch larger than this. */
         const val MOST = 8 shl 20
+        /** A short connect on the home network, so falling back to the domain is quick when nothing answers there. */
+        const val HOME_CONNECT = 1500
+
+        /** The status, the body, and the X-BC-Answer header, if any, of one answer. */
+        class Resp(val status: Int, val body: ByteArray, val answer: String?)
 
         private fun head(method: String, path: String, at: Address, headers: List<Pair<String, String>>): ByteArray {
             val name = if (':' in at.host) "[${at.host}]" else at.host
             return (Head("$method $path HTTP/1.1", listOf("Host" to (if (at.port == if (at.tls) 443 else 80) name else "$name:${at.port}"), "User-Agent" to "Backchatter") + headers).toString() + "\r\n").toByteArray()
         }
 
+        /** The "detail" an error carries, for the owner to read. */
+        fun detail(body: ByteArray): String = Regex("\"detail\"\\s*:\\s*\"([^\"\\\\]{1,200})\"").find(String(body))?.groupValues?.get(1) ?: ""
+
         /** One request on its own connection. Follows no redirects, and refuses an answer larger than [most]. */
-        fun call(at: Address, dial: (Address) -> Socket, method: String, path: String, headers: List<Pair<String, String>>, body: ByteArray?, most: Int): ByteArray = dial(at).use { s ->
+        fun exchange(at: Address, dial: (Address, Int) -> Socket, method: String, path: String, headers: List<Pair<String, String>>, body: ByteArray?, most: Int, connectMs: Int): Resp = dial(at, connectMs).use { s ->
             s.soTimeout = 60_000
             val extra = if (body == null) emptyList() else listOf("Content-Length" to "${body.size}")
             s.getOutputStream().run { write(head(method, path, at, headers + extra + ("Connection" to "close"))); body?.let(::write); flush() }
@@ -217,8 +302,14 @@ class Peer(
             try {
                 Http.copy(Http.responseBody(h, method), h, i, null) { b, n -> if (out.size() + n > most || System.nanoTime() > end) throw IOException("The server’s answer is too large"); out.write(b, 0, n) }
             } catch (e: NumberFormatException) { throw IOException("The server sent something unreadable") }
-            if (h.status != 200) throw Turned(h.status, Regex("\"detail\"\\s*:\\s*\"([^\"\\\\]{1,200})\"").find(out.toString("UTF-8"))?.groupValues?.get(1) ?: "")
-            out.toByteArray()
+            Resp(h.status, out.toByteArray(), h["X-BC-Answer"])
+        }
+
+        /** Like [exchange], but the answer must be 200 or it throws. For the domain and for pairing, never the home network. */
+        fun call(at: Address, dial: (Address, Int) -> Socket, method: String, path: String, headers: List<Pair<String, String>>, body: ByteArray?, most: Int, connectMs: Int = 10_000): ByteArray {
+            val r = exchange(at, dial, method, path, headers, body, most, connectMs)
+            if (r.status != 200) throw Turned(r.status, detail(r.body))
+            return r.body
         }
     }
 }
