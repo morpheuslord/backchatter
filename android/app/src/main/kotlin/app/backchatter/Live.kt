@@ -23,6 +23,8 @@ object Live : EventChannel.StreamHandler {
 
     /** Something other than traffic changed, such as a capture that ended. */
     fun changed() = main.post { if (!CaptureService.on) { up = -1; recent.clear() }; sink?.success(mapOf("changed" to true)) }
+    /** A list on some screen has something new. */
+    fun tell(what: String, more: Map<String, Any?> = emptyMap()) = main.post { sink?.success(mapOf("new" to what) + more) }
     fun minute(): List<List<Long>> = recent.toList()
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) { sink = events }

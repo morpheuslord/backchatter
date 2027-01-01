@@ -6,9 +6,9 @@ object Secrets {
 
     private const val KEYS = "password|passwd|pwd|pass|token|access_token|refresh_token|id_token|secret|client_secret|api_key|apikey|api-key|session|sessionid|session_id|sid|auth|otp|pin|cvv|card_number|csrf|csrf_token|xsrf"
     private val HEADER = Regex("(?im)^((?:proxy-)?authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-access-token)(:[ \\t]*)([^\\r\\n]+)")
-    private val JSON = Regex("(?i)(\"(?:$KEYS)\"\\s*:\\s*\")((?:[^\"\\\\]|\\\\.)+)(\")")
+    private val JSON = Regex("(?i)(\"(?:$KEYS)\"\\s*:\\s*\")((?:[^\"\\\\]++|\\\\.)++)(\")")
     private val FORM = Regex("(?i)((?:^|[?&\\s])(?:$KEYS)=)([^&\\s\"']+)", RegexOption.MULTILINE)
-    private val JWT = Regex("eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{4,}")
+    private val JWT = Regex("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}+\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{4,}")
     private val HIDDEN = Regex("⟨hidden (\\d+)⟩")
 
     /** The text with every secret replaced by a numbered note, and the secrets in that order. */
@@ -35,7 +35,7 @@ object Secrets {
     /** Puts the secrets back before the text is sent. */
     fun restore(text: String, kept: List<String>) = HIDDEN.replace(text) { m -> kept.getOrNull(m.groupValues[1].toInt() - 1) ?: m.value }
 
-    private val MAIL = Regex("[A-Za-z0-9._+-]{1,64}(?:@|%40)[A-Za-z0-9-]{1,60}(?:\\.[A-Za-z0-9-]{2,24}){1,4}")
+    private val MAIL = Regex("(?<![A-Za-z0-9._+-])[A-Za-z0-9._+-]{1,64}(?:@|%40)[A-Za-z0-9-]{1,60}(?:\\.[A-Za-z0-9-]{2,24}){1,4}")
     private val PLACE = Regex("(?i)\"?(?:lat|latitude|geo_lat)\"?\\s*[=:]\\s*\"?(-?\\d{1,2}\\.\\d{3,})\"?[^0-9-]{1,40}?(?:lon|lng|long|longitude|geo_lon)\"?\\s*[=:]\\s*\"?(-?\\d{1,3}\\.\\d{3,})")
     private val ADS = Regex("(?i)\"?(?:gaid|aaid|adid|ad_id|advertising_id|advertisingid|idfa|rdid|google_aid|gps_adid|ifa)\"?\\s*[=:]\\s*\"?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})")
     private val DEVICE = Regex("(?i)\"?(?:android_id|device_id|deviceid|udid|imei|serial|install_id|installation_id)\"?\\s*[=:]\\s*\"?([0-9a-zA-Z-]{8,64})")

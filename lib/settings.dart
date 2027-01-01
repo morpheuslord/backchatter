@@ -18,6 +18,7 @@ class SettingsPage extends StatelessWidget {
       access('Usage access', 'Tells which app is open', p.usage, 'usage'),
       access('Background use', 'Long recordings keep running', p.battery, 'battery'),
       Line(title: 'Start with the phone', sub: 'In Android’s VPN settings, turn on Always-on for Backchatter', onTap: () => Phone.ask('settings', 'android.net.vpn.SETTINGS')),
+      Line(title: 'Lock with your fingerprint', sub: p.secure ? 'Asks after the screen was off, or after 5 minutes away. Also blocks screenshots.' : 'Set a screen lock in Android first', lines: 2, end: Toggle(p.lock, p.secure ? (v) { p.set('lock', v ? null : 'off'); p.glance(); } : null, name: 'Lock with your fingerprint')),
       const Head('Kept on this phone'),
       const Facts([('Network logs', '7 days'), ('Captures', '7 days'), ('App records', 'Until you delete them')]),
       Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 8), child: Text('Everything is encrypted with a key in the phone’s secure hardware. It isn’t part of any backup.', style: sans(13, c: t.dim))),
