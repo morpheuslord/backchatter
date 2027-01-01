@@ -30,6 +30,12 @@ Future<bool> sendsPackets(BuildContext context, String title, String yes, String
   Padding(padding: const EdgeInsets.fromLTRB(16, 18, 16, 4), child: Row(spacing: 8, children: [Btn(no, () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn(yes, () => Navigator.pop(c, true), wide: true)])),
 ]) ?? false;
 
+/// The first time whole packets ever stream, the owner is asked once, since the server turning it on is what went unseen.
+Future<bool> sendsStream(BuildContext context) async => await sheet<bool>(context, 'Send whole packets?', (c) => [
+  Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Every packet your phone sends and receives goes to your server in real time, on Wi-Fi and on mobile data. Anything not encrypted inside stays readable there, and the encrypted packets of bank, payment and health apps go as they are too. They’re kept on this phone only while the server can’t be reached. You can stop this any time.', style: sans(14, c: c.t.dim))),
+  Padding(padding: const EdgeInsets.fromLTRB(16, 18, 16, 4), child: Row(spacing: 8, children: [Btn('Keep off', () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn('Send them', () => Navigator.pop(c, true), wide: true)])),
+]) ?? false;
+
 /// A time in the middle of a sentence.
 String _at(int ms) => day(ms) == 'Today' ? 'at ${hm(ms)}' : when(ms).replaceFirst('Yesterday', 'yesterday');
 
@@ -47,7 +53,7 @@ class ServerLinkPage extends StatefulWidget {
 
 class _ServerLinkPageState extends State<ServerLinkPage> {
   Rec? s;
-  bool setup = false, busy = false;
+  bool setup = false, busy = false, askedStream = false;
   int tab = 0, beats = 0;
   List<Rec> waiting = const [];
   List<Rec>? sent;
@@ -69,7 +75,31 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
   @override
   void dispose() { _beat?.cancel(); Phone.it.about('link').removeListener(load); paste.dispose(); super.dispose(); }
 
-  Future<void> load() async { final r = await Phone.row('link.state'); if (mounted) setState(() => s = r); }
+  Future<void> load() async { final r = await Phone.row('link.state'); if (mounted) { setState(() => s = r); maybeAskStream(); } }
+
+  /// Whether the server takes whole packets.
+  bool get _takesPackets => ((s?['takes'] as List?)?.cast<String>() ?? const []).contains('packets');
+
+  /// Asks once, the first time the server takes packets and the owner hasn't decided, since the switch starts on.
+  void maybeAskStream() {
+    if (askedStream || !on || !_takesPackets || s?['streamOk'] == true) return;
+    if ((s?['options'] as Map?)?['stream'] != true) return; // switch already off: they said no, don't nag
+    askedStream = true;
+    confirmStream();
+  }
+
+  /// Shows the first-time confirmation. On yes, streaming starts; on no, the switch goes off.
+  Future<void> confirmStream() async {
+    final ok = await sendsStream(context);
+    if (!mounted) return;
+    _take(await _ask<Map>(context, ok ? 'link.streamOk' : 'link.option', ok ? null : {'key': 'stream', 'on': false}));
+  }
+
+  /// The stop switch. Turning it on for the first time asks once; after that it just sends or stops.
+  Future<void> stream(bool v) async {
+    if (v && s?['streamOk'] != true) return confirmStream();
+    _take(await _ask<Map>(context, 'link.option', {'key': 'stream', 'on': v}));
+  }
   void _take(Map? r) { if (r != null && mounted) setState(() => s = Rec.from(r)); }
 
   /// Whether the digits were confirmed on the server. Asked quietly, since no answer yet is normal.
@@ -223,6 +253,7 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
     final r = s!, o = Map<String, dynamic>.from(r['options'] as Map), n = (r['waiting'] as Map).values.fold<int>(0, (a, b) => a + (b as int)), now = DateTime.now().millisecondsSinceEpoch;
     final trouble = r['trouble'] as String?, idle = r['idle'] as String?, last = r['last'] as int, next = r['next'] as int, refused = r['refused'] as int, dropped = r['dropped'] as int, live = r['line'] as String, days = (r['days'] as List).cast<int>();
     final mobile = (r['mobile'] as List).cast<int>(), packetBytes = r['packetBytes'] as int, packetLimit = r['packetLimit'] as int, takes = (r['takes'] as List).cast<String>();
+    final streamOn = o['stream'] == true, streamOk = r['streamOk'] == true, packetSent = r['packetSent'] as int, packetSentMobile = r['packetSentMobile'] as int;
     final (title, color, sub) = trouble != null && live != 'on' ? ('Can’t send right now', t.stop, trouble)
         : live == 'on' ? ('Live', t.read, 'Your server gets new entries as they happen')
         : n == 0 ? ('Up to date', t.ok, last == 0 ? 'Nothing to send yet' : 'Last sent ${_at(last)}')
@@ -246,10 +277,12 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(day(now - 13 * 86400000), style: sans(12.5, c: t.dim)), Text('Today', style: sans(12.5, c: t.dim))])),
         if (mobile.any((d) => d > 0)) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text('Of today, ${size(mobile.last)} on mobile data. Live forwarding sends a second copy, so it about doubles the data used.', style: sans(13, c: t.dim))),
       ],
-      if (takes.contains('packets') || packetBytes > 0) ...[
+      if (takes.contains('packets') || packetBytes > 0 || packetSent > 0) ...[
         const Head('Network packets'),
-        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('Every packet of your phone’s traffic goes to your server in real time, encrypted or not, so anything unencrypted inside stays readable there. They’re kept on this phone only while the server can’t be reached.', style: sans(13, c: t.dim))),
-        Line(icon: LucideIcons.package, title: 'Kept here while the server is off', sub: packetBytes > 0 ? '${size(packetBytes)} waiting, up to ${size(packetLimit)}' : 'Up to ${size(packetLimit)}, then the oldest go first', lines: 2, onTap: () => packetSize(packetLimit)),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('Every packet of your phone’s traffic goes to your server in real time, on Wi-Fi and on mobile data, encrypted or not, so anything unencrypted inside stays readable there. They’re kept on this phone only while the server can’t be reached. The switch below stops it.', style: sans(13, c: t.dim))),
+        Line(icon: LucideIcons.package, title: 'Send whole packets', sub: !streamOn ? 'Off. Nothing is sent or kept.' : streamOk ? 'On. Goes to your server as it happens.' : 'Waiting for your go-ahead', lines: 2, end: Toggle(streamOn, stream, name: 'Send whole packets')),
+        if (packetSent > 0) Line(icon: LucideIcons.upload, title: 'Sent to your server', sub: packetSentMobile > 0 ? '${size(packetSent)}, of it ${size(packetSentMobile)} on mobile data' : size(packetSent), lines: 2),
+        Line(icon: LucideIcons.hardDrive, title: 'Kept here while the server is off', sub: packetBytes > 0 ? '${size(packetBytes)} waiting, up to ${size(packetLimit)}' : 'Up to ${size(packetLimit)}, then the oldest go first', lines: 2, onTap: () => packetSize(packetLimit)),
       ],
       const Head('When to send'),
       Line(icon: LucideIcons.wifi, title: 'Only on Wi-Fi', sub: o['wifi'] == true ? null : 'Also uses mobile data', end: Toggle(o['wifi'] == true, (v) => option('wifi', v), name: 'Only on Wi-Fi')),

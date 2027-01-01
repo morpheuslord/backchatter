@@ -67,7 +67,14 @@ object Link {
     fun stage(c: Context) = prefs(c).getInt("stage", NONE)
     fun stage(c: Context, to: Int) { if (stage(c) != to) { prefs(c).edit().putInt("stage", to).commit(); Live.tell("link") } }
     fun sends(c: Context, group: String) = prefs(c).getBoolean("kind:$group", group != "raw" && group != "packets")
-    fun option(c: Context, key: String) = prefs(c).getBoolean(key, key in setOf("wifi", "mask"))
+    // "wifi" now defaults off, so sending (packets included) uses mobile data too by default. "stream" is the owner's
+    // stop switch for whole-packet streaming and starts on; "mask" stays on by default.
+    fun optionDefault(key: String) = key in setOf("mask", "stream")
+    fun option(c: Context, key: String) = prefs(c).getBoolean(key, optionDefault(key))
+
+    /** Whole packets stream only when the stop switch is on and the owner gave the first-time go-ahead. Pure, for tests. */
+    fun mayStream(stopSwitch: Boolean, confirmed: Boolean) = stopSwitch && confirmed
+    fun streaming(c: Context) = mayStream(option(c, "stream"), prefs(c).getBoolean("streamOk", false))
 
     fun dbOf(store: Store) = object : Db {
         override fun all(sql: String, vararg args: Any?) = store.all(sql, *args)
@@ -120,6 +127,7 @@ object Link {
             "link.off" -> { off(c, store); null }
             "link.kind" -> { kind(c, store, call.argument<String>("kind")!!, call.argument<Boolean>("on") == true); state(c, store) }
             "link.option" -> { option(c, call.argument<String>("key")!!, call.argument<Boolean>("on") == true); state(c, store) }
+            "link.streamOk" -> { prefs(c).edit().putBoolean("streamOk", true).putBoolean("stream", true).commit(); if (prefs(c).getBoolean("started", false)) Sender.wake(c); state(c, store) }
             "link.packetLimit" -> { prefs(c).edit().putLong("packetLimit", (call.arguments as Number).toLong().coerceIn(16L shl 20, 16L shl 30)).apply(); state(c, store) }
             "link.now" -> { need(c); Sender.now(c, store); state(c, store) }
             "link.refused" -> queue(store).refused()
@@ -139,7 +147,8 @@ object Link {
         val p = prefs(c); val q = queue(store); val counts = q.counts()
         return mapOf(
             "stage" to p.getInt("stage", NONE), "started" to p.getBoolean("started", false), "host" to p.getString("url", null)?.substringAfter("://"), "digits" to p.getString("digits", null), "lab" to p.getBoolean("own", false),
-            "kinds" to Queue.GROUPS.associateWith { sends(c, it) }, "options" to listOf("wifi", "charging", "mask", "round", "live").associateWith { option(c, it) },
+            "kinds" to Queue.GROUPS.associateWith { sends(c, it) }, "options" to listOf("wifi", "charging", "mask", "round", "live", "stream").associateWith { option(c, it) },
+            "streamOk" to p.getBoolean("streamOk", false), "packetSent" to p.getLong("psent", 0), "packetSentMobile" to p.getLong("psentMobile", 0),
             "waiting" to counts.filterKeys { !it.startsWith("refused:") }, "refused" to counts.filterKeys { it.startsWith("refused:") }.values.sum(), "dropped" to p.getInt("dropped", 0),
             "last" to p.getLong("last", 0), "trouble" to p.getString("trouble", null), "next" to p.getLong("next", 0), "days" to Sender.days(c), "mobile" to Sender.mobile(c), "recording" to (store.running() != null && CaptureService.on),
             "takes" to p.getStringSet("takes", emptySet())!!.toList(), "packetLimit" to packetLimit(c), "packetBytes" to packets(store).let { pk -> pk.runs().sumOf { pk.bytes(it) } },
@@ -205,7 +214,7 @@ object Link {
     }
 
     private fun option(c: Context, key: String, on: Boolean) {
-        require(key in setOf("wifi", "charging", "mask", "round", "live"))
+        require(key in setOf("wifi", "charging", "mask", "round", "live", "stream"))
         prefs(c).edit().putBoolean(key, on).commit()
         if (prefs(c).getBoolean("started", false)) { SendJob.plan(c); Sender.wake(c) }
     }
