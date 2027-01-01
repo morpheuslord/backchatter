@@ -154,10 +154,9 @@ async def recall(ticket: str, purpose: str) -> dict:
     return t | {"challenge": crypto.unb64(t["challenge"])}
 
 
-async def slow_down(request: Request, what: str, most: int = 20, everyone: int | None = None) -> None:
+async def slow_down(request: Request, what: str, most: int = 20) -> None:
+    """Per visitor only. A total for everyone would let a stranger use it up and keep the owner out."""
     await limit(f"{what}:{visitor(request)}", most, 300)
-    if everyone:
-        await limit(f"{what}:all", everyone, 3600)
 
 
 async def creation(purpose: str) -> dict:
@@ -269,7 +268,7 @@ async def setup_code() -> str:
 
 @router.post("/setup/begin", dependencies=[Depends(setup_gate)])
 async def setup_begin(c: Code, request: Request):
-    await slow_down(request, "setup", 10, 100)
+    await slow_down(request, "setup", 10)
     if (await db.row("SELECT count(*) AS n FROM passkeys"))["n"]:
         raise HTTPException(409, "This server already has an owner")
     if not hmac.compare_digest(c.code.strip().encode(), (await setup_code()).encode()):
@@ -339,7 +338,7 @@ async def approval(ident: str, request: Request, response: Response):
 
 @router.post("/recover", dependencies=[Depends(setup_gate)])
 async def recover(c: Code, request: Request, response: Response):
-    await slow_down(request, "recover", 6, 100)
+    await slow_down(request, "recover", 6)
     if not await db.run("UPDATE recovery_codes SET used=now() WHERE hash=%s AND used IS NULL", sha(c.code.strip().lower())):
         raise HTTPException(403, "That code is wrong or already used")
     await start(request, response, None, None)

@@ -24,6 +24,7 @@ def test_recovery_codes_are_limited(services, owner):
     assert tries(7, "192.0.2.7") == [403] * 6 + [429]
     assert tries(3, "2001:db8:1:2::1") + tries(4, "2001:db8:1:2:ffff::9") == [403] * 6 + [429]  # one visitor, two addresses
     assert tries(1, "2001:db8:1:3::1") == [403]
+    assert {tries(1, f"198.51.100.{n}")[0] for n in range(1, 131)} == {403}  # many strangers can't shut out the owner
 
 
 def test_strangers_are_refused_before_their_upload_is_read(services):
