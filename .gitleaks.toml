@@ -15,3 +15,10 @@ condition = "AND"
 paths = ['''^security/semgrep/dart\.fixture$''', '''^\.github/actions/flutter/action\.yml$''']
 regexTarget = "line"
 regexes = ['''(Zm9vYmFyYmF6cXV4MTIz|foobarbazqux123)''', '''key: flutter-3'''] # Gitleaks also looks at the decoded text
+
+[[allowlists]]
+description = "In commit c9bf708 only: the public half of a made-up test key, whose private half is the bytes 32 to 63. The tests now work it out"
+condition = "AND"
+paths = ['''^server/backend/tests/answer-proof\.json$''']
+regexTarget = "secret"
+regexes = ['''^NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ$''']

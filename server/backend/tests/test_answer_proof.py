@@ -16,6 +16,7 @@ FILE = Path(__file__).with_name("answer-proof.json")
 def test_the_app_is_tested_against_our_own_proofs(monkeypatch):
     from backchatter import crypto, ingest
 
+    # Made-up keys: the bytes 0 to 31 and 32 to 63. The app's test makes the same ones.
     phone, server = (x25519.X25519PrivateKey.from_private_bytes(bytes(range(a, a + 32))) for a in (0, 32))
     monkeypatch.setattr(crypto, "private_key", lambda name: server)
     d = {"id": "ph_test", "seal_key": crypto.public_raw(phone)}
@@ -24,7 +25,7 @@ def test_the_app_is_tested_against_our_own_proofs(monkeypatch):
     for purpose, body in (("live", {"id": ident, "stored": 1, "duplicate": 0, "refused": []}), ("packets", {"id": ident, "run": "run", "have": 3})):
         text = json.dumps(body)
         answers[purpose] = {"json": text, "answer": f"{ingest.mac(d, purpose, ident, when, 200, text.encode())}.{text}"}
-    made = {"device": d["id"], "id": ident, "time": int(when), "server_key": crypto.b64(crypto.public_raw(server)), "answers": answers}
+    made = {"device": d["id"], "id": ident, "time": int(when), "answers": answers}
     if os.environ.get("UPDATE_PROOF"):
         FILE.write_text(json.dumps(made, indent=2) + "\n")
     assert json.loads(FILE.read_text()) == made
