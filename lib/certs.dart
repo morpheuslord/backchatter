@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'cert.dart';
 import 'figures.dart';
 import 'phone.dart';
 import 'steps.dart';
@@ -81,6 +82,7 @@ class _CertsPageState extends State<CertsPage> {
           Verdict(widget.pkg, Rec.from(r['says'] as Map), reading: i == null),
           if ((r['says'] as Map)['copy'] != null) CopyLine(widget.pkg, on: (r['says'] as Map)['copy'] == 'on', then: load),
           if (servers.isNotEmpty) const Head('Servers it contacted', top: 14),
+          if (servers.isNotEmpty) _say(context, 'These are the certificates the servers showed. Use them to check pins, who issued each one, when it expires, and whether it can be intercepted. Each is public and holds no private key, so it can’t decrypt traffic by itself.'),
           for (final s in servers) _server(s),
           if (servers.isEmpty) const Empty(LucideIcons.server, 'No servers yet', 'Servers are listed once the app contacts them while watching is on. Then you can get their certificates here.'),
         ],
@@ -93,7 +95,11 @@ class _CertsPageState extends State<CertsPage> {
             for (final x in _recs(i['signer'])) CertLine(x, icon: LucideIcons.penLine, sub: 'Only its owner can publish updates'),
             for (final x in _recs(i['older'])) CertLine(x, icon: LucideIcons.history, sub: 'An earlier key of the same maker'),
             const Head('Certificate files'),
-            for (final x in files) CertLine(x, sub: x['file'] as String),
+            for (final x in files)
+              if (x['replaced'] == true)
+                Line(icon: LucideIcons.badgeAlert, title: x['name'] as String, subColor: t.wait, lines: 3, sub: 'An older certificate, replaced. You can remove it on the Backchatter certificate page.', onTap: () => context.go(const CertificatePage()))
+              else
+                CertLine(x, sub: x['file'] as String),
             if (files.isEmpty) _say(context, 'None. This app brings no certificates of its own.'),
             if (_words(i['stores']).isNotEmpty) ...[const Head('Key stores'), _say(context, 'These files hold keys behind a password. They’re listed by name only.'), for (final s in _words(i['stores'])) Line(icon: LucideIcons.fileKey, title: s, data: true)],
             const Head('Pinned keys in its code'),

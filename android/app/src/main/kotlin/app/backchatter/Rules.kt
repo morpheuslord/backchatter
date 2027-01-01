@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.content.res.XmlResourceParser
 import android.net.Uri
 import android.provider.Settings
 import android.provider.Telephony
@@ -18,7 +17,12 @@ import org.xmlpull.v1.XmlPullParser
 
 /** Which apps may be decrypted, and which would show anything. */
 object Readable {
-    private val WORDS = Regex("bank|upi|wallet|paytm|phonepe|gpay|nbu\\.paisa|paisa|bhim|payment|paypal|stripe|revolut|wise|venmo|cashapp|razorpay|cred\\.club|dreamplug|authenticator|authy|otp|passw|keepass|bitwarden|1password|onepassword|lastpass|dashlane|enpass|proton\\.android\\.pass|health|medic|doctor|hospital|clinic|pharm|fitbit|period|pregnan|diabet|insulin|therapy|aadhaar|uidai|digilocker|trading|broker|zerodha|groww|crypto|coinbase|binance")
+    // Whole words only, so "crypto" matches the money term but not "cryptogram". A few genuine prefixes (passw, medic,
+    // pharm, pregnan, diabet) keep their longer forms.
+    private val WORDS = Regex("\\b(?:bank|upi|wallet|paytm|phonepe|gpay|nbu\\.paisa|paisa|bhim|payment|paypal|stripe|revolut|wise|venmo|cashapp|razorpay|cred\\.club|dreamplug|authenticator|authy|otp|passw[a-z]*|keepass|bitwarden|1password|onepassword|lastpass|dashlane|enpass|proton\\.android\\.pass|health|medic[a-z]*|doctor|hospital|clinic|pharm[a-z]*|fitbit|period|pregnan[a-z]*|diabet[a-z]*|insulin|therapy|aadhaar|uidai|digilocker|trading|broker|zerodha|groww|crypto|coinbase|binance)\\b")
+
+    /** Whether a money, password, code or health term appears as a whole word. Pure, for testing. */
+    internal fun wordMatch(s: String) = WORDS.containsMatchIn(s.lowercase())
 
     private val answers = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
     /** Android can give the number of a removed app to another one. */
@@ -41,18 +45,18 @@ object Readable {
     }
 
     /** Also works for an app that is gone, by its name alone. */
-    fun isPrivate(c: Context, pkg: String) = WORDS.containsMatchIn(pkg.lowercase()) || runCatching { private(c, c.packageManager.getApplicationInfo(pkg, 0)) }.getOrNull() != null
+    fun isPrivate(c: Context, pkg: String) = wordMatch(pkg) || runCatching { private(c, c.packageManager.getApplicationInfo(pkg, 0)) }.getOrNull() != null
 
-    /** Whether an app handles money, passwords, codes or health. Used for blocking and for the server, not for reading. */
+    /** Whether an app handles money, passwords, codes or health. Drives a one-line warning when picking one, and keeps it off the block list. Not used for reading. */
     private fun private(c: Context, a: ApplicationInfo): String? {
         val pm = c.packageManager
-        val name = a.packageName.lowercase() + " " + pm.getApplicationLabel(a).toString().lowercase()
-        if (WORDS.containsMatchIn(name)) return "Bank, payment, password and health apps are never read"
-        if (pm.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay")), 0).any { it.activityInfo.packageName == a.packageName }) return "Payment apps are never read"
+        val name = a.packageName + " " + pm.getApplicationLabel(a).toString()
+        if (wordMatch(name)) return "Bank, payment, password or health app"
+        if (pm.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay")), 0).any { it.activityInfo.packageName == a.packageName }) return "Payment app"
         for (s in listOf("android.service.autofill.AutofillService", "android.service.credentials.CredentialProviderService", "android.nfc.cardemulation.action.HOST_APDU_SERVICE"))
-            if (a.packageName !in browsers(pm) && pm.queryIntentServices(Intent(s), 0).any { it.serviceInfo.packageName == a.packageName }) return "Password and card apps are never read"
+            if (a.packageName !in browsers(pm) && pm.queryIntentServices(Intent(s), 0).any { it.serviceInfo.packageName == a.packageName }) return "Password or card app"
         val asks = runCatching { @Suppress("DEPRECATION") pm.getPackageInfo(a.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions }.getOrNull().orEmpty()
-        if (asks.any { it.startsWith("android.permission.health.") || it == "android.permission.BODY_SENSORS" }) return "Health apps are never read"
+        if (asks.any { it.startsWith("android.permission.health.") || it == "android.permission.BODY_SENSORS" }) return "Health app"
         return null
     }
 
@@ -61,9 +65,9 @@ object Readable {
     ).map { it.activityInfo.packageName }.toSet()
 
     private fun trustsUser(c: Context, a: ApplicationInfo): Boolean = runCatching {
-        val r = c.packageManager.getResourcesForApplication(a)
-        val id = r.assets.openXmlResourceParser("AndroidManifest.xml").use { m -> m.find("application") { m.getAttributeResourceValue("http://schemas.android.com/apk/res/android", "networkSecurityConfig", 0) } } ?: 0
+        val id = Trust.configId(a)
         if (id == 0) return false
+        val r = c.packageManager.getResourcesForApplication(a)
         var debug = 0
         r.getXml(id).use { x ->
             while (x.next() != XmlPullParser.END_DOCUMENT) {
@@ -73,8 +77,6 @@ object Readable {
         }
         false
     }.getOrDefault(false)
-
-    private fun <T> XmlResourceParser.find(tag: String, read: () -> T): T? { while (next() != XmlPullParser.END_DOCUMENT) if (eventType == XmlPullParser.START_TAG && name == tag) return read(); return null }
 
     /** Blocking these could lock the owner out of the phone, so no rule can. */
     fun untouchable(c: Context, pkg: String): String? {

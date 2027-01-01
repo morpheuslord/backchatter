@@ -106,8 +106,6 @@ class Interceptor(
                     return
                 }
                 client = s
-                // The name can turn up only here. Nothing was read yet, and the next connection passes untouched.
-                if (never(host)) { skip += "${o.uid} $host"; if (o.host == null) skip += "${o.uid} ${o.address.address.hostAddress}"; sink.refused(o.uid, host, "Bank, payment, password and health sites are never read"); return }
             }
             val up = dial(o.address)
             open += up
