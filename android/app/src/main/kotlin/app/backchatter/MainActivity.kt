@@ -51,6 +51,8 @@ class MainActivity : FlutterActivity() {
                 in Regex("copy\\..+") -> own(result) { TestCopy.answer(this, store, call) }
                 in Regex("clone\\..+") -> own(result) { Clone.answer(this, store, call) }
                 in Regex("map\\..+") -> own(result) { Street.answer(this, store, call) }
+                in Regex("burp\\..+") -> own(result) { ToBurp.answer(this, call) }
+                in Regex("root\\..+") -> own(result) { Root.answer(this, call) }
                 "lab" -> if (lab > 0 && call.arguments != "close") result.success(lab) else if (call.arguments == "open") {
                     if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) result.error("cant", "Set a screen lock in Android first", null)
                     else prove("Open the Lab for 15 minutes") { ok -> if (ok) labUntil = android.os.SystemClock.elapsedRealtime() + 15 * 60_000; result.success(lab) }
@@ -177,6 +179,7 @@ class MainActivity : FlutterActivity() {
                 "lock" to wantsLock, "secure" to getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure, "on" to CaptureService.on, "vpn" to (VpnService.prepare(this) == null), "usage" to Use.allowed(this),
                 "battery" to getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
                 "running" to store.running(), "reading" to Decrypt.session?.let { mapOf("pkg" to it.pkg, "until" to it.until, "hold" to it.proxy.hold, "holdAnswers" to it.proxy.holdAnswers, "held" to it.proxy.held.size) },
+                "burp" to ToBurp.status(), "root" to mapOf("have" to Root.have(), "on" to (Root.session != null), "until" to Root.session?.until),
                 "ca" to Certificate.status(this), "ended" to getSharedPreferences("app", MODE_PRIVATE).getString("decryptEnd", null), "requests" to store.one("SELECT COUNT(*) AS n FROM http")?.get("n"),
                 "verdict" to getSharedPreferences("app", MODE_PRIVATE).getString("decryptVerdict", null)?.let { j -> runCatching { org.json.JSONObject(j).let { o -> o.keys().asSequence().associateWith { k -> o.get(k) } } }.getOrNull() },
             )

@@ -329,6 +329,8 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
         ),
         if (!shut && target != null) StepLog('decrypt', target, label: name, title: r != null ? 'What is happening' : 'What happened last time'),
         if (installed) const Padding(padding: EdgeInsets.only(left: 40), child: Note('Remove the certificate in Android’s settings when you finish.')),
+        if (!never) BurpSection(target: target),
+        if (!never && p.root['have'] == true) RootSection(target: target),
         const Head('Certificates you added'), AddedCertificates(key: ValueKey('$installed$file')),
         if (p.ca['made'] == true) Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Align(alignment: Alignment.centerLeft, child: Btn('Delete the certificate’s key', () async {
           if (!await sure(context, 'Delete the certificate’s key?', 'The installed certificate stops working at once. Remove it from Android’s settings too.', 'Delete')) return;
@@ -354,6 +356,126 @@ class AddedCertificates extends StatelessWidget {
       ),
     ]);
   });
+}
+
+/// Sends one chosen app's traffic to Burp instead of reading it here. Burp does its own interception,
+/// so the phone needs Burp's certificate installed the usual way. Only the target app is sent on.
+class BurpSection extends StatefulWidget {
+  const BurpSection({super.key, this.target});
+  final String? target;
+  @override
+  State<BurpSection> createState() => _BurpSectionState();
+}
+
+class _BurpSectionState extends State<BurpSection> {
+  late final host = TextEditingController(text: Phone.it.prefs['burpHost'] ?? '');
+  late final port = TextEditingController(text: Phone.it.prefs['burpPort'] ?? '8080');
+  bool busy = false, checking = false;
+  bool? reachable;
+  @override
+  void dispose() { host.dispose(); port.dispose(); super.dispose(); }
+
+  int get _port => int.tryParse(port.text.trim()) ?? 0;
+
+  Future<void> check() async {
+    final err = await Phone.ask<String>('burp.check', {'host': host.text.trim(), 'port': _port});
+    if (!mounted) return;
+    if (err != null) { context.say(err); return; }
+    setState(() { checking = true; reachable = null; });
+    final ok = await Phone.ask<bool>('burp.reachable', {'host': host.text.trim(), 'port': _port}) ?? false;
+    if (mounted) setState(() { checking = false; reachable = ok; });
+  }
+
+  Future<void> start() async {
+    final target = widget.target;
+    if (target == null) { context.say('Pick an app first'); return; }
+    final err = await Phone.ask<String>('burp.check', {'host': host.text.trim(), 'port': _port});
+    if (!mounted) return;
+    if (err != null) { context.say(err); return; }
+    Phone.it.set('burpHost', host.text.trim());
+    Phone.it.set('burpPort', '$_port');
+    setState(() => busy = true);
+    try {
+      if (!await watch(context)) return;
+      await Phone.ask('burp.start', {'pkg': target, 'host': host.text.trim(), 'port': _port});
+      await Phone.it.glance();
+    } on PlatformException catch (e) { if (mounted) context.say(e.message ?? 'Couldn’t start'); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+
+  Future<void> stop() async { await Phone.ask('burp.stop'); await Phone.it.glance(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, b = Phone.it.burp, mine = b != null && b.pkg == widget.target;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Head('Send to Burp', top: 16),
+      if (b != null && !mine) Note('Sending ${Phone.it.name(b.pkg)} to Burp at ${b.at}. Stop it to send another app.', state: 'wait')
+      else if (mine) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [Icon(LucideIcons.share2, size: 18, color: t.read), const SizedBox(width: 10), Expanded(child: Text('Going to Burp at ${b.at}', style: sans(14.5, w: 600, c: t.ink)))]),
+        const SizedBox(height: 4),
+        Ticking(builder: (_, now) => Text('${clock(b.until - now)} left. Open ${Phone.it.name(b.pkg)} and use it. Other apps are untouched.', style: sans(13, c: t.dim))),
+        const SizedBox(height: 10),
+        Btn('Stop sending to Burp', stop, icon: LucideIcons.square, kind: Kind.outline, wide: true),
+      ]))) else ...[
+        const Note('Forward this app’s connections to Burp on your computer, so it does the interception. Install Burp’s certificate in Burp and on this phone first. If Burp can’t be reached, the connection is refused, not sent to the server.'),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(flex: 3, child: Field(controller: host, hint: 'Address, e.g. 192.168.1.5', data: true, onChanged: (_) => setState(() => reachable = null))),
+          const SizedBox(width: 8),
+          Expanded(child: Field(controller: port, hint: 'Port', number: true, data: true, onChanged: (_) => setState(() => reachable = null))),
+        ])),
+        if (reachable != null) Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 2), child: Row(children: [
+          Icon(reachable! ? LucideIcons.check : LucideIcons.x, size: 16, color: reachable! ? t.ok : t.stop), const SizedBox(width: 6),
+          Text(reachable! ? 'Burp is reachable' : 'Burp can’t be reached at that address', style: sans(13, c: reachable! ? t.ok : t.stop)),
+        ])),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 4), child: Row(spacing: 8, children: [
+          Btn('Check', checking ? null : check, kind: Kind.outline, busy: checking),
+          Expanded(child: Btn('Send to Burp', widget.target == null ? null : start, icon: LucideIcons.share2, busy: busy)),
+        ])),
+      ],
+    ]);
+  }
+}
+
+/// On a rooted phone only: puts the certificate in the system store for the session so more apps trust it.
+/// This was not tested on a device. If any root step fails it says so and changes nothing.
+class RootSection extends StatefulWidget {
+  const RootSection({super.key, this.target});
+  final String? target;
+  @override
+  State<RootSection> createState() => _RootSectionState();
+}
+
+class _RootSectionState extends State<RootSection> {
+  bool busy = false;
+  Future<void> start() async {
+    final target = widget.target;
+    if (target == null) { context.say('Pick an app first'); return; }
+    setState(() => busy = true);
+    try {
+      if (!await watch(context)) return;
+      await Phone.ask('root.start', {'pkg': target});
+      await Phone.it.glance();
+      if (mounted) context.say('Certificate added to the system store');
+    } on PlatformException catch (e) { if (mounted) context.say(e.message ?? 'Root step failed'); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+  Future<void> stop() async { await Phone.ask('root.stop'); await Phone.it.glance(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, on = Phone.it.root['on'] == true, until = Phone.it.root['until'] as int?;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Head('Trust it system-wide (root)', top: 16),
+      const Note('Your phone is rooted. Backchatter can put the certificate in the system store for this session, so apps that only trust the system trust it too. It asks for root, and removes the certificate when you stop or the screen locks.'),
+      if (on) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Box(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [Icon(LucideIcons.shieldCheck, size: 18, color: t.ok), const SizedBox(width: 10), Expanded(child: Text('In the system store now', style: sans(14.5, w: 600, c: t.ink)))]),
+        if (until != null) Ticking(builder: (_, now) => Text('${clock(until - now)} left, then it’s removed.', style: sans(13, c: t.dim))),
+        const SizedBox(height: 10),
+        Btn('Remove it now', stop, icon: LucideIcons.square, kind: Kind.outline, wide: true),
+      ]))) else Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Btn('Add with root', widget.target == null ? null : start, icon: LucideIcons.shieldCheck, busy: busy, wide: true)),
+    ]);
+  }
 }
 
 // ---------- the workbench ----------

@@ -130,6 +130,13 @@ class Rules(private val c: Context, private val store: Store, private val ownerO
             val to = InetSocketAddress(flow.remote, flow.port)
             if (flow.protocol != UDP && s.proxy.wants(flow.uid, flow.port, flow.host, flow.remote.hostAddress!!)) return Policy.Go.Via(s.proxy.address) { s.proxy.expect(it, flow.uid, to, flow.host) }
         }
+        val b = ToBurp.session
+        if (b != null && b.uid == flow.uid) {
+            // QUIC can't go through an HTTP proxy, so block it and let the app fall back to TCP.
+            if (flow.protocol == UDP && flow.port == 443) return Policy.Go.Block
+            val to = InetSocketAddress(flow.remote, flow.port)
+            if (flow.protocol != UDP && b.up.wants(flow.uid, flow.port, flow.host, flow.remote.hostAddress!!)) return Policy.Go.Via(b.up.address) { b.up.expect(it, flow.uid, to, flow.host) }
+        }
         return if (allowed(flow)) Policy.Go.Out else Policy.Go.Block
     }
 
