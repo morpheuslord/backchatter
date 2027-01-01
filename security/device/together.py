@@ -261,8 +261,16 @@ def link(owner: Owner, ca: Path) -> str | None:
         return None
     sh(f"input tap {field[0]} {field[1]}")
     time.sleep(2)
-    t.say(f"{code['url']} {code['code']} {code['key']}")
-    time.sleep(3)
+    text = f"{code['url']} {code['code']} {code['key']}"
+    for _ in range(4):  # an emulator now and then loses letters that are typed fast
+        for i in range(0, len(text), 12):
+            t.say(text[i:i + 12])
+            time.sleep(0.4)
+        time.sleep(2)
+        if any(w.startswith(text) for w in words().splitlines()):
+            break
+        print("      the emulator lost letters, so the code is typed again", flush=True)
+        sh("input keyevent 123; input keyevent " + "67 " * 60 + "; input keyevent " + "67 " * 60)
     # First without the server's certificate on the phone. The app has to refuse, and nothing may reach the server.
     check("A server with an unknown certificate is refused, and the app says why", t.press("Pair", lambda: "trust the server" in words(), 8), words())
     check("  and no phone is paired", owner.get("/api/devices") == [])
