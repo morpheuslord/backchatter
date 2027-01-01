@@ -187,7 +187,7 @@ class Head extends StatelessWidget {
       constraints: BoxConstraints(minHeight: link == null ? 0 : 44),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Expanded(child: Padding(padding: EdgeInsets.only(left: 16, top: top, bottom: 5), child: icon == null ? name : Row(children: [Icon(icon, size: 16, color: color), const SizedBox(width: 8), Flexible(child: name)]))),
-        if (note != null) Flexible(child: Padding(padding: EdgeInsets.fromLTRB(8, 0, link == null ? 16 : 0, 6), child: Text(note!, textAlign: TextAlign.end, style: sans(13, c: t.dim)))),
+        if (note != null) ConstrainedBox(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .55), child: Padding(padding: EdgeInsets.fromLTRB(8, 0, link == null ? 16 : 0, 6), child: Text(note!, textAlign: TextAlign.end, style: sans(13, c: t.dim)))),
         // The word sits on the heading's line, and the space above it can be tapped too.
         if (link != null) InkWell(onTap: onLink, child: Container(constraints: const BoxConstraints(minHeight: 44, minWidth: 56), padding: const EdgeInsets.fromLTRB(12, 0, 16, 6), child: Align(alignment: Alignment.bottomRight, widthFactor: 1, heightFactor: 1, child: Text(link!, style: sans(13.5, w: 600, c: t.read))))),
       ]),
@@ -196,9 +196,12 @@ class Head extends StatelessWidget {
 }
 
 class Line extends StatelessWidget {
-  const Line({super.key, this.icon, this.lead, required this.title, this.sub, this.subColor, this.subIcon, this.end, this.onTap, this.onLong, this.rule = true, this.lines = 1, this.data = false});
+  const Line({super.key, this.icon, this.lead, required this.title, this.sub, this.subColor, this.subIcon, this.end, this.onTap, this.onLong, this.rule = true, this.lines = 1, this.data = false, this.pic, this.part});
   final IconData? icon;
-  final Widget? lead;
+
+  /// [pic] follows [lead], as on a numbered step. [part] is how far that step has come, from 0 to 1.
+  final Widget? lead, pic;
+  final double? part;
   final String title;
   final String? sub;
   final Color? subColor;
@@ -219,6 +222,7 @@ class Line extends StatelessWidget {
         decoration: rule ? BoxDecoration(border: Border(bottom: BorderSide(color: t.line, width: .8))) : null,
         child: Row(children: [
           if (lead != null || icon != null) Padding(padding: const EdgeInsets.only(right: 12), child: SizedBox(width: 24, child: Center(child: lead ?? Icon(icon, size: 20, color: t.ink)))),
+          if (pic != null) Padding(padding: const EdgeInsets.only(right: 12), child: SizedBox(width: 20, child: Center(child: pic))),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text(title, maxLines: lines, overflow: TextOverflow.ellipsis, style: data ? mono(14, c: t.ink) : sans(14.5, w: 500, c: t.ink)),
@@ -227,6 +231,7 @@ class Line extends StatelessWidget {
                   if (subIcon != null) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(subIcon, size: 12.5, color: subColor ?? t.dim)),
                   Expanded(child: Text(sub!, maxLines: lines + 1, overflow: TextOverflow.ellipsis, style: sans(12.5, c: subColor ?? t.dim))),
                 ]),
+              if (part != null) Padding(padding: const EdgeInsets.only(top: 5), child: LinearProgressIndicator(value: part!.clamp(0, 1), minHeight: 3, color: t.ink, backgroundColor: t.p3)),
             ]),
           ),
           if (end != null) Padding(padding: const EdgeInsets.only(left: 10), child: end),

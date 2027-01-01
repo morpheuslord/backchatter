@@ -239,12 +239,15 @@ TextPainter _word(String s, TextStyle st, double most) => TextPainter(text: Text
 
 /// A capture drawn on one time line: a lane per app with every connection as a tick, which app was open, when the screen was off, and gaps.
 class Lanes extends StatelessWidget {
-  const Lanes(this.c, {super.key, required this.now, this.onPick, this.most = 8});
+  const Lanes(this.c, {super.key, required this.now, this.onPick, this.most = 8, this.least = 1, this.at});
   final Capture c;
-  final int now, most;
+  final int now, most, least;
+
+  /// A moment to point at.
+  final int? at;
   final void Function(String pkg, int at)? onPick;
 
-  static const head = 20.0, lane = 27.0, foot = 20.0, left = 42.0;
+  static const head = 28.0, lane = 30.0, foot = 22.0, left = 42.0;
 
   @override
   Widget build(BuildContext context) {
@@ -253,7 +256,7 @@ class Lanes extends StatelessWidget {
     for (final s in c.steps) { if (s.kind == 'open') count.putIfAbsent(s.arg, () => 0); }
     final order = count.keys.toList()..sort((a, b) => count[b]! - count[a]!);
     final pkgs = order.take(most).toList();
-    final h = head + max(pkgs.length, 1) * lane + foot;
+    final rows = max(pkgs.length, least), h = head + rows * lane + foot;
     return LayoutBuilder(builder: (context, box) {
       final width = box.maxWidth - left - 16;
       final span = max(c.end(now) - c.start, c.live ? 30000 : 1000);
@@ -268,8 +271,8 @@ class Lanes extends StatelessWidget {
           child: SizedBox(
             height: h,
             child: Stack(children: [
-              Positioned.fill(child: CustomPaint(painter: _Lanes(c, pkgs, now, span, context.t))),
-              for (final (i, p) in pkgs.indexed) Positioned(left: 16, top: head + i * lane + 4, child: AppIcon(p, size: 19)),
+              Positioned.fill(child: CustomPaint(painter: _Lanes(c, pkgs, rows, now, span, at, context.t))),
+              for (final (i, p) in pkgs.indexed) Positioned(left: 16, top: head + i * lane + 5, child: AppIcon(p, size: 20)),
             ]),
           ),
         ),
@@ -279,10 +282,11 @@ class Lanes extends StatelessWidget {
 }
 
 class _Lanes extends CustomPainter {
-  _Lanes(this.c, this.pkgs, this.now, this.span, this.t);
+  _Lanes(this.c, this.pkgs, this.rows, this.now, this.span, this.at, this.t);
   final Capture c;
   final List<String> pkgs;
-  final int now, span;
+  final int rows, now, span;
+  final int? at;
   final Tones t;
 
   @override
@@ -293,7 +297,10 @@ class _Lanes extends CustomPainter {
 
     int? off;
     final open = <String, int>{};
-    void dark(int a, int b) => k.drawRect(Rect.fromLTRB(x(a), Lanes.head, x(b), bottom), Paint()..color = t.p2);
+    void dark(int a, int b) {
+      k.drawRect(Rect.fromLTRB(x(a), Lanes.head, x(b), bottom), Paint()..color = t.p2);
+      if (x(b) - x(a) > 24) { final p = _word(String.fromCharCode(LucideIcons.lock.codePoint), TextStyle(fontFamily: LucideIcons.lock.fontFamily, package: LucideIcons.lock.fontPackage, fontSize: 14, color: t.dim, height: 1), 20); p.paint(k, Offset((x(a) + x(b)) / 2 - 7, 9)); }
+    }
     final shown = <(String, int, int)>[];
     for (final u in c.usage) {
       final at = u['at'] as int, p = u['pkg'] as String? ?? '';
@@ -311,7 +318,7 @@ class _Lanes extends CustomPainter {
       if (i < 0) continue;
       k.drawRect(Rect.fromLTRB(x(a), Lanes.head + i * Lanes.lane + 5, max(x(b), x(a) + 1), Lanes.head + (i + 1) * Lanes.lane - 5), Paint()..color = t.p3);
     }
-    for (var i = 0; i < max(pkgs.length, 1); i++) {
+    for (var i = 0; i < rows; i++) {
       final y = Lanes.head + (i + .5) * Lanes.lane;
       k.drawLine(Offset(Lanes.left, y), Offset(s.width - 16, y), Paint()..color = t.line);
     }
@@ -335,7 +342,12 @@ class _Lanes extends CustomPainter {
       k.drawLine(Offset(q, Lanes.head - 4), Offset(q, bottom), Paint()..color = t.ink);
       final p = _word(m['label'] as String? ?? 'Mark', sans(11.5, w: 600, c: t.ink), 90);
       final l = (q + 3).clamp(0.0, s.width - p.width - 2);
-      if (l > free) { p.paint(k, Offset(l, 1)); free = l + p.width + 4; }
+      if (l > free) { p.paint(k, Offset(l, 7)); free = l + p.width + 4; }
+    }
+    if (at case final q?) {
+      final p = Paint()..color = t.read;
+      k.drawLine(Offset(x(q), Lanes.head - 2), Offset(x(q), bottom), p..strokeWidth = 1.6);
+      k.drawPath(Path()..moveTo(x(q) - 5, Lanes.head - 8)..lineTo(x(q) + 5, Lanes.head - 8)..lineTo(x(q), Lanes.head - 1)..close(), p);
     }
     if (c.live) k.drawLine(Offset(live, Lanes.head - 6), Offset(live, bottom), Paint()..color = t.stop..strokeWidth = 1.5);
     const nice = [5, 10, 20, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200];
@@ -351,14 +363,15 @@ class _Lanes extends CustomPainter {
 }
 
 class LaneKey extends StatelessWidget {
-  const LaneKey({super.key});
+  const LaneKey(this.c, {super.key});
+  final Capture c;
   @override
   Widget build(BuildContext context) {
     final t = context.t;
     Widget k(Color c, String s, {bool tick = true}) => Row(mainAxisSize: MainAxisSize.min, children: [Container(width: tick ? 2 : 11, height: 11, color: c), const SizedBox(width: 5), Text(s, style: sans(12, c: t.dim))]);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
-      child: Wrap(spacing: 14, runSpacing: 4, children: [k(t.p3, 'Open', tick: false), k(t.ink, 'Connection'), k(t.leak, 'Tracker'), k(t.stop, 'Failed'), k(t.p2, 'Screen off', tick: false)]),
+      child: Wrap(spacing: 14, runSpacing: 4, children: [k(t.p3, 'Open', tick: false), k(t.ink, 'Connection'), k(t.leak, 'Tracker'), if (c.flows.any((f) => f.failed)) k(t.stop, 'No answer'), if (c.gaps.isNotEmpty) k(t.faint, 'Gap', tick: false)]),
     );
   }
 }
