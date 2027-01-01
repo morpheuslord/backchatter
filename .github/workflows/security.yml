@@ -85,6 +85,8 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: codeql-${{ matrix.language }}
+          output: ${{ runner.temp }}/codeql
+      - run: python3 -I security/codeql-results.py "$RUNNER_TEMP/codeql"
 
   kotlin:
     name: CodeQL for Kotlin
@@ -110,6 +112,8 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: codeql-java-kotlin
+          output: ${{ runner.temp }}/codeql
+      - run: python3 -I security/codeql-results.py "$RUNNER_TEMP/codeql"
 
   images:
     name: Container images
