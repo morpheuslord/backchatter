@@ -183,6 +183,7 @@ object Certs {
         "certs.fetch" -> fetch(c, store, call.argument("pkg")!!, call.argument("host"))
         "certs.save" -> save(c, call.argument("name")!!, call.argument("pem")!!)
         "certs.hunt" -> hunt(c, store, call.arguments as String)
+        "certs.huntStop" -> { huntStop(); null }
         "certs.huntSave" -> huntSave(c, call.argument("id")!!, call.argument("name")!!)
         "certs.export" -> export(c, call.arguments as String)
         else -> throw Cant("Unknown question")
@@ -191,6 +192,10 @@ object Certs {
     // ---- deep byte search ----
 
     private val dug = ConcurrentHashMap<String, ByteArray>()
+    @Volatile private var hunting: Hunt? = null
+
+    /** Stops the deep search the owner started. The search checks this between files and inside a large one. */
+    private fun huntStop() { hunting?.stopped = true }
 
     /**
      * Searches the app's files by content, logs each file opened and its verdict, and returns the certificates, keys,
@@ -205,10 +210,12 @@ object Certs {
         if (dug.size > 30) dug.clear()
         val finds = ArrayList<Find>()
         val h = Hunt(out = { finds += it }); h.abi = android.os.Build.SUPPORTED_ABIS.firstOrNull()
+        hunting = h
         var opened = 0; var skipped = 0
-        for (f in files) runCatching {
+        try { for (f in files) { if (h.over()) break; runCatching {
             java.util.zip.ZipInputStream(java.io.BufferedInputStream(f.inputStream(), 1 shl 16)).use { z ->
                 while (true) {
+                    if (h.over()) break
                     val e = z.nextEntry ?: break
                     if (e.isDirectory) continue
                     val name = e.name.take(300)
@@ -221,7 +228,7 @@ object Certs {
                     verdictOf(finds.subList(before, finds.size))?.let { (job, word, detail) -> Steps.log(store, "search", pkg, run, job, word, "$name — $detail") }
                 }
             }
-        }
+        } } } finally { hunting = null }
         // Confirm pins: a pinned key that matches a certificate we found is a real pin for that certificate.
         val spki = h.seenCerts.values.associate { Hunt.sha(it.publicKey.encoded) to X509.name(it.subjectX500Principal.name) }
         val certs = finds.filter { it.kind == "cert" }.distinctBy { it.id }.mapNotNull { f -> f.bytes?.let { b -> runCatching { X509.show(X509.of(b)) + mapOf("where" to f.where, "how" to f.how, "id" to keep(f)) }.getOrNull() } }
@@ -232,8 +239,14 @@ object Certs {
             .map { f -> mapOf("value" to f.title.take(80), "where" to f.where, "confirmed" to (f.id in spki), "name" to spki[f.id]) }
         val damaged = finds.count { it.kind == "key?" }
         if (keys.isNotEmpty()) Steps.log(store, "search", pkg, run, "ok", "Key found", "${keys.size} private key${if (keys.size == 1) "" else "s"} found. A private key is the valuable find.")
+        val note = if (h.limited) when (h.why) {
+            "stopped" -> "You stopped the search, so it didn’t finish. What’s below is only the part it had reached."
+            "time", "bytes" -> "The app was too large to search all the way, so this stopped at a safe limit. What’s below may be incomplete."
+            else -> "There was too much to keep, so some finds were left out. What’s below may be incomplete."
+        } else null
+        note?.let { Steps.log(store, "search", pkg, run, if (h.why == "stopped") "stop" else "wait", "Stopped early", it) }
         Steps.log(store, "search", pkg, run, "ok", "Done", "$opened file${if (opened == 1) "" else "s"} searched, $skipped skipped. Found ${certs.size} certificate${if (certs.size == 1) "" else "s"}, ${keys.size} key${if (keys.size == 1) "" else "s"}, ${stores.size} store${if (stores.size == 1) "" else "s"}, ${pins.size} pinned key${if (pins.size == 1) "" else "s"}.")
-        return mapOf("certs" to certs, "keys" to keys, "stores" to stores, "pins" to pins, "opened" to opened, "skipped" to skipped, "damaged" to damaged)
+        return mapOf("certs" to certs, "keys" to keys, "stores" to stores, "pins" to pins, "opened" to opened, "skipped" to skipped, "damaged" to damaged, "limited" to h.limited, "note" to note)
     }
 
     private fun readEntry(z: InputStream, max: Int = 48 shl 20): ByteArray {

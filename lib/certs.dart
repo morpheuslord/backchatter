@@ -302,6 +302,8 @@ class _HuntPageState extends State<HuntPage> {
     on PlatformException catch (e) { if (mounted) setState(() { broken = e.message ?? 'Its files can’t be read'; busy = false; }); }
   }
 
+  Future<void> stop() async { await Phone.ask('certs.huntStop', widget.pkg); }
+
   Future<void> saveFind(String id, String name) async {
     final f = await tryIt<String>(context, 'certs.huntSave', {'id': id, 'name': name});
     if (f != null && mounted) context.say('Saved to Downloads as $f');
@@ -312,10 +314,13 @@ class _HuntPageState extends State<HuntPage> {
     final t = context.t, r = this.r;
     final certs = _recs(r?['certs']), keys = _recs(r?['keys']), stores = _recs(r?['stores']), pins = _recs(r?['pins']);
     return Page(
-      title: 'Deep search', refresh: run,
-      bottom: [Btn(busy ? 'Searching' : 'Search again', busy ? null : run, icon: LucideIcons.refreshCw, wide: true, busy: busy)],
+      title: 'Deep search', refresh: busy ? null : run,
+      bottom: [busy
+          ? Btn('Stop', stop, icon: LucideIcons.square, kind: Kind.stop, wide: true)
+          : Btn('Search again', run, icon: LucideIcons.refreshCw, wide: true)],
       children: [
         if (broken != null) Note('$broken.', state: 'stop'),
+        if (r != null && r['note'] != null) Note(r['note'] as String, state: r['limited'] == true ? 'wait' : 'ok'),
         if (busy && r == null) const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator())),
         if (r != null) ...[
           Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2), child: Text('${r['opened']} files searched, ${r['skipped']} skipped.', style: sans(13.5, c: t.dim))),
