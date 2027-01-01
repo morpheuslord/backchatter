@@ -2,10 +2,6 @@
 
 The phone forgets connections after 7 days. The server keeps the long history, draws it on maps, and lets you search and compare. You run it, on a machine at home.
 
-!!! note "Not tried with a real phone yet"
-
-    Server and app are both written and tested, but a real phone and a real server haven't been paired so far.
-
 ## What it does
 
 | Section | What you find there |
@@ -34,9 +30,13 @@ The server can't transmit radio signals, and it can't send commands to the phone
 
 Then choose what the phone sends. Contents of decrypted requests and packet files are off at first. If you turn contents on, those from banking, payment, password and health apps are sent too. You can limit sending to Wi-Fi or to charging.
 
-!!! warning "Whole packets go along, without a switch"
+### Whole packets
 
-    While **Watch connections** is on, the phone sends every packet of its traffic to a server from `1.0.0-dev2` on. Nothing is removed, so a password in a connection without encryption is readable on the server. There is no separate switch for this yet. **Only on Wi-Fi** is on at first and keeps it off mobile data, where it would about double your usage.
+The server can also receive every packet of the phone's traffic in real time. The app asks you before the first ones go. **Send whole packets** on the same page stops it again, and shows how much was sent.
+
+!!! warning "Nothing is removed from packets"
+
+    A password in a connection without encryption is readable on the server. Sending uses mobile data too, and about doubles it. Turn on **Only on Wi-Fi** to prevent that.
 
 ## How data gets there
 

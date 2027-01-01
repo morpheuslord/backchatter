@@ -80,6 +80,7 @@ Name a part to run only that one, such as `security/scan.sh secrets`. The parts 
 | Firmware | The firmware changes | Tests in the simulator, then a build for both chips |
 | Security | Every push, and Mondays | See [Security](security.md#what-github-checks) |
 | Docs | Every push | Builds this site and publishes it |
+| App and server together | Every week | Links the app in an emulator to a whole server, and checks that everything arrives |
 | Release server | A release is published | Builds the containers for Intel and ARM, starts them once, then publishes them on ghcr.io |
 | Release app | A release is published | Builds the signed APK and adds it to the release |
 

@@ -2,15 +2,13 @@
 
 Backchatter needs Android 12 or newer on a 64-bit ARM phone.
 
-!!! warning "No release yet"
+## Install
 
-    Version 1.0.0 is being tested. Until it is on the [releases page](https://github.com/morpheuslord/backchatter/releases), [build the app yourself](../develop.md).
-
-## Install from a release
-
-1. On your phone, open the [releases page](https://github.com/morpheuslord/backchatter/releases) and download `backchatter-<version>-arm64.apk`.
+1. On your phone, open the [releases page](https://github.com/morpheuslord/backchatter/releases) and download `backchatter-1.0.0-arm64.apk`.
 2. Open the file. Android asks whether your browser may install apps. Allow it, install, then take that permission away again.
 3. Open Backchatter.
+
+A later version installs over this one and keeps your data. If you [built the app yourself](../develop.md), Android refuses the release until you uninstall your build, which deletes its data.
 
 To check the file on a computer first, download the `.sha256` file next to it and run:
 
