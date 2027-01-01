@@ -141,7 +141,9 @@ class CaptureService : VpnService() {
         // A fresh spell: whole-packet capture for the server and the raw view, tied to this forwarder's flows.
         val run = java.util.UUID.randomUUID().toString()
         Recent.start(run)
-        grabber = Grabber(run, started * 1000, Link.packets(store), android.os.Process.myUid(), Link.prefs(this).getString("url", null)?.let { Address.of(it) }?.host, f::tapped, apps::owner).also { it.on = capturePackets(); it.start() }
+        grabber = Grabber(run, started * 1000, Link.packets(store), android.os.Process.myUid(), Link.prefs(this).getString("url", null)?.let { Address.of(it) }?.host, Link.prefs(this).getString("salt", "") ?: "", f::tapped, apps::owner).also { it.on = capturePackets(); it.start() }
+        // The phone's own Wi-Fi over time, so each connection records the link it ran over. Read only, never probes.
+        WifiLink.start(this, store)
         thread(name = "forward") { try { f.run() } catch (e: Exception) { Log.e(TAG, "Forwarder ended", e); worker.post { shut("error") } } }
         thread(name = "tunnel") { try { read(fd, f) } finally { fd.close() } }
         follow()
@@ -251,6 +253,7 @@ class CaptureService : VpnService() {
         if (capture != null || how != "stopped") finish(how)
         watch?.let(cm::unregisterNetworkCallback); watch = null
         worker.removeCallbacks(tick)
+        WifiLink.stop()
         grabber?.stop(); grabber = null
         forwarder?.stop(); forwarder = null
         monitor?.flush(); monitor = null

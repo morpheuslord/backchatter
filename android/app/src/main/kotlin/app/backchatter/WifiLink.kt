@@ -18,8 +18,8 @@ import java.util.concurrent.TimeUnit
  * the server can group apps, servers and sizes by connection. A changed row is sent again with a higher rev, so the
  * newer one wins. Like everything the radios give, this never connects or probes; it only reads what Android reports.
  *
- * Not tied to a screen. The lead starts [start] once from the always-on capture service, and [current] is read where a
- * flow is written (Monitor.save). Until then flows read "mobile", which is safe.
+ * Not tied to a screen. The lead starts [start] once from the always-on capture service, and [current] is read when a
+ * connection opens (Monitor.opened). Until tracking starts it reads null, so a flow sends no link rather than a wrong one.
  */
 object WifiLink {
     /** What a wifi_link row looks like at the moment a record is considered. */
@@ -28,9 +28,16 @@ object WifiLink {
     /** Whether the row changed enough to send again with a higher rev: first time, it ended, or a new sample arrived. */
     fun bump(old: Snap?, new: Snap): Boolean = old == null || new.left != old.left || new.why != old.why || new.samples != old.samples
 
-    @Volatile private var id: Long? = null
-    /** The link a flow ran over, or "mobile" when not on Wi-Fi. Cheap to read from the flow writer. */
-    fun current(): String = id?.toString() ?: "mobile"
+    /** The UUID a row has on the server, the same every time so a higher rev replaces the earlier record. */
+    fun idFor(row: Long): String = java.util.UUID.nameUUIDFromBytes("wifi.link:$row".toByteArray()).toString()
+
+    @Volatile private var tracking = false
+    @Volatile private var linkId: String? = null
+    /**
+     * The link id a connection runs over: the current spell's UUID, "mobile" when not on Wi-Fi, or null before tracking
+     * has started (so the flow sends no link at all). The same id goes in the wifi.link record and in the flow's `link`.
+     */
+    fun current(): String? = if (!tracking) null else linkId ?: "mobile"
 
     private var cm: ConnectivityManager? = null
     private var cb: ConnectivityManager.NetworkCallback? = null
@@ -52,12 +59,12 @@ object WifiLink {
         cb = callback
         runCatching { m.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback) }
         pool.scheduleWithFixedDelay({ runCatching { sample(ctx, store) } }, 10, 10, TimeUnit.SECONDS)
-        Unit
+        tracking = true
     }
 
     fun stop(): Unit = synchronized(this) {
         cb?.let { c -> runCatching { cm?.unregisterNetworkCallback(c) } }
-        cb = null; live = null; id = null
+        cb = null; live = null; linkId = null; tracking = false
     }
 
     /** A fresh WifiInfo. When the bssid changed, the old spell ends and a new row opens. */
@@ -78,7 +85,7 @@ object WifiLink {
             "place" to place?.let { org.json.JSONObject(mapOf("lat" to it.latitude, "lon" to it.longitude)).toString() },
         )
         val l = Live(row, bssid, 0, now, 0, null, sig, Snap(-1, "", -1))
-        live = l; id = row
+        live = l; linkId = idFor(row)
         emit(c, store, l)
     }
 
@@ -111,7 +118,7 @@ object WifiLink {
         store.run("UPDATE wifi_link SET left = ?, why = ? WHERE id = ?", l.left, why, l.row)
         persist(store, l)
         emit(c, store, l)
-        live = null; id = null
+        live = null; linkId = null
     }
 
     private fun persist(store: Store, l: Live) =
@@ -129,7 +136,7 @@ object WifiLink {
             "signal" to runCatching { JSONArray(row["signal"] as? String ?: "[]") }.getOrNull(),
         )
         val p = (row["place"] as? String)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }?.let { mapOf("lat" to it.optDouble("lat"), "lon" to it.optDouble("lon")) }
-        Emit.record(c, store, "wifi", "wifi.link", "wifi:${l.row}", l.joined, body, place = p, rev = l.rev)
+        Emit.record(c, store, "wifi", "wifi.link", idFor(l.row), l.joined, body, place = p, rev = l.rev)
     }
 
     private fun channel(mhz: Int) = when (mhz) { 2484 -> 14; in 2400..2500 -> (mhz - 2407) / 5; in 4900..5895 -> (mhz - 5000) / 5; in 5925..7125 -> (mhz - 5950) / 5; else -> 0 }
