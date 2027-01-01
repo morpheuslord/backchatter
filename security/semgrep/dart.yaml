@@ -1,0 +1,109 @@
+# Security rules for the app's Dart code. CodeQL has no Dart support and the public Semgrep registry has next to
+# nothing for it, so these are ours. dart.fixture holds one bad and one good example of each, and
+# security/check-rules.sh fails when a rule stops catching its example.
+rules:
+  - id: dart-tls-check-off
+    languages: [dart]
+    severity: ERROR
+    message: This accepts any server certificate, so anyone on the network can read the connection.
+    metadata: {cwe: CWE-295, masvs: MASVS-NETWORK-1}
+    pattern-either:
+      - pattern: '$C.badCertificateCallback = $F'
+      - pattern: '$C..badCertificateCallback = $F'
+      - pattern-regex: '\bbadCertificateCallback\s*[:=]'
+      - pattern-regex: '\bonBadCertificate\s*:'
+      - pattern-regex: '\bHttpOverrides\.global\s*='
+
+  - id: dart-cleartext-address
+    languages: [dart]
+    severity: ERROR
+    message: This address is not encrypted. Use https or wss.
+    metadata: {cwe: CWE-319, masvs: MASVS-NETWORK-1}
+    patterns:
+      - pattern-regex: '(?i)[''"](?:http|ws|ftp)://[^''"\s]+'
+      - pattern-not-regex: '(?i)[''"](?:http|ws)://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/''"]|$)'
+      - pattern-not-regex: '(?i)[''"]http://(?:www\.w3\.org|schemas\.android\.com)/'
+
+  - id: dart-secret-in-code
+    languages: [dart]
+    severity: ERROR
+    message: A secret in the code ships in every APK. Keep it in the Android Keystore or on the server.
+    metadata: {cwe: CWE-798, masvs: MASVS-STORAGE-1}
+    patterns:
+      - pattern-regex: '(?i)\b\w*(?:password|passwd|secret|api_?key|access_?key|private_?key|auth_?token|access_?token)\w*[''"]?\s*[:=]\s*[''"][A-Za-z0-9+/_=\-.]{12,}[''"]'
+
+  - id: dart-weak-random
+    languages: [dart]
+    severity: ERROR
+    message: Random() can be predicted. Use Random.secure() for keys, tokens, ids and codes.
+    metadata: {cwe: CWE-338, masvs: MASVS-CRYPTO-1}
+    pattern-regex: '(?i)\b\w*(?:key|token|secret|nonce|salt|password|code|uuid|iv)\w*\s*=[^;\n]*(?<![\w.])(?:math\.)?Random\('
+
+  - id: dart-weak-crypto
+    languages: [dart]
+    severity: ERROR
+    message: MD5, SHA-1, ECB, DES and RC4 are broken for security use.
+    metadata: {cwe: CWE-327, masvs: MASVS-CRYPTO-1}
+    pattern-either:
+      - pattern-regex: '\b(?:md5|sha1)\s*\.\s*(?:convert|bind|startChunkedConversion)\b'
+      - pattern-regex: '\bHmac\(\s*(?:md5|sha1)\b'
+      - pattern-regex: '\bAESMode\.ecb\b'
+      - pattern-regex: '\b(?:ECBBlockCipher|DESedeEngine|RC4Engine)\('
+
+  - id: dart-writes-to-log
+    languages: [dart]
+    severity: ERROR
+    message: Android's log can be read over USB and ends up in bug reports. Nothing from the traffic may reach it.
+    metadata: {cwe: CWE-532, masvs: MASVS-STORAGE-2}
+    pattern-regex: '(?<![\w.$])(?:print|debugPrint|debugPrintThrottled|developer\.log|stdout\.write(?:ln)?|stderr\.write(?:ln)?)\s*\('
+
+  - id: dart-sql-from-text
+    languages: [dart]
+    severity: ERROR
+    message: A value placed inside SQL text can change the query. Pass it as an argument.
+    metadata: {cwe: CWE-89, masvs: MASVS-CODE-4}
+    pattern-regex: '\b(?:rawQuery|rawInsert|rawUpdate|rawDelete|execute)\(\s*(?:''[^''\n]*\$|"[^"\n]*\$|''[^''\n]*''\s*\+|"[^"\n]*"\s*\+)'
+
+  - id: dart-runs-commands-or-code
+    languages: [dart]
+    severity: ERROR
+    message: The app must not start programs or load code at run time. Spec, guardrails, "Tampered update".
+    metadata: {cwe: CWE-78, masvs: MASVS-CODE-4}
+    pattern-either:
+      - pattern-regex: '\bProcess\.(?:run|runSync|start)\s*\('
+      - pattern-regex: '\bIsolate\.spawnUri\s*\('
+      - pattern-regex: '\bDynamicLibrary\.open\s*\('
+
+  - id: dart-secret-in-plain-storage
+    languages: [dart]
+    severity: ERROR
+    message: Preferences are a plain file. Keep secrets in the Android Keystore.
+    metadata: {cwe: CWE-312, masvs: MASVS-STORAGE-1}
+    pattern-regex: '(?i)\.setString(?:List)?\(\s*[''"][^''"]*(?:password|token|secret|key|session|cookie)[^''"]*[''"]'
+
+  - id: dart-shared-storage
+    languages: [dart]
+    severity: ERROR
+    message: Other apps and a computer on USB can read shared storage.
+    metadata: {cwe: CWE-276, masvs: MASVS-STORAGE-2}
+    pattern-either:
+      - pattern-regex: '\bgetExternalStorageDirector(?:y|ies)\s*\('
+      - pattern-regex: '\bgetDownloadsDirectory\s*\('
+      - pattern-regex: '[''"]/sdcard/|[''"]/storage/emulated/'
+
+  - id: dart-web-view-scripts
+    languages: [dart]
+    severity: ERROR
+    message: Captured pages must never run their scripts inside the app.
+    metadata: {cwe: CWE-749, masvs: MASVS-PLATFORM-2}
+    pattern-either:
+      - pattern-regex: '\bJavaScriptMode\.unrestricted\b'
+      - pattern-regex: '\bjavaScriptEnabled\s*:\s*true\b'
+      - pattern-regex: '\baddJavaScriptChannel\s*\('
+
+  - id: dart-listens-on-every-network
+    languages: [dart]
+    severity: ERROR
+    message: This opens a port to everyone on the network. Bind to the loopback address.
+    metadata: {cwe: CWE-668, masvs: MASVS-NETWORK-1}
+    pattern-regex: '\b(?:ServerSocket|SecureServerSocket|HttpServer|RawServerSocket)\.bind(?:Secure)?\(\s*(?:InternetAddress\.anyIPv[46]|[''"](?:0\.0\.0\.0|::)[''"])'

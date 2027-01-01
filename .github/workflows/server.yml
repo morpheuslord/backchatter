@@ -1,0 +1,72 @@
+# Tests the server, only when something in it changed.
+name: Server
+
+on:
+  push:
+    branches: [main]
+    paths: &paths [server/**, .github/workflows/server.yml]
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend and USB reader
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["127.0.0.1:55432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+      redis:
+        image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+        ports: ["127.0.0.1:56379:6379"]
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@localhost:55432/postgres
+      TEST_REDIS_URL: redis://localhost:56379/9
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Mistakes and insecure patterns
+        # Left out: asserts in tests, FastAPI's Depends() defaults, commands with fixed arguments, and SQL text, which
+        # CodeQL follows from the request to the database instead of guessing.
+        run: uvx ruff@0.17.8 check server/backend server/reader --select E9,F,B,S --ignore B008,S101,S603,S607,S608 --per-file-ignores '**/tests/**:S105,S106' --output-format github
+      - run: uv sync --locked
+        working-directory: server/backend
+      - run: uv run --no-sync pytest -q
+        working-directory: server/backend
+      - run: uvx pytest@9 -q
+        working-directory: server/reader
+
+  web:
+    name: Web interface
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: server/web/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build

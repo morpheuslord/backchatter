@@ -1,0 +1,34 @@
+name: Flutter and Java
+description: The pinned Flutter and JDK, and the app's locked packages
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "21"
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/flutter
+        key: flutter-3.50.4
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        curl -sSf --retry 4 -o "$RUNNER_TEMP/flutter.tar.xz" https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.4-stable.tar.xz
+        echo "42e2c5ae1fb14b1653570b17d5f7b30d11cc3fb412d03e695ef8150bb8abf468  $RUNNER_TEMP/flutter.tar.xz" | sha256sum -c
+        tar -xf "$RUNNER_TEMP/flutter.tar.xz" -C ~
+        rm "$RUNNER_TEMP/flutter.tar.xz"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+          ~/.pub-cache
+        key: packages-${{ hashFiles('pubspec.lock', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: packages-
+    - shell: bash
+      run: | # zizmor: ignore[github-env] a fixed folder, nothing from outside
+        ~/flutter/bin/flutter config --no-analytics >/dev/null
+        ~/flutter/bin/flutter pub get --enforce-lockfile
+        echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
