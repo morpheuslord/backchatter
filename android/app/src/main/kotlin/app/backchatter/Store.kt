@@ -68,6 +68,8 @@ class Store private constructor(private val context: Context) :
     fun clean(now: Long) = transact {
         val old = now - KEEP_DAYS * 86_400_000L
         for (t in listOf("flow", "http", "personal", "rulelog")) run("DELETE FROM $t WHERE at < ?", old)
+        run("DELETE FROM step WHERE flow = 'decrypt' AND at < ?", old)
+        run("DELETE FROM step WHERE flow != 'decrypt' AND at < ?", now - 90 * 86_400_000L)
         // Radio readings stay about three months. Bluetooth is mostly other people's devices, so one day.
         run("DELETE FROM seen WHERE last < ?", now - 90 * 86_400_000L)
         run("DELETE FROM seen WHERE kind = 'ble' AND last < ?", now - 86_400_000L)
@@ -91,11 +93,12 @@ class Store private constructor(private val context: Context) :
     fun wipe() = transact {
         run("DELETE FROM flow WHERE ended > 0")
         for (t in listOf("http", "personal")) run("DELETE FROM $t")
+        run("DELETE FROM step WHERE flow = 'decrypt'")
         for (c in all("SELECT id FROM capture WHERE ended > 0")) forget(c["id"] as Long)
     }
 
     /** Deletes what the tools found and where. The tag library stays. */
-    fun wipeTools() = transact { for (t in listOf("run", "finding", "seen", "place", "visit", "notice", "nfcitem", "nfcrec")) run("DELETE FROM $t") }
+    fun wipeTools() = transact { for (t in listOf("run", "finding", "seen", "place", "visit", "notice", "nfcitem", "nfcrec")) run("DELETE FROM $t"); run("DELETE FROM step WHERE flow != 'decrypt'") }
 
     /** The capture that is running, or was when Android stopped the app. */
     fun running() = one("SELECT * FROM capture WHERE ended = 0 ORDER BY id DESC LIMIT 1")

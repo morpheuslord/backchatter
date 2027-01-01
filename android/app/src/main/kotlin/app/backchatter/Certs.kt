@@ -213,8 +213,8 @@ object Certs {
                     if (e.isDirectory) continue
                     val name = e.name.take(300)
                     val end = name.substringAfterLast('.', "").lowercase()
-                    if (name.startsWith("META-INF/") && (end == "sf" || end == "mf")) { skipped++; Steps.log(store, "search", pkg, run, "read", "Skipped", "$name — signature file, not searched."); continue }
-                    if (name.startsWith("lib/") && h.abi != null && !name.startsWith("lib/${h.abi}/")) { skipped++; Steps.log(store, "search", pkg, run, "read", "Skipped", "$name — another ABI, one is enough."); continue }
+                    if (name.startsWith("META-INF/") && (end == "sf" || end == "mf")) { skipped++; continue }
+                    if (name.startsWith("lib/") && h.abi != null && !name.startsWith("lib/${h.abi}/")) { skipped++; continue }
                     val before = finds.size
                     runCatching { h.blob(name, readEntry(z)) }
                     opened++
