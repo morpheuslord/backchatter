@@ -87,7 +87,7 @@ class _ConsolePageState extends State<ConsolePage> {
         if (l.isEmpty && t == null) { final f = await _flows(q); return [_say('No app has contacted exactly $q'), ...f]; }
         return [
           _row(q, b: t == null ? 'not a known tracker' : '$t, tracker', state: t == null ? null : 'leak', tap: () => context.go(ServerPage(q))),
-          for (final r in l.take(12)) _row(Phone.it.name('${r['pkg']}'), b: '${many(r['n'] as int, 'time')}, last ${when(r['last'] as int).toLowerCase()}', tap: () => context.go(AppPage('${r['pkg']}'))),
+          for (final r in l.take(12)) _row(Phone.it.name('${r['pkg']}'), b: '${many(r['n'] as int, 'time')}, last ${uncap(when(r['last'] as int))}', tap: () => context.go(AppPage('${r['pkg']}'))),
           if (l.isEmpty) _say('No app on this phone has contacted it'),
         ];
       case 'find': return q.isEmpty ? [_say('Find what? An app, a server or an address.')] : await _flows(q);

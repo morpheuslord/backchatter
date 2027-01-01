@@ -33,6 +33,9 @@ class Phone extends ChangeNotifier {
   Rec ca = const {};
   int requests = 0;
   Map<String, Rec> rules = const {};
+  /// Whether each app's contents can be read: yes, no or never.
+  Map<String, String> can = const {};
+  int _canFor = 0;
   /// Bumped when the named list has something new: http, held, run, tag.
   final news = <String, ValueNotifier<int>>{};
   ValueNotifier<int> about(String what) => news[what] ??= ValueNotifier(0);
@@ -99,6 +102,12 @@ class Phone extends ChangeNotifier {
     byPkg = {for (final a in l) a.pkg: a};
     ready = true;
     notifyListeners();
+    // Asking Android about every app takes a moment, so only after one was installed, updated or removed.
+    final now = Object.hashAllUnordered([for (final a in l) if (a.real && !a.removed) Object.hash(a.pkg, a.r['code'])]);
+    if (now == _canFor) return;
+    _canFor = now;
+    can = {for (final r in await rows('targets')) r['pkg'] as String: r['can'] as String? ?? 'no'};
+    notifyListeners();
   }
 
   void set(String key, String? value) {
@@ -115,6 +124,9 @@ class Phone extends ChangeNotifier {
   static Future<Uint8List?> icon(String pkg) => _icons[pkg] ??= ask<Uint8List>('icon', pkg);
   static void forgetIcons() => _icons.clear();
 }
+
+/// Backchatter itself. Its own contacts are no news, so lists of apps leave it out.
+const self = 'app.backchatter';
 
 /// A decryption session that is running.
 class Reading {
@@ -139,15 +151,27 @@ class App implements Comparable<App> {
   int? get used => r['used'] as int?;
   List<int> get hours => (r['hours'] as List?)?.cast<int>() ?? List.filled(24, 0);
   String? get changed => r['changed'] as String?;
+  /// Made by Backchatter for testing, in place of the original.
+  bool get copy => r['copy'] == true && !removed;
   bool get real => r.containsKey('version');
   String? get installer => r['installer'] as String?;
   bool get fromStore => const {'com.android.vending', 'org.fdroid.fdroid', 'org.fdroid.basic', 'app.accrescent.client'}.contains(installer);
   late final List<String> hosts = (r['hosts'] as String?)?.split(',') ?? const [];
   late final Set<String> trackers = {for (final h in hosts) ?tracker(h)};
 
+  /// What the record already shows: how serious, the short form, the sentence, and the tab that explains it.
+  late final List<(String, String, String, int)> finds = [
+    if (changed == 'signer') ('stop', 'Risk', 'Its signing key changed in an update, so it may not come from the same maker', 4),
+    if (trackers.isNotEmpty) ('leak', 'Tracking', trackers.length == {for (final h in hosts) tracker(h) ?? h}.length ? 'It only contacts trackers: ${trackers.take(3).join(', ')}' : 'It talks to ${trackers.take(3).join(', ')}${trackers.length > 3 ? ' and ${trackers.length - 3} more' : ''}', 2),
+    if (changed == 'installer') ('wait', 'Check', 'Another app installs its updates now', 4),
+    if (real && !system && !removed && !fromStore) ('wait', 'Check', 'It didn’t come from a store', 3),
+    if (real && !system && !removed && (r['sdk'] as int? ?? 99) < 28) ('wait', 'Check', 'Built for an old Android, before limits on background activity', 3),
+  ];
+
   /// What most needs saying about this app, and how serious it is.
   (String, String?) sub({int? now, bool usage = true}) {
     if (removed) return ('Uninstalled ${when(r['removed'] as int, now: now)}', null);
+    if (copy) return ('Test copy made by Backchatter', 'wait');
     if (changed == 'signer') return ('Its signing key changed', 'stop');
     if (trackers.isNotEmpty && trackers.length == {for (final h in hosts) tracker(h) ?? h}.length) return ('Only contacts trackers', 'leak');
     if (trackers.isNotEmpty) return (trackers.length == 1 ? 'Talks to ${trackers.first}' : 'Talks to ${trackers.length} trackers', 'leak');
@@ -156,12 +180,12 @@ class App implements Comparable<App> {
     return (system && used == null ? 'Part of Android' : opened(used, now: now), null);
   }
 
-  int get _rank => changed == 'signer' ? 0 : removed ? 3 : n > 0 ? 1 : 2;
+  late final int _rank = changed == 'signer' ? 0 : removed ? 4 : n == 0 ? 3 : sub().$1 == 'Only contacts trackers' ? 1 : 2;
 
   @override
   int compareTo(App o) {
     if (_rank != o._rank) return _rank - o._rank;
-    if (_rank == 2 && system != o.system) return system ? 1 : -1;
+    if (_rank == 3 && system != o.system) return system ? 1 : -1;
     if (n != o.n) return o.n - n;
     return label.toLowerCase().compareTo(o.label.toLowerCase());
   }
@@ -184,7 +208,7 @@ class Conn {
   int get down => r['down'] as int? ?? 0;
   bool get failed => r['failed'] == 1;
   bool get blocked => r['blocked'] == 1;
-  String? get track => tracker(host);
+  late final String? track = tracker(host);
 
   /// A guess from the port, which is all an encrypted connection shows.
   String get kind => switch (port) {

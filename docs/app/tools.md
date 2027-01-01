@@ -1,17 +1,17 @@
 # Tools
 
-Each tile shows what its tool found last. Tap the play button to run it, or the tile to open it. For now you see the result in one line plus any findings; the detailed pages are still being built. Android asks for a permission the first time a tool needs one.
+Each tile shows what its tool found last. Tap the play button to start it, or the tile to open it. A scan shows what it hears at once and goes on until you tap Stop, for 30 minutes at most. Android lets most scans listen only while Backchatter is on the screen, so they pause in another app and end after 3 minutes there. Stopping keeps one run with everything that was seen. Android asks for a permission the first time a tool needs one.
 
 ## Around you
 
-| Tool | What it tells you | Time |
+| Tool | What it tells you | How often it looks |
 |---|---|---|
-| Wi-Fi | Networks nearby, and any unprotected network that uses the name of a protected one | 10 s |
-| Bluetooth | Devices nearby, and whether a tracking tag was near you in several places | 12 s |
-| Cell towers | The tower you use, and signs that it isn't a normal one | 5 s |
-| Satellites | What the phone hears, and signs of a faked position | 1 min, best outdoors |
-| Sound beacons | Sounds above your hearing that shops and ads use to spot phones | 15 s |
-| Magnets | Magnets and wiring behind a wall or under a table | Until you stop |
+| Wi-Fi | Networks nearby, and any unprotected network that uses the name of a protected one | 4 scans in 2 minutes, or without a break once Wi-Fi scan throttling is off in Developer options |
+| Bluetooth | Devices nearby, and whether a tracking tag was near you in several places | All the time |
+| Cell towers | The tower you use, and signs that it isn't a normal one | Every 4 seconds |
+| Satellites | What the phone hears, and signs of a faked position | Every second, best outdoors |
+| Sound beacons | Sounds above your hearing that shops and ads use to spot phones | All the time |
+| Magnets | Magnets and wiring behind a wall or under a table | 10 times a second |
 
 Wi-Fi, Bluetooth and tower checks get better with time, because they compare with what the phone saw before. A new tower alone is no cause for alarm. The app warns when a tower uses a test network number, or when three signs come together.
 
@@ -35,7 +35,7 @@ Cell towers and Honeypot can stay on while you use other apps. Switch them on at
 
 ## Sweeps
 
-A sweep runs several tools in a row for one situation.
+A sweep runs several tools in a row for one situation. Each scan gets between 10 and 45 seconds.
 
 | Sweep | Runs |
 |---|---|
