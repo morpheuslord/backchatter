@@ -20,7 +20,7 @@ With Komodo, name the stack `backchatter` and give it `compose.yaml` and the sam
 
 ## Who can read what
 
-Cloudflare ends the encryption at its edge, so it can see the pages you open. What the phone sends is encrypted to your server first. `CONTENTS_THROUGH_TUNNEL=true` lets you open decrypted app traffic through the tunnel, and then Cloudflare could read that too. Set it to `false` to open it on your own network only.
+Cloudflare ends the encryption at its edge. Through the tunnel it can read everything your browser shows and sends: app names, servers, places, all of it. What the phone sends is encrypted to your server first, so Cloudflare can't read that on the way in. `CONTENTS_THROUGH_TUNNEL=true` lets you open decrypted app traffic through the tunnel, and then Cloudflare could read that too. Set it to `false` to open it on your own network only.
 
 ## Extras
 
