@@ -152,19 +152,19 @@ class PacketsTest {
     }
 
     /** Bug 3: over a long run where confirms keep arriving, the in-memory state per message stays small. */
-    @Test fun `frames, seqLost and announce stay bounded as confirms arrive`() {
+    @Test fun `frames and announce stay bounded as confirms arrive`() {
         for (i in 0 until 1500) pk.submit(grab(1, "f", "h", i * 2_000_000L, 40)) // each its own one-second message
         val wire = object : PacketWire {
             var got = 0; var peak = 0
             override fun have(run: String) = 0
             override fun send(raw: ByteArray): String { got++; return "id$got" }
-            override fun answer(): JSONObject { peak = maxOf(peak, size("frames"), size("seqLost"), size("announce")); return JSONObject().put("have", got) }
+            override fun answer(): JSONObject { peak = maxOf(peak, size("frames"), size("announce")); return JSONObject().put("have", got) }
         }
         pk.pump(run, wire)
         assertTrue("every message went", wire.got >= 1500)
         assertEquals("all confirmed", 0, pk.count(run))
         assertTrue("the per-message state never grew past the in-flight window, was ${wire.peak}", wire.peak <= 16)
-        assertEquals("nothing is left behind once confirmed", 0, size("frames") + size("seqLost") + size("announce"))
+        assertEquals("nothing is left behind once confirmed", 0, size("frames") + size("announce"))
     }
 
     /** Bug 4: a trim counts the packets it drops as lost, in the database, so a restart still reports the gap. */
@@ -207,7 +207,8 @@ class PacketsTest {
             override fun answer(): JSONObject = JSONObject().put("have", lines.last().getInt("seq"))
         }
         pk.pump(run, wire)
-        val m = wire.lines.single()
+        assertEquals("then one that tells of the loss", listOf(2, 3), wire.lines.map { it.getInt("seq") }); assertEquals(1, wire.lines[1].getInt("lost"))
+        val m = wire.lines[0]
         assertEquals(2, m.getInt("seq"))
         assertEquals("the one deleted message before it is skipped", 1, m.getInt("skipped"))
         assertEquals("the server confirmed past the hole", 0, pk.count(run))
@@ -368,5 +369,87 @@ class PacketsTest {
         pk.submit(grab(1, "f", "h", 5_000_000)); pk.submit(grab(1, "f", "h", 9_000_000))
         assertEquals(5_000L, pk.oldest())
         pk.pump(run, Keeper()); assertEquals(0L, pk.oldest())
+    }
+
+    /** The real server answers a whole batch of messages with the same `have`, and names the run in each answer. */
+    private class Batching : PacketWire {
+        val kept = HashMap<String, java.util.TreeSet<Int>>(); val lost = HashMap<String, Int>()
+        private val asked = ArrayList<Pair<String, String>>(); private val ready = ArrayDeque<JSONObject>(); private var n = 0
+        override fun have(run: String): Int { var k = 0; while (k + 1 in kept[run].orEmpty()) k++; return k }
+        override fun send(raw: ByteArray): String {
+            val o = JSONObject(String(raw, 0, raw.indexOfFirst { it == '\n'.code.toByte() })); val r = o.getString("run")
+            if (kept.getOrPut(r) { java.util.TreeSet() }.add(o.getInt("seq"))) lost[r] = (lost[r] ?: 0) + o.getInt("lost")
+            return "id${++n}".also { asked += it to r }
+        }
+        override fun answer(): JSONObject {
+            if (ready.isEmpty()) { asked.forEach { (id, r) -> ready += JSONObject().put("id", id).put("run", r).put("have", have(r)) }; asked.clear() }
+            return ready.removeFirst()
+        }
+    }
+
+    @Test fun `answers left over from one run don't confirm the next`() {
+        for (i in 0 until 20) pk.submit(grab(1, "f", "h", i * 2_000_000L))
+        for (i in 20 until 40) pk.submit(Grab(later, 1, "g", "com.x", "h", i * 2_000_000L, 40, ByteArray(40)))
+        val server = Batching(); pass(pk, server)
+        assertEquals(20, server.kept[run]!!.size)
+        assertEquals("nothing of the second run was deleted unsent", 20, server.kept[later]!!.size)
+        assertEquals(0, pk.count(later))
+    }
+
+    @Test fun `an error for a message of another run doesn't end this one`() {
+        pk.submit(grab(1, "f", "h", 0))
+        val w = object : PacketWire {
+            var old = true
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray) = "mine"
+            override fun answer(): JSONObject = if (old) { old = false; JSONObject().put("id", "older").put("error", "can’t read it") } else JSONObject().put("have", 1)
+        }
+        pk.pump(run, w); assertEquals(0, pk.count(run))
+    }
+
+    @Test fun `a lost count outlives a restart after the message got its number`() {
+        pk.submit(grab(1, "f", "h", 0)); pk.dropped(run, 5); val n = pk.batch(run)
+        assertEquals(5, parse(Packets(db).frame(run, n)!!).first.getInt("lost"))
+        val server = Batching(); Packets(db).pump(run, server); assertEquals(5, server.lost[run])
+        assertTrue("told once", pk.runs().isEmpty())
+    }
+
+    @Test fun `a lost count goes along to the fresh run`() {
+        pk.submit(grab(1, "f", "h", 0)); pk.dropped(run, 5); pk.batch(run); pk.dropped(run, 2)
+        val fresh = pk.restart(run); val server = Batching(); pk.pump(fresh, server)
+        assertEquals(7, server.lost[fresh]); assertEquals(setOf(1), server.kept[fresh])
+    }
+
+    @Test fun `a run trimmed to nothing still tells what was lost`() {
+        for (i in 0 until 4) pk.submit(grab(1, "f", "h", i * 2_000_000L))
+        assertEquals(4, pk.trim(0)); assertEquals(listOf(run), pk.runs())
+        val server = Batching(); pass(pk, server)
+        assertEquals(4, server.lost[run]); assertTrue(pk.runs().isEmpty())
+    }
+
+    @Test fun `the empty message in place of an unreadable one keeps its lost count and its skips, also after a reconnect`() {
+        pk.submit(grab(1, "f", "h", 0, 200)); pk.batch(run)
+        pk.submit(grab(1, "f", "h", 2_000_000, 40)); pk.batch(run); pk.trim(40)
+        val lines = ArrayList<JSONObject>()
+        val w = object : PacketWire {
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray): String { lines += JSONObject(String(raw, 0, raw.indexOfFirst { it == '\n'.code.toByte() })); return "id${lines.size}" }
+            override fun answer(): JSONObject = if (lines.size == 2) JSONObject().put("id", "id1").put("error", "can’t read it") else throw java.io.IOException("closed")
+        }
+        runCatching { pk.pump(run, w) }
+        assertEquals(listOf(2, 3, 2), lines.map { it.getInt("seq") }) // two, the loss of one, and the empty two
+        lines[2].let { assertEquals(2, it.getInt("seq")); assertEquals(1, it.getInt("lost")); assertEquals(1, it.getInt("skipped")) }
+        assertEquals("kept until it is confirmed", 1, parse(Packets(db).frame(run, 2)!!).first.getInt("lost"))
+    }
+
+    @Test fun `a refused empty message gives its lost count to a later one`() {
+        pk.submit(grab(1, "f", "h", 0))
+        val no = object : PacketWire { var n = 0
+            override fun have(run: String) = 0
+            override fun send(raw: ByteArray) = "id${++n}"
+            override fun answer(): JSONObject = JSONObject().put("id", "id$n").put("error", "no") }
+        runCatching { pk.pump(run, no) }
+        assertEquals(1L, (db.all("SELECT lost FROM pseq WHERE run = ?", run).first()["lost"] as Number).toLong())
+        assertEquals(0, pk.count(run))
     }
 }

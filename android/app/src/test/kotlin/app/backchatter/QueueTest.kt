@@ -234,4 +234,16 @@ class QueueTest {
         }
         java.io.File(f.path + ".done").writeText(r.toString())
     }
+
+    /** With "Round places" on, a tool's own data still carried the exact place. */
+    @Test fun `no exact place leaves when places are rounded`() {
+        fill(); Queue.GROUPS.forEach(q::enable)
+        db.put("run", "id" to 77, "tool" to "cell", "at" to t0, "state" to "ok", "result" to "x", "data" to "{\"lat\":51.48167,\"lon\":-0.02345,\"accuracy\":4.2,\"list\":[{\"place\":{\"latitude\":51.48167,\"longitude\":-0.02345}}]}")
+        val sent = maker(round = true).next(1000, 1_000_000, false).flatMap { it.lines }.map { it.second }
+        assertTrue(sent.any { "51.48" in it })
+        assertEquals(emptyList<String>(), sent.filter { Regex("""-?\d+\.\d{3,}""").findAll(it.substringBefore("\"raw")).any { m -> m.value.startsWith("51.4") || m.value.startsWith("-0.0") } })
+        val o = Queue.blur(JSONObject("{\"lat\":51.48167,\"accuracy\":4.2,\"n\":[{\"accuracy\":3}]}")) as JSONObject
+        assertEquals(51.48, o.getDouble("lat"), 0.0); assertEquals(false, o.has("accuracy")); assertEquals(1000, o.getInt("rounded_m"))
+        assertEquals("only where a place is", 3, o.getJSONArray("n").getJSONObject(0).getInt("accuracy"))
+    }
 }

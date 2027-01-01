@@ -37,6 +37,9 @@ object Sender {
     private var beat = 0
     private var told = 0L
 
+    /** A recording runs and its entries go over the live copy. After watching was turned off no tick says so any more. */
+    private fun liveNow(c: Context) = recording && CaptureService.on && Link.option(c, "live")
+
     private fun active(c: Context) = Link.stage(c) == Link.ON && Link.prefs(c).getBoolean("started", false)
 
     /** Once a second while Backchatter watches. */
@@ -62,6 +65,9 @@ object Sender {
         if (pk.runs().isEmpty()) return
         synchronized(this) { if (packeter?.isAlive != true) packeter = thread(name = "link-packets", isDaemon = true) { pushPackets(a, pk) } }
     }
+
+    /** Packets that wait, also when nothing is being watched. Returns the thread that sends them, if there is one. */
+    fun packets(c: Context): Thread? { startPackets(c); return synchronized(this) { packeter?.takeIf { it.isAlive } } }
 
     fun wake(c: Context) { val a = c.applicationContext; pool.execute { runCatching { pass(a, Store.of(a)) } } }
     fun now(c: Context, store: Store) { Link.prefs(c).edit().putLong("next", 0).remove("away").apply(); busy = true; pool.execute { runCatching { pass(c, store) } } }
@@ -104,7 +110,7 @@ object Sender {
             val peer = Link.peer(c, network) ?: return
             val a = around(c)
             var most = 1000
-            fun records() { while (mine == run && !(recording && Link.option(c, "live"))) {
+            fun records() { while (mine == run && !liveNow(c)) {
                 val all = maker(c, q, a).next(most, 3 shl 20, false)
                 if (all.isEmpty()) break
                 val refs = ready(c, q, all)
@@ -143,7 +149,7 @@ object Sender {
         for (x in q.clips()) {
             // Each refusal costs a part, so on the same network it's only tried once an hour.
             if (p.getLong("away", 0) == here && System.currentTimeMillis() - p.getLong("awayAt", 0) in 0..3_600_000) { idle = "lab"; return }
-            val go = { mine == run && !(recording && Link.option(c, "live")) && Net.pick(c, !Link.option(c, "wifi")) == network }
+            val go = { mine == run && !liveNow(c) && Net.pick(c, !Link.option(c, "wifi")) == network }
             if (!go()) return
             try {
                 dir.deleteRecursively(); dir.mkdirs()
@@ -234,7 +240,7 @@ object Sender {
 
     private fun live(c: Context, store: Store) {
         val mine = run
-        val wants = { mine == run && active(c) && Link.option(c, "live") && (recording && CaptureService.on || Scans.active()) }
+        val wants = { mine == run && active(c) && (liveNow(c) || Link.option(c, "live") && Scans.active()) }
         var pause = 2_000L
         while (wants()) {
             line = "trying"; tell(true)
@@ -289,7 +295,7 @@ object Sender {
     /** Sends the captured packets that wait, over their own socket, and keeps the offline store under its size limit. */
     private fun pushPackets(c: Context, pk: Packets) {
         val mine = run
-        var pause = 2_000L
+        var pause = 2_000L; var fails = 0
         pk.trim(Link.packetLimit(c))
         while (mine == run && active(c) && Link.takes(c, "packets") && Link.streaming(c) && pk.runs().isNotEmpty()) {
             try {
@@ -299,8 +305,12 @@ object Sender {
                 peer.openPackets().use { wire ->
                     for (r in pk.runs()) { if (mine != run) return; pk.pump(r, wire, { mine == run && active(c) && Link.streaming(c) && Net.pick(c, !Link.option(c, "wifi")) == network }) { sent -> sentPackets(c, sent, mobile) } }
                 }
-                pause = 2_000
-            } catch (_: Exception) { pk.trim(Link.packetLimit(c)) }
+                pause = 2_000; fails = 0
+            } catch (_: Exception) {
+                pk.trim(Link.packetLimit(c))
+                // With nothing being watched the next job tries again in 15 minutes, so the phone needn't stay awake.
+                if (++fails >= 3 && !CaptureService.on) break
+            }
             if (mine != run || !Link.streaming(c) || pk.runs().isEmpty()) break
             val until = System.currentTimeMillis() + pause
             while (mine == run && System.currentTimeMillis() < until) Thread.sleep(250)
@@ -313,8 +323,9 @@ object Sender {
 class SendJob : JobService() {
     override fun onStartJob(p: JobParameters): Boolean {
         Sender.wake(this)
-        // The queue runs one task at a time, so this one comes after the sending.
-        Sender.after { jobFinished(p, false) }
+        val packets = Sender.packets(this)
+        // The queue runs one task at a time, so this one comes after the sending. Android gives a job ten minutes.
+        Sender.after { thread(isDaemon = true) { packets?.join(8 * 60_000L); jobFinished(p, false) } }
         return true
     }
     override fun onStopJob(p: JobParameters) = true

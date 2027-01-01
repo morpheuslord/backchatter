@@ -43,6 +43,9 @@ class Turned(val status: Int, val why: String) : IOException("$status $why")
 /** A LAN answer that carried no valid X-BC-Answer: it proves nothing, so the caller drops to the domain. */
 class NotOurs : IOException("The answer on the home network couldn’t be proved")
 
+/** The connection stood, and no answer came in time. */
+class Silent : IOException("The server doesn’t answer")
+
 /** One paired server: signs, seals and reads its answers. Knows nothing about Android, so it can be tried anywhere. */
 class Peer(
     val at: Address, private val device: String, private val server: ByteArray, private val secret: ByteArray,
@@ -54,7 +57,11 @@ class Peer(
     private val answerKey: ByteArray by lazy { Envelope.answerKey(secret, server, device) }
 
     /** The home address first, then the domain. Over the domain TLS proves the server; over home the X-BC-Answer does. */
-    private fun routes() = if (lan != null) listOf(lan, at) else listOf(at)
+    private fun routes() = if (lan != null && silent[lan.url]?.let { System.nanoTime() - it < SILENT_NS } != true) listOf(lan, at) else listOf(at)
+
+    /** Something at the home address took the connection and then said nothing. Waiting for it every time would hold all
+     *  sending up, so for a few minutes only the domain is used. */
+    private fun note(e: Exception) { if (e is Silent && lan != null) silent[lan.url] = System.nanoTime() }
 
     private fun signed(purpose: String, id: String, time: Long, body: ByteArray) = listOf(
         "X-BC-Device" to device, "X-BC-Id" to id, "X-BC-Time" to "$time", "X-BC-Signature" to Envelope.b64(sign(Envelope.signedText(purpose, device, id, time, body))),
@@ -72,14 +79,14 @@ class Peer(
         for ((k, at) in routes.withIndex()) {
             val home = at === lan; val more = k < routes.lastIndex
             try {
-                val r = exchange(at, dial, method, path, headers, body, most, if (home) HOME_CONNECT else 10_000)
+                val r = exchange(at, dial, method, path, headers, body, most, if (home) HOME_CONNECT else 10_000, if (home) homeAnswer else 60_000)
                 if (home) {
                     if (r.status != 200 || !Envelope.answerOk(r.answer, answerKey, purpose, device, id, time, r.status, r.body)) throw NotOurs()
                     return r.body
                 }
                 if (r.status != 200) throw Turned(r.status, detail(r.body))
                 return r.body
-            } catch (e: IOException) { last = e; if (home && more) continue else throw e }
+            } catch (e: IOException) { last = e; if (home && more) { note(e); continue } else throw e }
         }
         throw last ?: IOException("The server doesn’t answer")
     }
@@ -136,7 +143,7 @@ class Peer(
         val (s, i, home) = upgrade("/ingest/v1/live", "live", skipHome = false)
         val live = Live(s, i, home)
         if (!home) return live.also { it.send(emptyList()) }
-        try { live.send(emptyList()); return live } catch (_: Exception) { runCatching { live.close() } }
+        try { live.send(emptyList()); live.proven(); return live } catch (e: Exception) { if (e is java.net.SocketTimeoutException) note(Silent()); runCatching { live.close() } }
         val (s2, i2, _) = upgrade("/ingest/v1/live", "live", skipHome = true)
         return Live(s2, i2, false).also { it.send(emptyList()) }
     }
@@ -148,9 +155,9 @@ class Peer(
      */
     fun openPackets(): PacketLink {
         val (s, i, home) = upgrade("/ingest/v1/packets", "packets", skipHome = false)
-        val link = PacketLink(Live(s, i, home))
+        val live = Live(s, i, home); val link = PacketLink(live)
         if (!home) return link
-        try { link.beat(); return link } catch (_: Exception) { runCatching { link.close() } }
+        try { link.beat(); live.proven(); return link } catch (e: Exception) { if (e is java.net.SocketTimeoutException) note(Silent()); runCatching { link.close() } }
         val (s2, i2, _) = upgrade("/ingest/v1/packets", "packets", skipHome = true)
         return PacketLink(Live(s2, i2, false))
     }
@@ -180,7 +187,7 @@ class Peer(
             var s: Socket? = null
             try {
                 val sock = dial(at, if (home) HOME_CONNECT else 10_000).also { s = it }
-                sock.soTimeout = 30_000
+                sock.soTimeout = if (home) homeAnswer else 30_000
                 val key = Base64.getEncoder().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
                 sock.getOutputStream().write(head("GET", path, at, signed(purpose, UUID.randomUUID().toString(), now(), ByteArray(0)) + listOf("Upgrade" to "websocket", "Connection" to "Upgrade", "Sec-WebSocket-Version" to "13", "Sec-WebSocket-Key" to key, "X-BC-Mac" to "1")))
                 val i = sock.getInputStream().buffered()
@@ -189,7 +196,10 @@ class Peer(
                 val want = Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
                 if (h["Sec-WebSocket-Accept"] != want || h["Sec-WebSocket-Extensions"] != null) throw IOException("The server answered with something else")
                 return Triple(sock, DataInputStream(i), home)
-            } catch (e: Exception) { runCatching { s?.close() }; err = e; if (home && more) continue else throw e }
+            } catch (e: Exception) {
+                runCatching { s?.close() }; err = e
+                if (home && more) { if (s != null && e is java.net.SocketTimeoutException) note(Silent()); continue } else throw e
+            }
         }
         throw err ?: IOException("The server doesn’t answer")
     }
@@ -217,6 +227,9 @@ class Peer(
             frame(2, byteArrayOf((head.size shr 8).toByte(), head.size.toByte()) + head + body)
             return id to t
         }
+
+        /** It is our server, so from now on it may take its time. */
+        fun proven() { s.soTimeout = 30_000 }
 
         /** The next answer exactly as it arrived, MAC and all. */
         fun raw(): String = text()
@@ -292,6 +305,10 @@ class Peer(
         const val MOST = 8 shl 20
         /** A short connect on the home network, so falling back to the domain is quick when nothing answers there. */
         const val HOME_CONNECT = 1500
+        /** How long a home address that took the connection may stay quiet. Only tests change it. */
+        internal var homeAnswer = 15_000
+        private const val SILENT_NS = 5 * 60_000_000_000L
+        private val silent = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
         /** The status, the body, and the X-BC-Answer header, if any, of one answer. */
         class Resp(val status: Int, val body: ByteArray, val answer: String?)
@@ -305,8 +322,8 @@ class Peer(
         fun detail(body: ByteArray): String = Regex("\"detail\"\\s*:\\s*\"([^\"\\\\]{1,200})\"").find(String(body))?.groupValues?.get(1) ?: ""
 
         /** One request on its own connection. Follows no redirects, and refuses an answer larger than [most]. */
-        fun exchange(at: Address, dial: (Address, Int) -> Socket, method: String, path: String, headers: List<Pair<String, String>>, body: ByteArray?, most: Int, connectMs: Int): Resp = dial(at, connectMs).use { s ->
-            s.soTimeout = 60_000
+        fun exchange(at: Address, dial: (Address, Int) -> Socket, method: String, path: String, headers: List<Pair<String, String>>, body: ByteArray?, most: Int, connectMs: Int, answerMs: Int = 60_000): Resp = dial(at, connectMs).use { s -> try {
+            s.soTimeout = answerMs
             val extra = if (body == null) emptyList() else listOf("Content-Length" to "${body.size}")
             s.getOutputStream().run { write(head(method, path, at, headers + extra + ("Connection" to "close"))); body?.let(::write); flush() }
             val end = System.nanoTime() + 180_000_000_000
@@ -320,7 +337,7 @@ class Peer(
                 Http.copy(Http.responseBody(h, method), h, i, null) { b, n -> if (out.size() + n > most || System.nanoTime() > end) throw IOException("The server’s answer is too large"); out.write(b, 0, n) }
             } catch (e: NumberFormatException) { throw IOException("The server sent something unreadable") }
             Resp(h.status, out.toByteArray(), h["X-BC-Answer"])
-        }
+        } catch (e: java.net.SocketTimeoutException) { throw Silent() } }
 
         /** Like [exchange], but the answer must be 200 or it throws. For the domain and for pairing, never the home network. */
         fun call(at: Address, dial: (Address, Int) -> Socket, method: String, path: String, headers: List<Pair<String, String>>, body: ByteArray?, most: Int, connectMs: Int = 10_000): ByteArray {

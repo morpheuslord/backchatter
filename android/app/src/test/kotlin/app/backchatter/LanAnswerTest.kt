@@ -142,4 +142,22 @@ class LanAnswerTest {
         val e = try { p.batch(listOf("{}")); null } catch (e: Turned) { e }
         assertEquals(401, e!!.status)
     }
+
+    /** Something at the home address takes the connection and says nothing. It cost a minute for each request. */
+    @Test fun aSilentHomeIsWaitedForOnceAndThenLeftAlone() {
+        val hits = intArrayOf(0); var asked = 0; var waits = 0
+        val quiet = Address.of("http://192.168.1.77:3333", plain = true)!!
+        val p = Peer(dom, device, server, seal, { ByteArray(0) }, { at, _ ->
+            if (at.tls) Fake { hits[0]++; resp(200, "{}", rightMac(it, "{}")) } else object : Socket() {
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getInputStream(): java.io.InputStream = throw java.net.SocketTimeoutException("Read timed out")
+                override fun setSoTimeout(t: Int) { waits = maxOf(waits, t) }
+                override fun setTcpNoDelay(on: Boolean) {}
+                override fun close() {}
+            }.also { asked++ }
+        }, lan = quiet)
+        repeat(3) { p.batch(listOf("{}")) }
+        assertEquals("every request went over the domain", 3, hits[0]); assertEquals("home was tried once", 1, asked)
+        assertEquals("and for a quarter of a minute", 15_000, waits)
+    }
 }

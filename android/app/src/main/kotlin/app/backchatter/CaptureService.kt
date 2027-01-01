@@ -272,6 +272,7 @@ class CaptureService : VpnService() {
         tunnel = null // its reader closes it, so the descriptor is never used after that
         on = false
         Live.changed()
+        Sender.wake(this); Sender.packets(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

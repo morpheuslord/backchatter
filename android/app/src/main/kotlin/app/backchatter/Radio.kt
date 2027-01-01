@@ -246,12 +246,12 @@ object Radio {
     }
 
     /** What a record that leaves the phone says about one device. Only the parts that are set go out. */
-    private fun body(h: Heard, at: Long, place: Location?) = mapOf(
+    private fun body(h: Heard, at: Long) = mapOf(
         "address" to h.key, "name" to h.name, "dbm" to h.rssi, "tx" to h.tx, "company" to h.company,
         "type" to h.kind, "own" to h.own, "tag" to (if (h.tag) h.kind else null),
         "raw" to h.raw, "fields" to h.fields?.let { runCatching { org.json.JSONObject(it) }.getOrNull() },
         "unknown" to h.unknown?.let { runCatching { org.json.JSONArray(it) }.getOrNull() },
-        "place" to place?.let { mapOf("lat" to it.latitude, "lon" to it.longitude, "accuracy" to it.accuracy.toDouble()) }, "at" to at,
+        "at" to at, // the place goes beside the body, where it is rounded if the owner asked
     )
 
     /**
@@ -264,7 +264,7 @@ object Radio {
 
     /** Writes a ble_seen row and sends the record, both kept one day. [c] null skips sending (tests). */
     private fun record(c: Context?, store: Store, h: Heard, at: Long, place: Location?) {
-        val b = body(h, at, place)
+        val b = body(h, at)
         store.put(
             "ble_seen", "address" to h.key, "name" to h.name, "dbm" to h.rssi, "tx" to h.tx, "company" to h.company,
             "type" to h.kind, "own" to (if (h.own) 1 else 0), "tag" to (if (h.tag) h.kind else null), "raw" to h.raw,

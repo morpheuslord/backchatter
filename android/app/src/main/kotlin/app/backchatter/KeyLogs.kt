@@ -96,8 +96,8 @@ object KeyLogs {
     /** Runs the key log against the captured packets, per connection. [run] limits it to one VPN session, or all. */
     private fun scan(store: Store, keylog: KeyLog.Log, run: String?): Map<String, Any?> {
         if (keylog.size == 0) throw Cant("Import a key log first")
-        val flows = if (run == null) store.all("SELECT DISTINCT flow FROM packet LIMIT ?", MAX_FLOWS)
-                    else store.all("SELECT DISTINCT flow FROM packet WHERE run = ? LIMIT ?", run, MAX_FLOWS)
+        val flows = if (run == null) store.all("SELECT DISTINCT flow FROM packet WHERE flow != '' LIMIT ?", MAX_FLOWS)
+                    else store.all("SELECT DISTINCT flow FROM packet WHERE run = ? AND flow != '' LIMIT ?", run, MAX_FLOWS)
         val out = ArrayList<Map<String, Any?>>()
         var matched = 0
         for (f in flows) {

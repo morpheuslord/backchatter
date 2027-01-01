@@ -82,4 +82,15 @@ class TapTest {
         // A private card carries only its kind, never identity, records or an exchange.
         assertEquals(setOf("kind"), JSONObject(Tap.fields(Cards.closed("Bank card", "It can pay with Visa."), null)).keys().asSequence().toSet())
     }
+
+    /** The server refuses a whole read when one field has the wrong form (server/backend/backchatter/taps.py). */
+    @Test fun `a read goes out in the forms the server takes`() {
+        val d = mapOf("kind" to "Tag", "facts" to listOf(listOf("Family", "NTAG"), listOf("Pages", 45)), "mark" to "0011222222xx44", "ndef" to "d101")
+        val o = JSONObject(Tools.json(Tap.out(d)).toString())
+        assertEquals("0QE=", o.getString("ndef"))
+        o.getJSONObject("fields").let { assertEquals("NTAG", it.getString("Family")); assertEquals("45", it.getString("Pages")) }
+        assertTrue(o.getJSONArray("unknown").length() > 0); assertTrue(o.getJSONArray("unknown").getString(0).contains("could not be read"))
+        val card = Tap.out(d + mapOf("private" to true, "kind" to "Visa"))
+        assertTrue("$card", listOf("fields", "unknown", "ndef", "facts").none { it in card })
+    }
 }

@@ -32,10 +32,10 @@ interface PacketWire {
  * here; `{"have":N,"full":true}` means the server is trimming its own disk, so keep sending. Re-sending is harmless.
  */
 class Packets(private val db: Db) {
-    // All touched only by the single sender thread (pump/batch/frame/confirm/trim). The drop count lives in pseq.lost
-    // in the database instead, so the capturer's dropped() and a restart don't race or forget it.
+    // All touched only by the single sender thread (pump/batch/frame/confirm/trim). The drop count lives in the database
+    // instead, so the capturer's dropped() and a restart don't race or forget it: in pseq.lost until a message takes it
+    // along, then in a row of `packet` with no flow and no bytes ([gap]), which goes when that message is confirmed.
     private val frames = HashMap<Long, ByteArray>()
-    private val seqLost = HashMap<Long, Int>()
     // What each built message announced (flow id -> the announced level it reached): applied to pflow only once the
     // message is confirmed, so a message dropped before its answer doesn't leave a flow marked announced for good.
     private val announce = HashMap<Long, List<Pair<String, Int>>>()
@@ -66,22 +66,27 @@ class Packets(private val db: Db) {
         if (n > 0) db.run("INSERT INTO pseq(run, seq, lost) VALUES(?, 0, ?) ON CONFLICT(run) DO UPDATE SET lost = COALESCE(lost, 0) + ?", run, n, n)
     }
 
-    /** The runs that still have packets waiting, oldest first. */
-    fun runs(): List<String> = db.all("SELECT run, MIN(id) AS o FROM packet GROUP BY run ORDER BY o").map { it["run"] as String }
+    /** Notes in the database that message [seq] tells of [n] lost packets. */
+    private fun gap(run: String, seq: Int, n: Int, us: Long) {
+        if (n > 0) db.run("INSERT INTO packet(run, seq, flow, us, len, kept, bytes, ok) VALUES(?, ?, '', ?, ?, 0, NULL, 0)", run, seq, us, n)
+    }
+
+    /** The runs that still have packets waiting, oldest first, then those that only have a loss to tell of. */
+    fun runs(): List<String> = (db.all("SELECT run, MIN(id) AS o FROM packet GROUP BY run ORDER BY o") + db.all("SELECT run FROM pseq WHERE lost > 0 ORDER BY rowid")).map { it["run"] as String }.distinct()
 
     /** Bytes of packets still waiting for this run. */
     fun bytes(run: String): Long = (db.all("SELECT COALESCE(SUM(kept), 0) AS n FROM packet WHERE run = ?", run).first()["n"] as Number).toLong()
     /** When the oldest packet that still waits was caught, in milliseconds. 0 when none waits. */
     fun oldest(): Long = (db.all("SELECT us FROM packet ORDER BY id LIMIT 1").firstOrNull()?.get("us") as Number?)?.toLong()?.div(1000) ?: 0
     /** Packets still waiting for this run. */
-    fun count(run: String): Int = (db.all("SELECT COUNT(*) AS n FROM packet WHERE run = ?", run).first()["n"] as Number).toInt()
+    fun count(run: String): Int = (db.all("SELECT COUNT(*) AS n FROM packet WHERE run = ? AND flow != ''", run).first()["n"] as Number).toInt()
 
     /** Drops the oldest packets of any run until no more than [limit] bytes wait in all. Returns how many went. */
     fun trim(limit: Long): Int {
         var over = (db.all("SELECT COALESCE(SUM(kept), 0) AS n FROM packet").first()["n"] as Number).toLong() - limit
         if (over <= 0) return 0
         var gone = 0; val byRun = HashMap<String, Int>()
-        for (r in db.all("SELECT id, run, kept FROM packet ORDER BY id LIMIT 100000")) {
+        for (r in db.all("SELECT id, run, kept FROM packet WHERE flow != '' ORDER BY id LIMIT 100000")) {
             if (over <= 0) break
             db.run("DELETE FROM packet WHERE id = ?", r["id"]); over -= (r["kept"] as Number).toLong(); gone++
             (r["run"] as String).let { byRun[it] = (byRun[it] ?: 0) + 1 }
@@ -113,7 +118,6 @@ class Packets(private val db: Db) {
         }
         // Drop the built bytes and the per-message state the moment they are confirmed, so neither grows without bound.
         frames.keys.removeAll { keyRun(it) == base && keySeq(it) in 1..have }
-        seqLost.keys.removeAll { keyRun(it) == base && keySeq(it) in 1..have }
         return freed
     }
 
@@ -125,6 +129,10 @@ class Packets(private val db: Db) {
     fun restart(run: String): String {
         val fresh = java.util.UUID.randomUUID().toString()
         db.transact {
+            // What the old run still had to tell about lost packets goes along too.
+            val lost = told(run) + (db.all("SELECT lost FROM pseq WHERE run = ?", run).firstOrNull()?.get("lost") as Number? ?: 0).toInt()
+            db.run("DELETE FROM packet WHERE run = ? AND flow = ''", run)
+            addLost(fresh, lost)
             db.run("UPDATE packet SET run = ?, seq = 0 WHERE run = ?", fresh, run)
             db.run("UPDATE pflow SET run = ?, announced = 0 WHERE run = ?", fresh, run)
             db.run("DELETE FROM pseq WHERE run = ?", run)
@@ -134,23 +142,32 @@ class Packets(private val db: Db) {
         acked.remove(run)
         val base = run.hashCode().toLong() shl 20
         frames.keys.removeAll { keyRun(it) == base }
-        seqLost.keys.removeAll { keyRun(it) == base }
         announce.keys.removeAll { keyRun(it) == base }
         return fresh
+    }
+
+    /** The lost packets that this run's messages, or only message [seq], tell of and the server hasn't confirmed. */
+    private fun told(run: String, seq: Int? = null): Int {
+        val r = if (seq == null) db.all("SELECT SUM(len) AS n FROM packet WHERE run = ? AND flow = ''", run) else db.all("SELECT SUM(len) AS n FROM packet WHERE run = ? AND flow = '' AND seq = ?", run, seq)
+        return (r.firstOrNull()?.get("n") as Number?)?.toInt() ?: 0
     }
 
     /**
      * A message the server answered with {"id","error"} can't be read, and re-sending won't help. Its packets go, and an
      * empty message keeps its number's place with the lost count, so the run stays whole. Returns that empty message.
      */
-    fun drop(run: String, seq: Int): ByteArray {
-        val n = (db.all("SELECT COUNT(*) AS n FROM packet WHERE run = ? AND seq = ?", run, seq).first()["n"] as Number).toInt()
-        db.run("DELETE FROM packet WHERE run = ? AND seq = ?", run, seq)
-        val line = JSONObject().put("run", run).put("seq", seq).put("lost", n).put("flows", JSONArray())
-        val out = ByteArrayOutputStream()
-        out.write(line.toString().toByteArray()); out.write('\n'.code)
-        announce.remove(key(run, seq))
-        return out.toByteArray().also { frames[key(run, seq)] = it }
+    fun drop(run: String, seq: Int, skipped: Int = 0): ByteArray {
+        val n = (db.all("SELECT COUNT(*) AS n FROM packet WHERE run = ? AND seq = ? AND flow != ''", run, seq).first()["n"] as Number).toInt() + told(run, seq)
+        val us = (db.all("SELECT MIN(us) AS u FROM packet WHERE run = ? AND seq = ?", run, seq).first()["u"] as Number?)?.toLong() ?: 0
+        db.transact { db.run("DELETE FROM packet WHERE run = ? AND seq = ?", run, seq); gap(run, seq, n, us) }
+        frames.remove(key(run, seq)); announce.remove(key(run, seq))
+        return build(run, seq, emptyList(), n, JSONArray(), skipped)
+    }
+
+    /** The server refuses even the empty message in place of [seq]. The number is given up, its loss told by a later one. */
+    private fun giveUp(run: String, seq: Int) = db.transact {
+        val n = told(run, seq)
+        db.run("DELETE FROM packet WHERE run = ? AND seq = ?", run, seq); addLost(run, n)
     }
 
     private fun key(run: String, seq: Int) = (run.hashCode().toLong() shl 20) or seq.toLong()
@@ -163,8 +180,9 @@ class Packets(private val db: Db) {
     /** Gives the oldest un-numbered packets the next message number, up to [maxBytes] or [spanUs]. The number, or 0. */
     fun batch(run: String, maxBytes: Int = 1 shl 20, spanUs: Long = 1_000_000): Int {
         val rows = db.all("SELECT id, us, kept FROM packet WHERE run = ? AND seq = 0 ORDER BY id LIMIT 20000", run)
-        if (rows.isEmpty()) return 0
-        val first = rows.first()["us"] as Long
+        val lost = (db.all("SELECT lost FROM pseq WHERE run = ?", run).firstOrNull()?.get("lost") as Number?)?.toInt() ?: 0
+        if (rows.isEmpty() && lost <= 0) return 0
+        val first = rows.firstOrNull()?.get("us") as Long? ?: (System.currentTimeMillis() * 1000)
         var size = 0; val take = ArrayList<Long>()
         for (r in rows) {
             val k = (r["kept"] as Number).toInt()
@@ -172,15 +190,14 @@ class Packets(private val db: Db) {
             take += r["id"] as Long; size += k
         }
         val seq = ((db.all("SELECT seq FROM pseq WHERE run = ?", run).firstOrNull()?.get("seq") as Number?)?.toInt() ?: 0) + 1
-        var snap = 0
         db.transact {
             // The packets dropped since the last message become this message's `lost`, then pseq.lost is drained by
             // that amount (not set to 0) so a drop the capturer records in the meantime is kept, not overwritten.
-            snap = (db.all("SELECT lost FROM pseq WHERE run = ?", run).firstOrNull()?.get("lost") as Number?)?.toInt() ?: 0
+            val snap = (db.all("SELECT lost FROM pseq WHERE run = ?", run).firstOrNull()?.get("lost") as Number?)?.toInt() ?: 0
             db.run("INSERT INTO pseq(run, seq, lost) VALUES(?, ?, 0) ON CONFLICT(run) DO UPDATE SET seq = excluded.seq, lost = COALESCE(lost, 0) - ?", run, seq, snap)
             take.forEach { db.run("UPDATE packet SET seq = ? WHERE id = ?", seq, it) }
+            gap(run, seq, snap, first)
         }
-        seqLost[key(run, seq)] = snap
         return seq
     }
 
@@ -192,8 +209,8 @@ class Packets(private val db: Db) {
      */
     fun frame(run: String, seq: Int, announceAll: Boolean = false, skipped: Int = 0): ByteArray? {
         frames[key(run, seq)]?.let { return it }
-        val rows = db.all("SELECT flow, us, len, kept, bytes FROM packet WHERE run = ? AND seq = ? ORDER BY id", run, seq)
-        if (rows.isEmpty()) return null
+        val (gaps, rows) = db.all("SELECT flow, us, len, kept, bytes FROM packet WHERE run = ? AND seq = ? ORDER BY id", run, seq).partition { it["flow"] == "" }
+        if (rows.isEmpty() && gaps.isEmpty()) return null
         val flows = JSONArray(); val marks = ArrayList<Pair<String, Int>>()
         for (f in rows.map { it["flow"] as String }.distinct()) {
             val p = db.all("SELECT n, id, app, host, announced FROM pflow WHERE run = ? AND id = ?", run, f).firstOrNull() ?: continue
@@ -206,8 +223,12 @@ class Packets(private val db: Db) {
             }
         }
         announce[key(run, seq)] = marks
+        return build(run, seq, rows, gaps.sumOf { (it["len"] as Number).toInt() }, flows, skipped)
+    }
+
+    private fun build(run: String, seq: Int, rows: List<Map<String, Any?>>, lost: Int, flows: JSONArray, skipped: Int): ByteArray {
         // `skipped` tells the server the n messages right before this one were deleted unsent, so `have` moves past them.
-        val line = JSONObject().put("run", run).put("seq", seq).put("lost", seqLost[key(run, seq)] ?: 0).put("flows", flows)
+        val line = JSONObject().put("run", run).put("seq", seq).put("lost", lost).put("flows", flows)
         if (skipped > 0) line.put("skipped", skipped)
         val out = ByteArrayOutputStream()
         out.write(line.toString().toByteArray()); out.write('\n'.code)
@@ -237,7 +258,7 @@ class Packets(private val db: Db) {
         }
         val inflight = LinkedHashMap<Int, Boolean>()
         val sent = HashSet<Int>()
-        val seqOf = HashMap<String, Int>()
+        val seqOf = HashMap<String, Int>(); val skips = HashMap<Int, Int>()
         // Numbers already resent as an empty filler after an {"id","error"}. If the server also refuses the filler, we
         // must not resend it forever: close the connection and keep the rest for a later pass.
         val filled = HashSet<Int>()
@@ -248,10 +269,14 @@ class Packets(private val db: Db) {
                 // The messages between `last` and this one were deleted unsent (trimmed): tell the server to skip them.
                 val skip = (seq - 1 - last).coerceAtLeast(0)
                 val raw = frame(run, seq, first, skip) ?: run { sent += seq; continue }
-                seqOf[wire.send(raw)] = seq; inflight[seq] = true; sent += seq; last = seq; first = false
+                seqOf[wire.send(raw)] = seq; inflight[seq] = true; sent += seq; skips[seq] = skip; last = seq; first = false
             }
             if (inflight.isEmpty()) break
             val a = wire.answer()
+            // One answer can confirm eight messages, so the other seven are still on their way when the next run starts.
+            // They say nothing about this run: taking their number would delete packets the server never got.
+            if (a.optString("run").let { it.isNotEmpty() && !it.equals(run, true) }) continue
+            if (a.has("error") && a.optString("id").let { it.isNotEmpty() && it !in seqOf }) continue
             if (a.has("error")) {
                 // {"id","error"}: that one message can't be read. Drop its packets, keep its number's place with an
                 // empty message, and don't resend it. An error with no id ends the connection: keep all, reconnect.
@@ -259,14 +284,14 @@ class Packets(private val db: Db) {
                 inflight.remove(seq)
                 // The filler itself was refused (e.g. the server can't unseal it). Resending it would spin; close and
                 // keep everything else, to be tried on a later connection.
-                if (seq in filled) throw java.io.IOException("The server refused an empty message")
+                if (seq in filled) { giveUp(run, seq); throw java.io.IOException("The server refused an empty message") }
                 sent += seq; filled += seq
-                seqOf[wire.send(drop(run, seq))] = seq; inflight[seq] = true
+                seqOf[wire.send(drop(run, seq, skips[seq] ?: 0))] = seq; inflight[seq] = true
                 continue
             }
             val have = a.optInt("have", -1)
             if (have >= 0) {
-                onSent(confirm(run, have)); inflight.keys.retainAll { it > have }; sent.retainAll { it > have }; seqOf.values.retainAll { it > have }
+                onSent(confirm(run, have)); inflight.keys.retainAll { it > have }; sent.retainAll { it > have }; seqOf.values.retainAll { it > have }; skips.keys.retainAll { it > have }
                 // If `have` won't move for STALL answers while messages still wait, the server is stuck behind a gap the
                 // `skipped` didn't clear (an older server, or one wedged). The lost was recorded, so stop spinning and
                 // let a later pass try rather than wedging the one sender thread.

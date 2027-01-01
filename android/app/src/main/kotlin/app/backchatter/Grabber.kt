@@ -61,7 +61,8 @@ class Grabber(
         thread(name = "grab-dns", isDaemon = true) { server = runCatching { serverHost?.let { InetAddress.getAllByName(it).toSet() } }.getOrNull().orEmpty() }
     }
 
-    fun stop() { on = false; running = false; worker?.interrupt() }
+    /** No new packets. Those already caught are still written, which ends by itself: they were promised to the server. */
+    fun stop() { on = false; running = false }
 
     /** One whole IP packet at the tunnel; [sent] is true when it leaves the phone. Runs on the VPN's threads. */
     fun packet(b: ByteArray, length: Int, sent: Boolean) {
@@ -98,7 +99,7 @@ class Grabber(
     private fun drain() {
         while (running || queue.isNotEmpty()) {
             foldDrops()
-            val s = try { queue.poll(250, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { break } ?: continue
+            val s = try { queue.poll(250, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { null } ?: continue
             try {
                 val app = names.getOrPut(s.m.uid) { runCatching { ownerOf(s.m.uid) }.getOrDefault("") }
                 packets.submit(Grab(run(), s.m.n, s.m.id, app, s.m.host, s.us, s.m.len, s.bytes), kept = s.bytes.size)

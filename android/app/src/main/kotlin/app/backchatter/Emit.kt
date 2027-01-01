@@ -35,7 +35,7 @@ object Emit {
         spot(place, Link.option(c, "round"))?.let { line.put("place", it) }
         labels?.let { line.put("labels", JSONArray(it)) }
         sealed?.let { line.put("sealed", it) }
-        line.put("body", Queue.json(body.filterValues { it != null }))
+        line.put("body", Queue.json(body.filterValues { it != null }).let { if (Link.option(c, "round")) Queue.blur(it) else it })
         Link.queue(store).hold(group, id, at, line.toString())
         Sender.wake(c)
         return true

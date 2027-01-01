@@ -312,7 +312,7 @@ class Queue(private val db: Db) {
 
         private fun run(r: Map<String, Any?>): Pair<String, String> {
             val data = (r["data"] as String?)?.takeIf { it.length < 150_000 }?.let { runCatching { JSONObject(it) }.getOrNull() }
-            return rec(if (r["tool"] in BOARD) "board.job" else "tool.run", "run:${r["id"]}:${r["at"]}", r["at"] as Long, mapOf("tool" to r["tool"], "name" to r["tool"], "title" to r["result"], "state" to r["state"], "data" to data))
+            return rec(if (r["tool"] in BOARD) "board.job" else "tool.run", "run:${r["id"]}:${r["at"]}", r["at"] as Long, mapOf("tool" to r["tool"], "name" to r["tool"], "title" to r["result"], "state" to r["state"], "data" to if (round && data != null) blur(data) else data))
         }
 
         private fun finding(f: Map<String, Any?>): List<Pair<String, String>> {
@@ -388,6 +388,18 @@ class Queue(private val db: Db) {
             Source("alerts", "finding", "INSERT", "'finding:' || \$key", "\$last", where = "\$tool != 'ble'"),
             Source("alerts", "finding", "UPDATE OF settled", "'finding:' || \$key", "\$last", where = "\$tool != 'ble'"),
         )
+
+        /** A copy in which every place, however deep, is rounded to about a kilometre, and no longer claims to be exact. */
+        fun blur(v: Any?): Any? = when (v) {
+            is JSONObject -> JSONObject().also { o ->
+                fun near(k: String) = k == "lat" || k == "lon" || k == "latitude" || k == "longitude"
+                val at = v.keys().asSequence().any { near(it) && v.opt(it) is Number }
+                for (k in v.keys()) { val x = v.opt(k); if (near(k) && x is Number) o.put(k, Math.round(x.toDouble() * 100) / 100.0) else if (!(at && k == "accuracy")) o.put(k, blur(x)) }
+                if (at) o.put("rounded_m", 1000)
+            }
+            is JSONArray -> JSONArray().also { l -> for (i in 0 until v.length()) l.put(blur(v.opt(i))) }
+            else -> v
+        }
 
         fun json(v: Any?): Any = when (v) { is JSONObject, is JSONArray -> v; is Map<*, *> -> JSONObject().apply { v.forEach { (k, x) -> if (x != null) put(k.toString(), json(x)) } }; is Iterable<*> -> JSONArray().apply { v.forEach { put(json(it)) } }; else -> Tools.json(v) }
     }
