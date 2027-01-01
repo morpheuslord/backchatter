@@ -53,26 +53,44 @@ object Clone {
     private fun drop(c: Context, store: Store, pkg: String) { place(c, pkg).deleteRecursively(); store.run("DELETE FROM clone WHERE pkg = ?", pkg) }
     private fun installed(c: Context, pkg: String) = runCatching { c.packageManager.getApplicationInfo(pkg, 0) }.getOrNull() != null
 
+    /**
+     * Whether the app installed under [clonePkg] is really our clone: signed with the on-phone test key, and the one
+     * Android hands the data authority to. Any app could take the package name or the authority first, so this runs
+     * before every use of the installed clone (state, browse, save, restore) and nothing is touched when it fails.
+     */
+    private fun isMine(c: Context, clonePkg: String): Boolean = mine(
+        TestCopy.isOne(c, clonePkg),
+        @Suppress("DEPRECATION") runCatching { c.packageManager.resolveContentProvider(CloneData.authority(clonePkg), 0) }.getOrNull()?.packageName,
+        clonePkg,
+    )
+
+    /** The pure rule, so it can be tested without Android: our clone only when signed with the test key AND the data authority resolves to it. */
+    internal fun mine(signedWithTestKey: Boolean, providerOwner: String?, clonePkg: String) = signedWithTestKey && providerOwner == clonePkg
+
     /** Where the clone stands, read from what's installed so a step taken outside Backchatter still counts. */
     private fun state(c: Context, store: Store, pkg: String): Map<String, Any?> = synchronized(this) {
         var r = row(store, pkg)
         val clonePkg = r?.get("clonePkg") as String? ?: Remake.clonePackage(pkg)
-        val on = installed(c, clonePkg)
-        // The clone went away outside Backchatter: forget the built files once it was installed at least once.
+        val there = installed(c, clonePkg)
+        // Installed under the clone's name but not ours (wrong signer, or the data authority points elsewhere): an imposter.
+        val taken = there && !busy.get() && !isMine(c, clonePkg)
+        val on = there && !taken
+        // The clone went away outside Backchatter: forget the built files once it was installed at least once. An imposter
+        // squatting the name isn't "gone", so the record and built files are kept, not dropped.
         if (r != null && !busy.get()) {
             if (on && r["used"] != 1L) { store.run("UPDATE clone SET used = 1 WHERE pkg = ?", pkg); r = row(store, pkg)!! }
             if (on) File(place(c, pkg), "made").deleteRecursively()
-            if (!on && r["used"] == 1L) { drop(c, store, pkg); r = null }
+            if (!there && r["used"] == 1L) { drop(c, store, pkg); r = null }
         }
         val built = r != null && apks(File(place(c, pkg), "made")).isNotEmpty()
-        val stage = when { on -> "on"; r == null -> "none"; built -> "made"; else -> "gone" }
+        val stage = when { on -> "on"; taken -> "taken"; r == null -> "none"; built -> "made"; else -> "gone" }
         mapOf(
             "stage" to stage, "clonePkg" to clonePkg, "busy" to (busy.get() && doing == pkg),
             "label" to (r?.get("label") ?: runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)) } }.getOrNull()?.toString()),
             "version" to r?.get("version"), "at" to r?.get("at"), "allowed" to c.packageManager.canRequestPackageInstalls(),
-            "why" to if (stage == "none") cant(c, pkg) else null,
+            "why" to when { taken -> "Another app is installed under the clone’s name and isn’t signed with your test key, or doesn’t own its data. Backchatter won’t treat it as your clone."; stage == "none" -> cant(c, pkg); else -> null },
             "size" to if (r == null) 0L else place(c, pkg).walk().filter { it.isFile }.sumOf { it.length() },
-            "but" to if (stage != "gone") runCatching { doubts(c, pkg) }.getOrDefault(emptyList()) else emptyList(),
+            "but" to if (stage != "gone" && stage != "taken") runCatching { doubts(c, pkg) }.getOrDefault(emptyList()) else emptyList(),
         )
     }
 
@@ -80,7 +98,6 @@ object Clone {
     private fun cant(c: Context, pkg: String): String? {
         if (!installed(c, pkg)) return "This app isn’t installed"
         if (pkg == c.packageName) return "Backchatter doesn’t clone itself"
-        if (Readable.isPrivate(c, pkg)) return "Bank, payment, password and health apps are never cloned"
         val a = c.packageManager.getApplicationInfo(pkg, 0)
         if (a.uid < 10_000) return "It’s part of Android itself"
         if (pkg.endsWith(Remake.CLONE) || TestCopy.isOne(c, pkg)) return "This already is a test copy"
@@ -146,7 +163,6 @@ object Clone {
 
     private fun install(c: Activity, store: Store, pkg: String) {
         val r = row(store, pkg) ?: throw Cant("There is no clone of this app")
-        if (Readable.isPrivate(c, pkg)) throw Cant("Bank, payment, password and health apps are never cloned")
         val clonePkg = r["clonePkg"] as String
         if (installed(c, clonePkg)) throw Cant("The clone is already installed")
         if (!c.packageManager.canRequestPackageInstalls()) throw Cant("Allow Backchatter to install apps first")
@@ -203,6 +219,7 @@ object Clone {
         val r = row(store, pkg) ?: throw Cant("There is no clone of this app")
         val clonePkg = r["clonePkg"] as String
         if (!installed(c, clonePkg)) throw Cant("Install the clone first")
+        if (!isMine(c, clonePkg)) throw Cant("This isn’t your clone: the app under its name isn’t signed with your test key, or doesn’t own its data. Backchatter won’t touch it.")
         return Uri.parse("content://${CloneData.authority(clonePkg)}/${CloneData.PATH}")
     }
 
@@ -223,7 +240,11 @@ object Clone {
         val out = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw Cant("Android didn’t allow the file")
         try {
             val input = runCatching { c.contentResolver.openInputStream(uri) }.getOrNull() ?: throw Cant("Backchatter couldn’t read the clone’s data. Its data provider may not be in this build yet.")
-            input.use { i -> c.contentResolver.openOutputStream(out)!!.use { o -> i.copyTo(o, 1 shl 18) } }
+            input.use { i -> c.contentResolver.openOutputStream(out)!!.use { o ->
+                // Bound the copy at the same 2 GB CloneData uses, so a huge data set can't fill the disk or hang.
+                var n = 0L; val b = ByteArray(1 shl 18)
+                while (true) { val k = i.read(b); if (k < 0) break; n += k; if (n > CloneData.MAX_TOTAL) throw Cant("The clone’s data is larger than 2 GB, so it wasn’t saved"); o.write(b, 0, k) }
+            } }
         } catch (e: Throwable) { c.contentResolver.delete(out, null, null); if (e is Cant) throw e else throw Cant("The clone’s data couldn’t be saved: ${e.message?.take(120)}") }
         return name
     }
