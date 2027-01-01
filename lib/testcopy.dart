@@ -287,9 +287,10 @@ class _ClonePageState extends State<ClonePage> with WidgetsBindingObserver {
         _ => null,
       },
       children: [
-        Line(lead: AppIcon(widget.pkg), title: label, sub: switch (stage) { 'on' => 'The clone is installed beside the original' , 'made' => 'The clone is built. The original is untouched.', _ => 'The original is installed' }, subColor: stage == 'on' ? t.ok : null),
+        Line(lead: AppIcon(widget.pkg), title: label, sub: switch (stage) { 'on' => 'The clone is installed beside the original' , 'made' => 'The clone is built. The original is untouched.', 'taken' => 'Another app holds the clone’s name', _ => 'The original is installed' }, subColor: stage == 'on' ? t.ok : stage == 'taken' ? t.stop : null),
         if (broken != null) Note('$broken${broken!.endsWith('.') ? '' : '.'}', state: 'stop'),
         if (stage == 'none' && why != null) Empty(LucideIcons.shield, 'No clone of this app', '$why.'),
+        if (stage == 'taken' && why != null) Empty(LucideIcons.shieldAlert, 'This isn’t your clone', why),
         if (stage == 'none' && why == null || at > 0) ...[
           step(1, 'Check', 'The clone keeps the app’s code, under a new package name, with every authority and permission renamed so it installs next to the original.'),
           step(2, 'Build and sign', making ? now ?? 'Working' : at > 1 ? 'Built as $clonePkg, signed with a test key that stays in this phone' : 'Renamed, set to accept your certificate, signed with a test key made on this phone'),
@@ -306,12 +307,7 @@ class _ClonePageState extends State<ClonePage> with WidgetsBindingObserver {
         Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Note('The original and its private data stay as they are. The clone starts empty: Android won’t move another app’s private data into a differently signed copy without root.', state: 'wait')),
         if (stage == 'on') ...[
           const Head('The clone’s own data'),
-          _text(context, 'The data the clone makes as you use it. It can be saved to a file and put back later, through a provider in the clone that only Backchatter may read.'),
-          Line(icon: LucideIcons.folderSearch, title: 'Browse its data', sub: data == null ? 'See the files the clone has made' : '${data!.length} file${data!.length == 1 ? '' : 's'}', onTap: busy ? null : browse),
-          if (data != null) for (final f in data!.take(200)) Line(icon: LucideIcons.file, title: f['path'] as String, sub: size(f['size'] as int), lines: 2),
-          if (data != null && data!.isEmpty) _text(context, 'The clone has no data yet. Open and use it first.'),
-          Line(icon: LucideIcons.download, title: 'Save its data', sub: 'To one file in Downloads', onTap: busy ? null : save),
-          Line(icon: LucideIcons.upload, title: 'Put its data back', sub: 'Restore a saved file into the clone', onTap: busy ? null : restore),
+          _text(context, 'Browsing, saving and putting back the clone’s own data is coming in a later build. The clone itself, installed beside the original, is watched now and can be decrypted as a target.'),
         ],
         if (but.isNotEmpty) ...[const Head('Found in this app'), for (final b in but) Line(lead: Icon(LucideIcons.triangleAlert, size: 19, color: t.wait), title: b, lines: 4)],
         if (why == null && stage != 'none' || stage == 'on') ...[
@@ -320,7 +316,7 @@ class _ClonePageState extends State<ClonePage> with WidgetsBindingObserver {
           Line(icon: LucideIcons.badgeAlert, title: 'Apps that check their own signature', lines: 3, sub: 'Some stop, or hide parts'),
           Line(icon: LucideIcons.pin, title: 'Keys pinned in the code, and Flutter apps', lines: 3, sub: 'The code stays as it is, so these connections stay closed'),
         ],
-        if (!making && stage != 'none') ...[
+        if (!making && stage != 'none' && stage != 'taken') ...[
           const Head('Built files'),
           Line(icon: LucideIcons.hardDrive, title: 'The clone, version ${r['version']}', sub: '${size(r['size'] as int)}, only inside Backchatter', end: Tap(LucideIcons.trash2, 'Delete the built files', drop)),
         ],
