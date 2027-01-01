@@ -17,7 +17,7 @@ Wi-Fi, Bluetooth, cell towers and satellites scan live until you tap **Stop**.
 
 Tower checks get better with time, because they compare with what the phone saw before. A new tower alone is no cause for alarm. The app warns when a tower uses a test network number, or when three signs come together.
 
-Towers and Wi-Fi networks also appear on a map. Streets load from OpenStreetMap only after you allow it. Its server then sees your internet address and roughly which area you look at. Looking up tower positions at BeaconDB is a separate switch.
+Towers, Wi-Fi networks and Bluetooth devices also appear on a map. From one spot each is a ring at its rough distance. [Walk around](../methods/radio.md#distance-and-place), and the map shows where it probably stands. Streets load from OpenStreetMap only after you allow it. Its server then sees your internet address and roughly which area you look at. Looking up tower positions at BeaconDB is a separate switch.
 
 ## Your networks
 

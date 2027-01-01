@@ -17,6 +17,34 @@ Limits
 Tested
 :   <span class="is-wait">Written</span>
 
+## Distance and place
+
+Guesses from the signal strength how far away a Wi-Fi network or Bluetooth device is. Where an access point supports Wi-Fi RTT, the distance is measured. From one spot you get a ring around you. Walk around, and after three separate spots the map shows a probable place with a circle.
+
+For the tower in use, the phone's timing advance gives the distance. Other towers get a guess from four places at least 300 metres apart, or a position from BeaconDB if you turned that on.
+
+Needs
+:   Location on and allowed.
+
+Limits
+:   Walls and bodies weaken a signal, so a guess can be far off.
+:   From one spot the direction isn't known.
+:   Something that moves can't be placed.
+
+Tested
+:   <span class="is-wait">Code tests</span>
+
+## Bluetooth records
+
+Reads what nearby devices announce about themselves, in the published formats of Find My, iBeacon, Eddystone, Tile, Samsung and Find Hub. Parts that are encrypted or unknown are marked as such.
+
+Limits
+:   Many devices change their address every few minutes and then count as new.
+:   Kept for 1 day, on the phone and on your server.
+
+Tested
+:   <span class="is-wait">Code tests</span>
+
 ## Bluetooth tags
 
 Recognises tracking tags by the service they announce: Apple Find My, Google Find Hub, Samsung SmartTag, Tile and Chipolo. A tag "follows" when it was near you in two places more than 300 metres apart, over more than 20 minutes.
