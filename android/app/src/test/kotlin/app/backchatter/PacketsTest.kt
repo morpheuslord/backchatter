@@ -282,4 +282,91 @@ class PacketsTest {
         assertEquals("and reports the dropped packet as lost", 1, seq1.last().first.getInt("lost"))
         assertEquals("the unreadable message is gone, not left to resend", 0, pk.count(run))
     }
+
+    /** A server that keeps what it is sent, and like the real one takes a number it already has for a repeat. */
+    private class Keeper : PacketWire {
+        val kept = LinkedHashMap<Int, Int>(); private val asked = ArrayDeque<String>()
+        private fun upTo(): Int { var n = 0; while (n + 1 in kept) n++; return n }
+        override fun have(run: String) = upTo()
+        override fun send(raw: ByteArray): String {
+            val nl = raw.indexOfFirst { it == '\n'.code.toByte() }
+            kept.putIfAbsent(JSONObject(String(raw, 0, nl)).getInt("seq"), raw.size - nl - 1)
+            return "id${kept.size}".also { asked += it }
+        }
+        override fun answer(): JSONObject = JSONObject().put("id", asked.removeFirst()).put("have", upTo())
+    }
+
+    /** Until 1.0.0 the hourly cleanup forgot the last number when nothing waited, and the next hour was lost. */
+    @Test fun `packets still arrive after the hourly cleanup found nothing waiting`() {
+        val server = Keeper()
+        for (i in 0 until 5) pk.submit(grab(1, "f", "h", i * 2_000_000L))
+        pk.pump(run, server)
+        assertEquals(5, server.kept.size); assertEquals(0, pk.count(run))
+        Packets.CLEAN.forEach { db.run(it) }
+        for (i in 5 until 8) pk.submit(grab(1, "f", "h", i * 2_000_000L))
+        pk.pump(run, server)
+        assertEquals("all eight are on the server", 8, server.kept.size)
+        assertEquals(0, pk.count(run))
+    }
+
+    @Test fun `a lost count outlives the cleanup`() {
+        pk.submit(grab(1, "f", "h", 0)); val server = Keeper(); pk.pump(run, server)
+        pk.dropped(run, 3)
+        Packets.CLEAN.forEach { db.run(it) }
+        pk.submit(grab(1, "f", "h", 2_000_000)); val n = pk.batch(run)
+        assertEquals(3, parse(pk.frame(run, n)!!).first.getInt("lost"))
+    }
+
+    /** A phone whose number was already forgotten goes on where the server is. */
+    @Test fun `numbers go on from what the server has`() {
+        val server = Keeper(); for (n in 1..4) server.kept[n] = 60
+        pk.submit(grab(1, "f", "h", 0)); pk.pump(run, server)
+        assertEquals(setOf(1, 2, 3, 4, 5), server.kept.keys)
+    }
+
+    @Test fun `the cleanup keeps the numbers of the last hundred runs only`() {
+        for (i in 1..150) db.run("INSERT INTO pseq(run, seq, lost) VALUES(?, 1, 0)", "r$i")
+        Packets.CLEAN.forEach { db.run(it) }
+        val left = db.all("SELECT run FROM pseq").map { it["run"] }
+        assertEquals(100, left.size); assertTrue("r150" in left); assertTrue("r50" !in left)
+    }
+
+    /** One server for all runs. With [deaf] the phone can't read the answers, as 1.0.0 couldn't over the domain. */
+    private class Shelf(val deaf: Boolean = false) : PacketWire {
+        val kept = HashMap<String, java.util.TreeSet<Int>>(); private val asked = ArrayDeque<Pair<String, String>>(); private var n = 0
+        override fun have(run: String): Int { var k = 0; while (k + 1 in kept[run].orEmpty()) k++; return k }
+        override fun send(raw: ByteArray): String {
+            val o = JSONObject(String(raw, 0, raw.indexOfFirst { it == '\n'.code.toByte() }))
+            kept.getOrPut(o.getString("run")) { java.util.TreeSet() } += o.getInt("seq")
+            return "id${++n}".also { asked += it to o.getString("run") }
+        }
+        override fun answer(): JSONObject { if (deaf) throw java.io.IOException("unreadable"); val (id, r) = asked.removeFirst(); return JSONObject().put("id", id).put("have", have(r)) }
+    }
+    private val later = "7f1a2b3c-0000-7000-8000-000000000002"
+    private fun twoRuns() {
+        for (i in 0 until 40) pk.submit(grab(1, "f", "h", i * 2_000_000L))
+        while (pk.batch(run) > 0) Unit // numbered, then the app is stopped and opened again: new objects, the same database
+        for (i in 40 until 45) pk.submit(Grab(later, 1, "g", "com.x", "h", i * 2_000_000L, 40, ByteArray(40)))
+    }
+    private fun pass(p: Packets, w: PacketWire) { for (r in p.runs()) p.pump(r, w) }
+
+    @Test fun `packets kept before and after the app was stopped all arrive in one pass`() {
+        twoRuns(); val server = Shelf(); val again = Packets(db)
+        pass(again, server)
+        assertEquals(40, server.kept[run]!!.size); assertEquals(5, server.kept[later]!!.size); assertTrue(again.runs().isEmpty())
+    }
+
+    /** What 1.0.0 did: eight messages a pass, and the packets from after the restart wait behind all others. None is lost. */
+    @Test fun `with unreadable answers the later run waits its turn and is not lost`() {
+        twoRuns(); val server = Shelf(deaf = true); val again = Packets(db); var passes = 0
+        while (again.runs().isNotEmpty() && passes < 50) { runCatching { pass(again, server) }; passes++; if (passes == 4) { assertEquals(null, server.kept[later]); assertEquals(5, again.count(later)) } }
+        assertEquals(40, server.kept[run]!!.size); assertEquals(5, server.kept[later]!!.size); assertTrue("$passes", passes in 6..8)
+    }
+
+    @Test fun `it knows since when packets wait`() {
+        assertEquals(0L, pk.oldest())
+        pk.submit(grab(1, "f", "h", 5_000_000)); pk.submit(grab(1, "f", "h", 9_000_000))
+        assertEquals(5_000L, pk.oldest())
+        pk.pump(run, Keeper()); assertEquals(0L, pk.oldest())
+    }
 }

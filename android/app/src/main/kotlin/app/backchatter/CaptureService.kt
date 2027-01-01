@@ -138,6 +138,8 @@ class CaptureService : VpnService() {
             protect = { c -> when (c) { is SocketChannel -> protect(c.socket()); is DatagramChannel -> protect(c.socket()) } },
             ownerOf = { proto, local, remote -> cm.getConnectionOwnerUid(proto, local, remote) },
             sink = m, policy = rules, mtu = MTU,
+            // After the connection exists, or its first packet would belong to none and be left out.
+            sent = { p -> grabber?.packet(p, p.size, true) },
         ).also { forwarder = it }
         // A fresh spell: whole-packet capture for the server and the raw view, tied to this forwarder's flows.
         val run = java.util.UUID.randomUUID().toString()
@@ -161,7 +163,7 @@ class CaptureService : VpnService() {
         while (tunnel === fd) try {
             if (Os.poll(poll, 500) == 0) continue
             val n = Os.read(fd.fileDescriptor, buffer, 0, buffer.size)
-            if (n > 0) { tape?.packet(buffer, n, true); grabber?.packet(buffer, n, true); f.offer(buffer.copyOf(n), n) }
+            if (n > 0) { tape?.packet(buffer, n, true); f.offer(buffer.copyOf(n), n) }
         } catch (e: ErrnoException) {
             if (e.errno != OsConstants.EAGAIN && e.errno != OsConstants.EINTR) { if (tunnel === fd) worker.post { shut("error") }; return }
         } catch (_: java.io.IOException) { return }

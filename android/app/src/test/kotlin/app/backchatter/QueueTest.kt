@@ -124,7 +124,9 @@ class QueueTest {
     @Test fun `contents are sealed, without passwords or addresses`() {
         fill(); q.enable("raw")
         val r = recs().single()
-        assertFalse(listOf("abc", "me@example.com", "hunter2", "verysecret").any { it in r.toString() })
+        // Without the sealed part: it is random text, and now and then it spells "abc".
+        val open = JSONObject(r.toString()).apply { remove("sealed") }.toString()
+        assertFalse(listOf("abc", "me@example.com", "hunter2", "verysecret").any { it in open })
         val body = Envelope.gunzip(Envelope.open(java.util.Base64.getDecoder().decode(r.getString("sealed")), keep, Envelope.info("contents", "ph_0123456789ab", r.getString("id"), r.getLong("at"))), 1_000_000)
         val c = JSONObject(String(body))
         assertFalse(listOf("me@example.com", "hunter2", "verysecret").any { it in c.toString() })

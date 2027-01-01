@@ -1,5 +1,6 @@
 import 'package:backchatter/captures.dart';
 import 'package:backchatter/phone.dart';
+import 'package:backchatter/server_link.dart';
 import 'package:backchatter/trackers.dart';
 import 'package:backchatter/words.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,5 +40,9 @@ void main() {
     expect(f[0].$3, startsWith('1 connection to news.example.'));
     expect(f[1].$2, 'app.light talks to trackers although you didn’t open it');
     expect(f[2].$2, contains('with the screen off'));
+  });
+
+  test('"Up to date" waits for packets that stayed behind', () {
+    expect([packetsBehind(0, 100000), packetsBehind(95000, 100000), packetsBehind(60000, 100000)], [false, false, true]);
   });
 }

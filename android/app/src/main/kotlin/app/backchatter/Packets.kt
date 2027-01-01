@@ -71,6 +71,8 @@ class Packets(private val db: Db) {
 
     /** Bytes of packets still waiting for this run. */
     fun bytes(run: String): Long = (db.all("SELECT COALESCE(SUM(kept), 0) AS n FROM packet WHERE run = ?", run).first()["n"] as Number).toLong()
+    /** When the oldest packet that still waits was caught, in milliseconds. 0 when none waits. */
+    fun oldest(): Long = (db.all("SELECT us FROM packet ORDER BY id LIMIT 1").firstOrNull()?.get("us") as Number?)?.toLong()?.div(1000) ?: 0
     /** Packets still waiting for this run. */
     fun count(run: String): Int = (db.all("SELECT COUNT(*) AS n FROM packet WHERE run = ?", run).first()["n"] as Number).toInt()
 
@@ -228,7 +230,11 @@ class Packets(private val db: Db) {
         // A reconnect that answers less than the server already confirmed means it was restored from a backup (no
         // packets in one). Abandon the run rather than resend gone messages; the fresh run is drained on the next pass.
         if (h0 in 0 until (acked[run] ?: 0)) { restart(run); return }
-        if (h0 > 0) onSent(confirm(run, h0))
+        if (h0 > 0) {
+            onSent(confirm(run, h0))
+            // Never hand out a number the server already has, even if the count here was lost.
+            db.run("INSERT INTO pseq(run, seq, lost) VALUES(?, ?, 0) ON CONFLICT(run) DO UPDATE SET seq = MAX(COALESCE(seq, 0), excluded.seq)", run, h0)
+        }
         val inflight = LinkedHashMap<Int, Boolean>()
         val sent = HashSet<Int>()
         val seqOf = HashMap<String, Int>()
@@ -269,5 +275,17 @@ class Packets(private val db: Db) {
         }
     }
 
-    private companion object { const val STALL = 8 }
+    companion object {
+        private const val STALL = 8
+
+        /**
+         * The hourly cleanup of what no packet needs any more. A run whose packets have all arrived may still be going
+         * on, so its last number and its lost count stay: with numbers from 1 again the server would take new messages
+         * for repeats, and they would be deleted here without being stored. The newest hundred runs are kept.
+         */
+        val CLEAN = listOf(
+            "DELETE FROM pflow WHERE run NOT IN (SELECT DISTINCT run FROM packet)",
+            "DELETE FROM pseq WHERE run NOT IN (SELECT DISTINCT run FROM packet) AND rowid NOT IN (SELECT rowid FROM pseq ORDER BY rowid DESC LIMIT 100)",
+        )
+    }
 }

@@ -67,6 +67,8 @@ class Forwarder(
     private val policy: Policy = Policy.None,
     private val clock: () -> Long = System::currentTimeMillis,
     private val mtu: Int = 1500,
+    /** Told of each packet an app sends, on the thread of [run], once its connection exists and before any answer to it. */
+    private val sent: (ByteArray) -> Unit = {},
 ) {
     private data class Key(val protocol: Int, val local: InetSocketAddress, val remote: InetSocketAddress)
 
@@ -126,13 +128,14 @@ class Forwarder(
         val key = Key(p.protocol, InetSocketAddress(p.src, p.srcPort), InetSocketAddress(p.dst, p.dstPort))
         if (p.protocol == UDP) {
             val s = udp[key] ?: try { Udp(key) } catch (_: Exception) { return }
+            sent(p.data)
             s.fromApp(p)
             return
         }
         val s = tcp[key]
         when {
-            s != null -> s.fromApp(p)
-            p.has(SYN) && !p.has(ACK) -> try { room(); Tcp(key, p) } catch (_: Exception) { refuse(key, p) }
+            s != null -> { sent(p.data); s.fromApp(p) }
+            p.has(SYN) && !p.has(ACK) -> try { room(); Tcp(key, p); sent(p.data) } catch (_: Exception) { refuse(key, p) }
             !p.has(RST) -> refuse(key, p)
         }
     }
