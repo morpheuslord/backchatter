@@ -17,12 +17,15 @@ SECRET_HEADERS = {
 SECRET_NAMES = re.compile(
     # These mean a secret even when glued to other words, as in "useraccesstoken".
     r"(?:.*(?:password|passwd|passcode|pass_?phrase|secret|token|mnemonic|api_?key|private_?key|aadhaa?r|account_?(?:number|no|num)|"
-    r"security_?(?:answer|code)|(?:seed|recovery)_?(?:phrase|words?|codes?|key)|session_?(?:id|key)|(?:upi|login|txn|transaction|atm|card|user)_?pin)"
+    r"security_?(?:answer|code)|(?:seed|recovery|backup)_?(?:phrase|words?|codes?|key)|session_?(?:id|key)|(?:upi|login|txn|transaction|atm|card|user)_?pin)"
     # These only as a whole word, or the last one: "spin" and "japan" are not secrets.
-    r"|(?:.*_)?(?:pwd|pass|auth|sid|csrf|xsrf|otp|t?otp|[mt]?pin|cvv2?|cvc2?|cvn|csc|sig|signature|seed|pan|ssn|iban|ifsc|acc(?:oun)?t_?(?:no|num|nbr)|acct))"
+    r"|(?:.*_)?(?:pwd|pass|auth|sid|csrf|xsrf|otp|t?otp|[mt]?pin|cvv2?|cvc2?|cvn|csc|sig|signature|seed|pan|ssn|iban|ifsc|acc(?:(?:oun)?t)?_?(?:no|num|nbr)|acct))"
     r"(?:_?(?:value|code|no|num|number|hash|enc|encrypted|confirm|confirmation|old|new|\d{1,2}))?"
 )
 WORDS = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[^A-Za-z0-9]+")
+# Lists of fields: {"key": "mpin", "value": "1234"}. The first set names the field, the second holds what was typed.
+LABEL_KEYS = ("name", "key", "id", "field", "type", "label", "param", "code")
+VALUE_KEYS = ("value", "val", "data", "text", "content", "answer", "input")
 # What sits under a secret name when the value is an object, as in {"otp": {"value": "1234"}}
 INNER = {"value", "data", "code", "text", "number", "raw"}
 JWT = re.compile(r"(?<![\w-])eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*")
@@ -30,6 +33,11 @@ BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w\-.~+/]{8,}=*")
 # name=value, name: value and "name":"value", also with the quotes escaped, and when the text was cut off before the closing quote.
 NAME = re.compile(r"(?<![\w\-.])([\w\-.]{1,64})(?:\[(\w{0,32})\]|%5B(\w{0,32})%5D)?(?:\\*[\"'])?\s{0,3}[=:]\s{0,3}")
 VALUE = re.compile(r"(\\+[\"'])[^\"'\\]*|(\")(?:\\.|[^\"\\])*\"?|(')(?:\\.|[^'\\])*'?|[^\s&;\"',}<\\]{3,}")
+# The same lists in text that isn't whole JSON, and in tags: name="mpin" value="1234"
+LISTED = re.compile(
+    r"(?i)((?<![\w\-.])(?:%s)\\*[\"']?\s{0,3}[=:]\s{0,3}\\*[\"']([^\"'\\]{1,64})\\*[\"'][\s,]{1,20}\\*[\"']?(?:%s)\\*[\"']?\s{0,3}[=:]\s{0,3})"
+    r"(\\*[\"'][^\"'\\]*|[^\s&;,}<>]+)" % ("|".join(LABEL_KEYS), "|".join(VALUE_KEYS))
+)
 # The same for JSON inside a form: %22pin%22%3A%221234%22
 ENCODED = re.compile(r"(?i)(%22([\w\-.]{1,64}?)%22(?:%20|\+)?%3A(?:%20|\+)?(?:%22)?)((?:(?!%22|%2C|%7D)[^&\s\[])+)")
 TAG = re.compile(r"(<(?:\w{1,32}:)?([\w\-.]{1,64})(?:\s[^<>]{0,300})?>)([^<\[]+)")
@@ -137,6 +145,9 @@ class Cleaner:
         s = BEARER.sub(lambda m: self._hit(f"{m[1]} {GONE}"), s)
         s = FIELD.sub(lambda m: self._hit(m[1] + GONE) if self._secret(m[2]) else m[0], s)
         s = ENCODED.sub(lambda m: self._hit(m[1] + GONE) if self._secret(m[2]) else m[0], s)
+        s = LISTED.sub(
+            lambda m: self._hit(m[1] + re.match(r"(?:\\*[\"'])?", m[3])[0] + GONE) if self._secret(m[2]) and GONE not in m[3] else m[0], s
+        )
         s = TAG.sub(lambda m: self._hit(m[1] + GONE) if m[3].strip() and self._secret(m[2]) else m[0], s)
         s = self._pairs(s)
         if self.rules["cards"]:
@@ -183,9 +194,10 @@ class Cleaner:
     def value(self, v, name: str = ""):
         """Clean anything JSON can hold. Names such as `password` lose their value whatever it is."""
         if isinstance(v, dict):
-            # Headers are sometimes sent as {"name": ..., "value": ...}
-            if set(v) >= {"name", "value"} and isinstance(v["name"], str) and self._secret(v["name"]):
-                return {**v, "value": self._hit(GONE)}
+            low = {k.lower(): k for k in v}
+            if any(isinstance(v[low[k]], str) and self._secret(v[low[k]]) for k in LABEL_KEYS if k in low):
+                held = {low[k] for k in VALUE_KEYS if k in low}
+                v = {k: self._hit(GONE) if k in held and x not in (None, "", GONE) else x for k, x in v.items()}
             under = name if name and self._secret(name) else ""
             return {k: self.value(x, under if under and k.lower() in INNER else k) for k, x in v.items()}
         if isinstance(v, list):
