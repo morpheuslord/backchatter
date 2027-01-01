@@ -20,6 +20,8 @@ fun f(s: SSLSocket, host: String, e: Exception) {
     Settings.Global.putInt(resolver, Settings.Global.ADB_ENABLED, 1)
     // ok: kotlin-adb-or-root
     Settings.Global.getString(resolver, Settings.Global.ADB_ENABLED)
+    // ok: kotlin-adb-or-root
+    val cheap = setOf("tk", "su")
     // ruleid: kotlin-log-with-values
     Log.d(TAG, "asked for $host")
     // ruleid: kotlin-log-with-values
@@ -30,6 +32,8 @@ fun f(s: SSLSocket, host: String, e: Exception) {
     PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_MUTABLE)
     // ok: kotlin-open-pending-intent
     PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE)
+    // ok: kotlin-open-pending-intent
+    m.requestPermission(d, PendingIntent.getBroadcast(c, 9, Intent(ASKED).setPackage(c.packageName), PendingIntent.FLAG_MUTABLE))
     // ruleid: kotlin-open-receiver
     c.registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
     // ok: kotlin-open-receiver
@@ -42,6 +46,8 @@ fun f(s: SSLSocket, host: String, e: Exception) {
     MessageDigest.getInstance("MD5")
     // ruleid: kotlin-weak-crypto
     Cipher.getInstance("AES/ECB/PKCS5Padding")
+    // ok: kotlin-weak-crypto
+    MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray())
     // ok: kotlin-weak-crypto
     Cipher.getInstance("AES/GCM/NoPadding")
     // ruleid: kotlin-web-view-scripts
