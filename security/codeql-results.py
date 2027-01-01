@@ -1,13 +1,13 @@
 """Lists what CodeQL found, and fails on anything that isn't in codeql-accepted.txt. CodeQL's own step always passes.
 
-Left out: tests, the end-to-end run and android/probe, which never ship.
+Left out: tests, the end-to-end and emulator runs, and android/probe, which never ship.
 """
 import collections
 import json
 import pathlib
 import sys
 
-NOT_SHIPPED = ("server/e2e/", "android/probe/")
+NOT_SHIPPED = ("security/device/", "server/e2e/", "android/probe/")
 accepted = collections.Counter()
 for line in (pathlib.Path(__file__).parent / "codeql-accepted.txt").read_text().splitlines():
     if line and not line.startswith("#"):
