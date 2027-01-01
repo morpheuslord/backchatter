@@ -28,7 +28,7 @@ object CloneData {
 
     private const val MAX_FILES = 20_000
     private const val MAX_FILE = 256L shl 20 // 256 MB for one file
-    private const val MAX_TOTAL = 2L shl 30 // 2 GB in all
+    const val MAX_TOTAL = 2L shl 30 // 2 GB in all, shared with the save that streams a clone's data out
     private const val MAX_NAME = 512
 
     /** One entry in a saved archive, for browsing before it's put back. */
