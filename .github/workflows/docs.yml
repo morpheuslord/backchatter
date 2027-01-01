@@ -1,4 +1,5 @@
-# Builds the docs and fails on a broken link. It doesn't publish them.
+# Builds the docs and fails on a broken link. Publishes them to GitHub Pages when a release goes out, or by hand with
+# the publish box ticked. Needs Settings > Pages > Source: GitHub Actions.
 name: Docs
 
 on:
@@ -7,17 +8,38 @@ on:
     paths: &paths [docs/**, overrides/**, mkdocs.yml, firmware/PROTOCOL.md, server/PROTOCOL.md, .github/workflows/docs.yml]
   pull_request:
     paths: *paths
+  release:
+    types: [released]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to GitHub Pages
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  group: docs-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  # A release runs on its tag, and GitHub lets only the main branch publish. So this starts the workflow again on main.
+  released:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run docs.yml --ref main -f publish=true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,3 +58,22 @@ jobs:
           name: docs-site
           path: site
           retention-days: 7
+      - if: inputs.publish && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

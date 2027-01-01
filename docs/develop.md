@@ -30,19 +30,22 @@ Without `BACKCHATTER_KEYSTORE` in the environment, a build isn't signed with the
 
 ## Server
 
-The backend needs Python 3.12 or newer, [uv](https://docs.astral.sh/uv/), Postgres with PostGIS, and Redis.
+The backend needs Python 3.12 or newer, [uv](https://docs.astral.sh/uv/), Postgres 18 and Redis 8.
 
 ```sh
 cd server/backend
-uv sync
+uv sync --locked
 uv run pytest
 ```
+
+The tests need a real Postgres, as a user who may create databases, and a real Redis. Name them in `TEST_DATABASE_URL` and `TEST_REDIS_URL`.
 
 Web interface:
 
 ```sh
 cd server/web
 npm ci
+npm run check
 npm run dev
 ```
 
