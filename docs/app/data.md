@@ -8,13 +8,26 @@ Everything sits in one encrypted database. Its password is random and locked wit
 | Connections, decrypted requests and rule changes | 7 days |
 | Captures, with their markers and steps | 7 days |
 | Networks, towers and devices the tools have seen, with places | 90 days. Bluetooth devices 1 day |
-| Tool results and honeypot visits | 90 days |
+| Tool results, tag readings and honeypot visits | 90 days |
+| Pieces of the street map | 30 days |
 
-**Storage** in Settings deletes all connections, decrypted requests and captures at once. App records and tool results stay.
+**Storage** in Settings has two buttons. One deletes connections, decrypted requests and captures. The other deletes tool results. App records and saved tags stay.
+
+## What leaves the phone
+
+Without a [server](../server/index.md), your records stay on the phone. These features contact the internet, and only when you use them:
+
+| Feature | Who sees what |
+|---|---|
+| Street map, off at first | OpenStreetMap sees your internet address and roughly the area |
+| Tower positions, off at first | BeaconDB sees which towers you look up |
+| Links and QR | The sites behind the link see your internet address |
+| Get a server's certificate | That server sees one connection |
+| Resend a request | The server gets your request |
 
 ## Fingerprint lock
 
-If your phone has a screen lock, Backchatter asks for your fingerprint or PIN after the screen was off, or after 5 minutes in another app. It also blocks screenshots of its own screens. Turn this off in **Settings** if you don't want it.
+If your phone has a screen lock, Backchatter asks for your fingerprint or PIN after the screen was off, or after 5 minutes in another app. Screenshots of the app are blocked too. Both have a switch in **Settings**.
 
 ## Uninstalling
 

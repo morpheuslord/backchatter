@@ -1,26 +1,27 @@
 # Status
 
-What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released yet. App tests run on an Android 14 emulator, not on a phone so far.
+What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released yet.
+
+The app runs in emulators with Android 12 and 15, and test versions have been opened on a phone.
+
+!!! bug "Known problem"
+
+    The app can stop responding after longer use. The cause is being looked for.
 
 ## App
 
 | Feature | State |
 |---|---|
-| Watch connections, with app, server, size and time | <span class="is-wait">Written, being tested</span> |
-| Captures in the background, steered from the notification | <span class="is-wait">Written, being tested</span> |
-| App records: servers, permissions, signer and version history | <span class="is-wait">Written, being tested</span> |
-| Tracker names and unencrypted connections | <span class="is-wait">Written, being tested</span> |
-| Phone checkup, 11 settings | <span class="is-wait">Written, being tested</span> |
+| Connections, captures, app records, trackers, blocking rules | <span class="is-wait">Written, being tested</span> |
 | Decryption, holding, resending | <span class="is-wait">Written, being tested</span> |
-| Blocking rules per app | <span class="is-wait">Written, being tested</span> |
+| Certificates of other apps, test copies | <span class="is-wait">Written, being tested.</span> Many apps stay closed even as a copy |
+| Wi-Fi, Bluetooth, towers, satellites, maps | <span class="is-wait">Written, being tested</span> |
+| The other tools, findings, sweeps | <span class="is-wait">Written, being tested</span> |
 | Fingerprint lock | <span class="is-wait">Written, being tested</span> |
-| Wi-Fi, Bluetooth, towers, satellites, sound beacons, magnets | <span class="is-wait">Written, being tested.</span> Detail pages are still missing |
-| Home network, honeypot, device proof, calls and SIM | <span class="is-wait">Written, being tested.</span> Detail pages are still missing |
-| Links, console, notifications, planted files, package, quarantine | <span class="is-no">Tiles only, not usable yet</span> |
-| Sending to a server | <span class="is-no">Empty page</span> |
-| NFC | <span class="is-no">Empty page.</span> Will ship untested on a real phone |
-| USB-C and Shell | <span class="is-no">Empty pages</span> |
-| Link to the add-on board | <span class="is-no">Empty page.</span> Will ship untested on a real board |
+| Sending to your server | <span class="is-wait">Written.</span> No real phone has been paired yet |
+| NFC and RFID | <span class="is-no">Not tried with real tags or readers</span> |
+| USB-C | <span class="is-no">Not tried with real devices</span> |
+| Link to the add-on board | <span class="is-wait">Works with a simulated board.</span> Never tried on a real one |
 
 ## Server
 
