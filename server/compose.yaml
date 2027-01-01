@@ -98,7 +98,8 @@ services:
 
   ingest:
     <<: *backend
-    command: [uvicorn, "backchatter.ingest:app", --host, 0.0.0.0, --port, "8000", --no-server-header]
+    # What phones send is encrypted, so compressing the connection would only cost time
+    command: [uvicorn, "backchatter.ingest:app", --host, 0.0.0.0, --port, "8000", --no-server-header, --ws-per-message-deflate, "false"]
     environment: *env
     volumes: [files:/data, keys:/keys, secret-postgres:/secrets/postgres:ro, secret-redis:/secrets/redis:ro, secret-proxy:/secrets/proxy:ro]
     networks: [front, data]

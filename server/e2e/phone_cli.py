@@ -1,6 +1,6 @@
 """A stand-in phone for the end-to-end run. It pairs, then sends a week of made-up records through the real front door.
 
-    python phone_cli.py pair URL KEY CODE | send | approve NUMBER | live SECONDS
+    python phone_cli.py pair URL KEY CODE | send | approve NUMBER | live SECONDS | packets SECONDS
 """
 
 import asyncio
@@ -10,6 +10,7 @@ import random
 import ssl
 import struct
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -17,7 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import x25519
 
-from tests.phone import Phone, now, rec
+from tests.packet_phone import PHONE, Stream, hello, question, tcp, udp, us
+from tests.packet_phone import record as tls
+from tests.phone import Phone, now, rec, uuid7
 from tests.test_web import BEACON, ook, pcap
 
 STATE = Path(os.environ.get("PHONE_STATE", "/tmp/e2e/phone.json"))
@@ -134,6 +137,78 @@ def scans(i: int) -> list[dict]:
     return [{"kind": "scan", "tool": t, "at": now(), "place": place, "body": b} for t, b in (("sat", {"sats": sats}), ("wifi", {"networks": nets}), ("cell", {"cells": cells}))]
 
 
+def connection(n: int):
+    """One made-up connection: what its packets hold, in order, as (flow, bytes)."""
+    pkg = R.choice(APPS)[0]
+    host, tracker = R.choice(HOSTS[pkg])
+    server, port, plain = f"203.0.113.{R.randrange(1, 250)}", 40_000 + n % 20_000, n % 5 == 0
+    f = {"n": n, "id": uuid7(), "app": pkg, "host": None, "ip": server, "tracker": tracker, "port": 80 if plain else 443}
+    at = [1, 1]
+    def move(out: bool, flags: str, data: bytes = b""):
+        ends = (PHONE, port, server, f["port"]) if out else (server, f["port"], PHONE, port)
+        p = tcp(*ends, flags, data, seq=at[not out], ack=at[out])
+        at[not out] += len(data) + ("S" in flags or "F" in flags)
+        return p
+    yield f
+    yield udp(PHONE, port, "9.9.9.9", 53, question(host))
+    yield move(True, "S")
+    yield move(False, "SA")
+    yield move(True, "A")
+    f["host"] = host
+    if plain:
+        yield move(True, "PA", f"GET /v1/status?item={n} HTTP/1.1\r\nHost: {host}\r\nAccept: */*\r\n\r\n".encode())
+        yield move(False, "PA", b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}')
+    else:
+        yield move(True, "PA", hello(1, host))
+        yield move(False, "PA", hello(2) + tls(20, b"\1") + tls(23, os.urandom(900)))
+        for _ in range(R.randrange(2, 30)):
+            yield move(True, "PA", tls(23, os.urandom(R.randrange(40, 600))))
+            whole = tls(23, os.urandom(R.randrange(200, 6000)))
+            for i in range(0, len(whole), 1360):
+                yield move(False, "PA", whole[i:i + 1360])
+            yield move(True, "A")
+    yield move(True, "FA")
+    yield move(False, "FA")
+    yield move(True, "A")
+
+
+def packets(p: Phone, seconds: int):
+    """Whole packets of several connections at once. Each one's flow record follows when it ends, as on the phone."""
+    url, run, seq, count, n, open_, done = str(p.http.base_url), str(uuid.uuid4()), 0, 0, 0, [], []
+    with Stream(p, ssl=ssl.create_default_context(cafile=os.environ.get("BC_CA")) if url.startswith("https") else None) as s:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            while len(open_) < 6:
+                n += 1
+                c = connection(n)
+                open_.append((next(c), c, []))
+            out, seq, t = [], seq + 1, us() - 250_000
+            named = {}
+            for f, c, sizes in open_:
+                for data in [x for _, x in zip(range(R.randrange(1, 9)), c, strict=False)]:
+                    t += R.randrange(200, 9000)
+                    out.append((f["n"], t, data))
+                    sizes.append((t, len(data), data[12:16] == bytes(map(int, PHONE.split(".")))))
+                if f.get("told", "") != f["host"]:  # once without its name, and again with it
+                    f["told"] = f["host"]
+                    named[f["n"]] = {k: f[k] for k in ("n", "id", "app", "host")}
+                if c.gi_frame is None:
+                    done.append((f, sizes))
+            open_ = [x for x in open_ if x[1].gi_frame is not None]
+            a = s.send(run, seq, out, flows=named.values(), lost=R.randrange(3, 40) if seq % 15 == 9 else 0)
+            assert a["have"] == seq, a
+            count += len(out)
+            if done:
+                r = p.send([rec("flow", {"app": f["app"], "version": "2.1.0", "host": f["host"], "ip": f["ip"], "port": f["port"], "proto": "tcp", "screen": True,
+                                         "out": sum(z for _, z, o in sizes if o), "in": sum(z for _, z, o in sizes if not o), "ms": (sizes[-1][0] - sizes[0][0]) // 1000,
+                                         **({} if f["port"] == 80 else {"tls": "1.3"}), **({"tracker": f["tracker"]} if f["tracker"] else {})}, sizes[0][0] // 1000) | {"id": f["id"]}
+                            for f, sizes in done]).json()
+                assert not r["refused"], r
+                done = []
+            time.sleep(0.25)
+    print(count, "packets sent,", n - len(open_), "connections ended,", len(open_), "still open")
+
+
 def main():
     cmd, *a = sys.argv[1:]
     if cmd == "pair":
@@ -158,6 +233,8 @@ def main():
         print(p.approve(w[0]["id"], n).status_code)
     elif cmd == "live":
         asyncio.run(live(load(), int(a[0])))
+    elif cmd == "packets":
+        packets(load(), int(a[0]))
     elif cmd == "scan":
         asyncio.run(live(load(), int(a[0]), scan=True))
 
