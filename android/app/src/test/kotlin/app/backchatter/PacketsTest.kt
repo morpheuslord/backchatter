@@ -108,6 +108,21 @@ class PacketsTest {
         assertEquals("the number rose rather than repeating", 2, s2)
     }
 
+    @Test fun `confirm returns the kept bytes it let go, and zero once they are gone`() {
+        pk.submit(grab(1, "f", "h", 0, 40)); pk.submit(grab(1, "f", "h", 1000, 60)) // same second, one message of 100 bytes
+        val s = pk.batch(run)
+        assertEquals("the bytes reaching the server", 100L, pk.confirm(run, s))
+        assertEquals("nothing left to count the second time", 0L, pk.confirm(run, s))
+    }
+
+    @Test fun `pump reports each confirmed message's bytes exactly once`() {
+        for (i in 0 until 5) pk.submit(grab(1, "f", "h", i * 2_000_000L, 40)) // five packets, five one-packet messages
+        var sent = 0L
+        pk.pump(run, Wire(pk), onSent = { sent += it })
+        assertEquals("every kept byte counted once", 200L, sent)
+        assertEquals(0, pk.count(run))
+    }
+
     private fun size(name: String) = Packets::class.java.getDeclaredField(name).apply { isAccessible = true }.get(pk).let { (it as Map<*, *>).size }
 
     /** Bug 2: a message re-sent on a new connection still names its flows, because marking waits for the confirm. */

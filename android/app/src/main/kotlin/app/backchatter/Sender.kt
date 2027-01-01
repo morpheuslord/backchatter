@@ -57,7 +57,7 @@ object Sender {
 
     private fun startPackets(c: Context) {
         val a = c.applicationContext
-        if (!active(a) || !Link.takes(a, "packets")) return
+        if (!active(a) || !Link.takes(a, "packets") || !Link.streaming(a)) return
         val pk = Link.packets(Store.of(a))
         if (pk.runs().isEmpty()) return
         synchronized(this) { if (packeter?.isAlive != true) packeter = thread(name = "link-packets", isDaemon = true) { pushPackets(a, pk) } }
@@ -213,6 +213,16 @@ object Sender {
     /** Of those bytes, the ones sent over mobile data. Live sending roughly doubles the amount. */
     fun mobile(c: Context): List<Long> = Link.prefs(c).let { p -> (13 downTo 0).map { p.getLong("mday:${LocalDate.now().minusDays(it.toLong())}", 0) } }
 
+    /** A running total of whole-packet bytes that reached the server, and how much of it went over mobile data. */
+    private fun sentPackets(c: Context, bytes: Long, mobile: Boolean) {
+        if (bytes <= 0) return
+        val p = Link.prefs(c)
+        val e = p.edit().putLong("psent", p.getLong("psent", 0) + bytes)
+        if (mobile) e.putLong("psentMobile", p.getLong("psentMobile", 0) + bytes)
+        e.apply()
+        tell(false)
+    }
+
     fun state(): Map<String, Any?> = synchronized(log) {
         val t = System.currentTimeMillis()
         val minute = LongArray(60)
@@ -281,16 +291,17 @@ object Sender {
         val mine = run
         var pause = 2_000L
         pk.trim(Link.packetLimit(c))
-        while (mine == run && active(c) && Link.takes(c, "packets") && pk.runs().isNotEmpty()) {
+        while (mine == run && active(c) && Link.takes(c, "packets") && Link.streaming(c) && pk.runs().isNotEmpty()) {
             try {
                 val network = Net.pick(c, !Link.option(c, "wifi")) ?: throw IOException("offline")
+                val mobile = Net.mobile(c, network)
                 val peer = Link.peer(c, network) ?: return
                 peer.openPackets().use { wire ->
-                    for (r in pk.runs()) { if (mine != run) return; pk.pump(r, wire) { mine == run && active(c) && Net.pick(c, !Link.option(c, "wifi")) == network } }
+                    for (r in pk.runs()) { if (mine != run) return; pk.pump(r, wire, { mine == run && active(c) && Link.streaming(c) && Net.pick(c, !Link.option(c, "wifi")) == network }) { sent -> sentPackets(c, sent, mobile) } }
                 }
                 pause = 2_000
             } catch (_: Exception) { pk.trim(Link.packetLimit(c)) }
-            if (mine != run || pk.runs().isEmpty()) break
+            if (mine != run || !Link.streaming(c) || pk.runs().isEmpty()) break
             val until = System.currentTimeMillis() + pause
             while (mine == run && System.currentTimeMillis() < until) Thread.sleep(250)
             pause = minOf(pause * 2, 60_000)
