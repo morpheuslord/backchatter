@@ -165,6 +165,19 @@ class Inside(val certificates: List<Pair<String, X509Certificate>>, val stores: 
         private val PIN = Regex("sha256/[A-Za-z0-9+/]{43}=")
         private val CODE = mapOf("Lcom/datatheorem/android/trustkit/" to "trustkit", "Lcom/appmattus/certificatetransparency/" to "transparency", "Lcom/google/android/play/core/integrity/" to "integrity", "Lcom/pairip/" to "pairip")
         private val LIBS = mapOf("libflutter.so" to "flutter", "libpairipcore.so" to "pairip")
+        // The Play store's tamper and licence guard (PairIP) leaves these names behind, even in the licence-check-only
+        // form that ships no libpairipcore.so and keeps its real code out of classes.dex: the wrapper is still named in
+        // the manifest (and sometimes resources). That form opens Play's "get this from Play" licence page, not the app.
+        private val GUARD = listOf("com.pairip")
+
+        /** Whether a [GUARD] name is in these bytes read as text. A binary manifest keeps ASCII as UTF-16, so it also looks with the null bytes dropped. Bounded and pure. */
+        internal fun guarded(b: ByteArray): Boolean {
+            val raw = String(b, Charsets.ISO_8859_1)
+            if (GUARD.any { raw.contains(it) }) return true
+            var j = 0; val c = ByteArray(b.size); for (x in b) if (x.toInt() != 0) c[j++] = x
+            val packed = String(c, 0, j, Charsets.ISO_8859_1)
+            return GUARD.any { packed.contains(it) }
+        }
 
         /** Reads in small pieces, so the size of an app doesn't matter. */
         internal fun scan(i: InputStream, pins: MutableSet<String>, marks: MutableSet<String>) {
@@ -188,6 +201,7 @@ class Inside(val certificates: List<Pair<String, X509Certificate>>, val stores: 
                     val end = e.name.substringAfterLast('.', "").lowercase()
                     try {
                         if (end == "dex") z.getInputStream(e).use { scan(it, pins, marks) }
+                        else if (e.name == "AndroidManifest.xml" || end == "arsc") { if ("pairip" !in marks && guarded(z.getInputStream(e).use { it.readNBytesMax(8_000_000) })) marks += "pairip" }
                         else if (end in setOf("bks", "jks", "p12", "pfx", "keystore", "bcfks") && stores.size < 200) stores += e.name.take(300)
                         else if (end in setOf("pem", "der", "cer", "crt") && certs.size < 300) parse(z.getInputStream(e).use { it.readNBytesMax(400_000) }).forEach { certs += e.name.take(300) to it }
                     } catch (_: IOException) {} catch (_: RuntimeException) {}
@@ -342,6 +356,13 @@ object Certs {
 
     fun files(a: ApplicationInfo) = (listOf(a.sourceDir) + a.splitSourceDirs.orEmpty()).map(::File)
     fun look(c: Context, pkg: String): Inside = looked.getOrPut(key(c, pkg)) { if (looked.size > 40) looked.clear(); Inside.look(files(info(c, pkg).applicationInfo!!)) }
+
+    /**
+     * Whether the Play store's tamper and licence guard (PairIP) is in this app, in any of its forms: the
+     * libpairipcore.so, the pairip classes in dex, or the wrapper named in the manifest or resources. A copy or clone
+     * of such an app opens Play's licence page instead of running, and there is no way round that. Cached, never crashes.
+     */
+    fun playProtected(c: Context, pkg: String): Boolean = runCatching { "pairip" in look(c, pkg).marks }.getOrDefault(false)
 
     private fun app(c: Context, store: Store, pkg: String): Map<String, Any?> {
         val i = info(c, pkg); val trust = Trust.of(c, i.applicationInfo!!); val seen = looked[key(c, pkg)]

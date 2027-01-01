@@ -34,7 +34,7 @@ object Clone {
         val pkg = call.argument<String>("pkg") ?: throw Cant("Pick an app first")
         return when (call.method) {
             "clone.state" -> state(c, store, pkg)
-            "clone.make" -> { if (call.argument<Boolean>("may") != true) throw Cant("Confirm first that you may test this app"); make(c, store, pkg); state(c, store, pkg) }
+            "clone.make" -> { if (call.argument<Boolean>("may") != true) throw Cant("Confirm first that you may test this app"); if (Certs.playProtected(c, pkg) && call.argument<Boolean>("force") != true) throw Cant("Play protects this app, a clone won’t run"); make(c, store, pkg); state(c, store, pkg) }
             "clone.stop" -> { stopped = true; null }
             "clone.allow" -> { c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", c.packageName, null))); null }
             "clone.install" -> { install(c, store, pkg); null }
@@ -90,6 +90,7 @@ object Clone {
             "version" to r?.get("version"), "at" to r?.get("at"), "allowed" to c.packageManager.canRequestPackageInstalls(),
             "why" to when { taken -> "Another app is installed under the clone’s name and isn’t signed with your test key, or doesn’t own its data. Backchatter won’t treat it as your clone."; stage == "none" -> cant(c, pkg); else -> null },
             "size" to if (r == null) 0L else place(c, pkg).walk().filter { it.isFile }.sumOf { it.length() },
+            "play" to runCatching { Certs.playProtected(c, pkg) }.getOrDefault(false),
             "but" to if (stage != "gone" && stage != "taken") runCatching { doubts(c, pkg) }.getOrDefault(emptyList()) else emptyList(),
         )
     }
