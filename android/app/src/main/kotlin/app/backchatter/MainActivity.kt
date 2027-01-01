@@ -49,6 +49,7 @@ class MainActivity : FlutterActivity() {
                 in Regex("link\\..+") -> own(result) { Link.answer(this, store, call) }
                 in Regex("certs\\..+") -> own(result) { Certs.answer(this, store, call) }
                 in Regex("copy\\..+") -> own(result) { TestCopy.answer(this, store, call) }
+                in Regex("clone\\..+") -> own(result) { Clone.answer(this, store, call) }
                 in Regex("map\\..+") -> own(result) { Street.answer(this, store, call) }
                 "lab" -> if (lab > 0 && call.arguments != "close") result.success(lab) else if (call.arguments == "open") {
                     if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) result.error("cant", "Set a screen lock in Android first", null)
