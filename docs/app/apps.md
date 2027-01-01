@@ -7,7 +7,7 @@
 
 !!! note "These pictures show the design"
 
-    They are filled with sample data. The app has the record, but not yet the scores, findings and block switch you see on the right.
+    They are filled with sample data. The app has the record and the blocking rules, but not the scores and findings you see on the right.
 
 ## App records
 
@@ -22,6 +22,21 @@ Every installed app gets a record that stays, even after you uninstall the app.
     Updates from the same developer carry the same key. A new key usually means the app was replaced by someone else's copy.
 
 Search finds apps by name, package, server or tracker. Filters narrow the list to apps with trackers, apps from outside a store, and apps whose signer or store changed.
+
+## Block an app's connections
+
+Open an app's record and choose under **Network access**:
+
+| Rule | Effect |
+|---|---|
+| Allowed | Nothing is blocked |
+| No trackers | Connections to known trackers are blocked |
+| Only while open | The app can connect only while it is on the screen. Needs usage access |
+| Blocked | No connections at all |
+
+A new rule goes back by itself after 5 minutes unless you tap **Keep**. If it breaks something, just wait. Rules work only while **Watch connections** is on.
+
+Some apps can't be blocked, because it could lock you out of your phone: parts of Android, Google Play, your home screen, keyboard, phone and messages apps. Bank, password and health apps are left alone too.
 
 ## Traffic
 
