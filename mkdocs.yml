@@ -1,5 +1,5 @@
 site_name: Backchatter
-site_description: See what your Android apps do while the screen is off. App, self-hosted server and add-on board.
+site_description: Documentation of Backchatter, an Android app that records, decrypts and checks what apps do. With methods, methodology, server and add-on board.
 site_url: https://morpheuslord.github.io/backchatter/
 
 theme:
@@ -24,18 +24,18 @@ theme:
   features:
     - content.code.copy
     - navigation.footer
-    - navigation.indexes
+    - navigation.path
     - navigation.sections
-    - navigation.tabs
-    - navigation.tabs.sticky
     - navigation.top
+    - navigation.tracking
+    - toc.follow
     - search.highlight
     - search.suggest
 
 extra_css: [assets/css/site.css]
-extra_javascript: [assets/js/day.js]
 extra:
   generator: false
+  social: [{icon: fontawesome/brands/github, link: https://github.com/morpheuslord/backchatter, name: Code on GitHub}]
 
 plugins: [search]
 
@@ -48,6 +48,7 @@ watch: [firmware/PROTOCOL.md, server/PROTOCOL.md, overrides]
 markdown_extensions:
   - admonition
   - attr_list
+  - def_list
   - md_in_html
   - tables
   - toc: {permalink: true}
@@ -64,9 +65,10 @@ validation:
   links: {anchors: warn, unrecognized_links: warn}
 
 nav:
-  - Home: index.md
-  - App:
-      - app/index.md
+  - Introduction: index.md
+  - Status: status.md
+  - Using the app:
+      - Install: app/index.md
       - First capture: app/captures.md
       - Apps and traffic: app/apps.md
       - Decryption: app/decryption.md
@@ -74,21 +76,34 @@ nav:
       - NFC and RFID: app/nfc.md
       - Phone checkup: app/checkup.md
       - Data on the phone: app/data.md
+  - Methodology:
+      - Test an app: methodology/index.md
+      - Report a finding: methodology/report.md
+      - Other checks: methodology/checks.md
+      - Why a handshake can't be decrypted: methodology/handshake.md
+  - Methods:
+      - All methods: methods/index.md
+      - Traffic: methods/traffic.md
+      - Interception: methods/interception.md
+      - Certificates and app files: methods/certificates.md
+      - Radio: methods/radio.md
+      - Networks and links: methods/networks.md
+      - Phone: methods/phone.md
+      - "Tags, USB and board": methods/hardware.md
+      - Server: methods/server.md
   - Server:
-      - server/index.md
+      - Overview: server/index.md
       - Install: server/install.md
       - Sign-in: server/sign-in.md
       - AI analysis: server/ai.md
       - Cleaning and backups: server/data.md
   - Board:
-      - board/index.md
+      - Overview: board/index.md
       - Flash the board: board/flash.md
       - Use it from a computer: board/computer.md
   - Reference:
       - Limits: reference/limits.md
+      - Security: security.md
       - Phone to server: reference/phone-server.md
       - Phone to board: reference/phone-board.md
-  - Project:
-      - Status: status.md
-      - Security: security.md
       - Build from source: develop.md

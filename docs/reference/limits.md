@@ -4,7 +4,7 @@ Some things can't be done on a phone without root. Others can, and were left out
 
 ## What Android doesn't allow
 
-- Reading the contents of most apps' traffic. See [which apps can be read](../app/decryption.md#which-apps-can-be-read).
+- Reading the contents of most apps' traffic. See [which apps can be read](../app/decryption.md#which-apps-can-be-read), and why [a recorded handshake doesn't help](../methodology/handshake.md).
 - Running beside another VPN.
 - Seeing exactly which app used the camera or microphone.
 - Freezing another app, or taking away its permissions, without your tap in Android's settings.

@@ -13,7 +13,7 @@ Backchatter is an Android app that records which servers every app on your phone
 [![Security](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml)
 [![Docs](https://github.com/morpheuslord/backchatter/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/docs.yml)
 
-**[Docs](https://morpheuslord.github.io/backchatter/)** &nbsp; **[Install](docs/app/index.md)** &nbsp; **[First capture](docs/app/captures.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
+**[Docs](https://morpheuslord.github.io/backchatter/)** &nbsp; **[Install](docs/app/index.md)** &nbsp; **[Test an app](docs/methodology/index.md)** &nbsp; **[All methods](docs/methods/index.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
 
 > [!NOTE]
 > Version 1.0.0 is being tested and isn't released yet. The four phone pictures show the design with sample data. [Status](docs/status.md) lists what is built, what is tested and what has never touched real hardware.
