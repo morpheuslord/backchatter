@@ -4,7 +4,7 @@ A [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) on the 
 
 !!! warning "Never run on a real board"
 
-    The firmware compiles for both chips and passes its tests in a simulator. Radio reception, the USB test and the link to the phone have not been tried on hardware. The app can't talk to the board yet.
+    The firmware compiles for both chips and passes its tests in a simulator. Radio reception, the USB test and the link to the phone have not been tried on hardware. In the app, the board is under **Tools**, in the Lab.
 
 | Tool | What it does |
 |---|---|

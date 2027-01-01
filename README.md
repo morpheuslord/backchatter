@@ -50,7 +50,7 @@ The server's tower map, with made-up data. The red tower dropped the phone to 2G
 ## Where your data goes
 
 - On the phone, everything is in a database encrypted with a key from the phone's secure hardware. Connections clear after 7 days.
-- Nothing leaves the phone unless you set up your own server. What goes there is encrypted to that server's key, so a tunnel provider can't read it.
+- Your records stay on the phone unless you set up your own server. What goes there is encrypted to that server's key, so a tunnel provider can't read it. [A few tools](docs/app/data.md#what-leaves-the-phone), such as the street map, contact other sites when you use them.
 - Bank, payment, password, authenticator and health apps are never decrypted. There is no switch for it.
 
 [Security](docs/security.md) explains the rules in full, and [Limits](docs/reference/limits.md) what Android doesn't allow and what Backchatter refuses to do.
