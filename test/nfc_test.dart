@@ -6,6 +6,7 @@ import 'package:backchatter/bands.dart';
 import 'package:backchatter/nfc.dart';
 import 'package:backchatter/phone.dart';
 import 'package:backchatter/recorder.dart';
+import 'package:backchatter/rfid.dart';
 import 'package:backchatter/tools.dart';
 import 'package:backchatter/ui.dart';
 import 'package:flutter/rendering.dart';
@@ -76,6 +77,7 @@ void main() {
         await show(t, 'read-$s', const NfcPage(), w: w, scale: scale, dark: dark); await show(t, 'make-$s', const NfcPage(tab: 2), w: w, scale: scale, dark: dark);
         await show(t, 'rec-$s', const TagRecordPage(1), w: w, scale: scale, dark: dark);
         await show(t, 'bands-$s', const BandsPage(), w: w, scale: scale, dark: dark); await show(t, 'usb-$s', const UsbReaderPage(), w: w, scale: scale, dark: dark);
+        await show(t, 'rfid-$s', const RfidPage(), w: w, scale: scale, dark: dark);
         if (f) { for (var i = 0; i < l.length; i++) { await show(t, 'item$i-$s', RecordedPage(i), w: w, scale: scale, dark: dark); } }
         if (w > 400) await show(t, 'tile-$s', Scaffold(body: ListView(children: [Grid([toolOf('rfid'), toolOf('nfc')])])), w: w, dark: dark);
       }
@@ -91,6 +93,25 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.enter); await t.pump(); await t.pump();
     expect(calls.contains('nfc.typed'), isTrue); expect(find.text('0012345678'), findsOneWidget); expect(find.text('188'), findsOneWidget);
     await shoot(t, 'typed-done');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the RFID tool scans 13.56 MHz, records and shows a library', (t) async {
+    full = true; recording = false; calls.clear();
+    await show(t, 'rfid-scan', const RfidPage(), keep: true);
+    // It turns the phone's reader on and shows the honest band list.
+    expect(calls.contains('nfc.read'), isTrue);
+    expect(find.text('This phone hears it too'), findsOneWidget);
+    expect(find.text('Needs a reader or the board'), findsOneWidget);
+    // A tag read at 13.56 MHz shows itself, reusing the NFC read view.
+    Phone.it.said.add({'new': 'nfc', 'step': 'read', 'run': 7, 'at': now, 'data': data, 'item': null});
+    await t.pump(); await t.pump();
+    expect(find.text('https://e.example/a'), findsWidgets);
+    // The Record and Library tabs reuse the shared recordings.
+    await t.tap(find.text('Library')); await t.pump(); await t.pump();
+    expect(find.text('Recordings'), findsWidgets);
+    await t.tap(find.text('Record')); await t.pump(); await t.pump();
+    expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
 
