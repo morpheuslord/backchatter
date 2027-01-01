@@ -28,8 +28,10 @@ class MapTest {
     private fun png(n: Int) = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 1, 2, 3, 4) + ByteArray(n)
     private fun tiles(most: Long = 60_000_000) = Tiles(dir, base, "Backchatter/test", most)
 
+    private lateinit var serving: Thread
+
     @Before fun serve() {
-        thread(isDaemon = true) {
+        serving = thread(isDaemon = true) {
             while (!server.isClosed) runCatching {
                 server.accept().use { s ->
                     val i = s.getInputStream(); val b = StringBuilder()
@@ -42,6 +44,8 @@ class MapTest {
             }
         }
     }
+    /** A thread that waits in accept() can still answer one more call after close(), so this waits until it has ended. */
+    private fun offline() { server.close(); serving.join(10_000); assertFalse(serving.isAlive) }
     @After fun stop() { server.close(); dir.deleteRecursively() }
 
     @Test fun aPieceIsAskedForOnceAndThenOnlyWhenItIsOld() {
@@ -59,7 +63,7 @@ class MapTest {
         t.get(5, 3, 4, now + 7_000_000)
         assertEquals(2, asked.size)
         // Without a connection the old piece still shows, for 30 days.
-        server.close()
+        offline()
         assertArrayEquals(png(10), t.get(5, 3, 4, now + 20 * day))
         assertThrows(Cant::class.java) { t.get(5, 3, 4, now + 31 * day) }
     }

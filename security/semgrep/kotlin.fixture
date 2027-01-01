@@ -14,8 +14,12 @@ fun f(s: SSLSocket, host: String, e: Exception) {
     p.endpointIdentificationAlgorithm = "HTTPS"
     // ruleid: kotlin-loads-code
     DexClassLoader(path, null, null, parent)
-    // ruleid: kotlin-adb-or-root
+    // ruleid: kotlin-root-elsewhere
     ProcessBuilder("su", "-c", "id")
+    // ruleid: kotlin-root-elsewhere
+    Runtime.getRuntime().exec("/system/xbin/su")
+    // ruleid: kotlin-adb-or-root
+    ProcessBuilder("adb", "devices")
     // ruleid: kotlin-adb-or-root
     Settings.Global.putInt(resolver, Settings.Global.ADB_ENABLED, 1)
     // ok: kotlin-adb-or-root
@@ -44,6 +48,8 @@ fun f(s: SSLSocket, host: String, e: Exception) {
     ServerSocket(0, 200, InetAddress.getByName("127.0.0.1"))
     // ruleid: kotlin-weak-crypto
     MessageDigest.getInstance("MD5")
+    // ok: kotlin-weak-crypto
+    MessageDigest.getInstance("MD5").digest(subject.encoded)
     // ruleid: kotlin-weak-crypto
     Cipher.getInstance("AES/ECB/PKCS5Padding")
     // ok: kotlin-weak-crypto

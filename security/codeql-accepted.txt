@@ -4,3 +4,4 @@ java/android/insecure-local-authentication android/app/src/main/kotlin/app/backc
 py/clear-text-storage-sensitive-data server/backend/backchatter/auth.py 1 the browser's own sign-in cookie, which has to hold its secret
 java/unsafe-cert-trust android/app/src/main/kotlin/app/backchatter/engine/Interceptor.kt 1 the phone's own side of the connection, where Backchatter is the server and there is no server name to check
 java/potentially-weak-cryptographic-algorithm android/app/src/main/kotlin/app/backchatter/Wire.kt 1 the WebSocket standard (RFC 6455) asks for SHA-1 in its greeting, and nothing secret rests on it
+java/potentially-weak-cryptographic-algorithm android/app/src/main/kotlin/app/backchatter/Root.kt 1 Android names a system certificate's file after the MD5 of its subject, and nothing secret rests on it
