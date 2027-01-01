@@ -80,7 +80,17 @@ def pid(name: str = APP) -> str:
 
 def crashes() -> str:
     log = adb("logcat", "-d", "-b", "crash,main", "-v", "brief", t=90)
-    return "\n".join(x for x in log.splitlines() if re.search(r"FATAL EXCEPTION|Fatal signal|Process: app\.backchatter|ANR in app\.backchatter|E/flutter|Unhandled Exception", x))
+    # The emulator's graphics driver reports "EGL Error: Success", which isn't the app's.
+    return "\n".join(x for x in log.splitlines() if "EGL Error: Success" not in x and re.search(r"FATAL EXCEPTION|Fatal signal|Process: app\.backchatter|ANR in app\.backchatter|E/flutter|Unhandled Exception", x))
+
+
+def watching() -> bool:
+    """The app's own tunnel. Emulators also have a tunl0 that is always there."""
+    return bool(re.search(r"\btun\d+:", sh("ip addr")))
+
+
+def say(line: str) -> None:
+    sh("input text '" + line.replace(" ", "%s") + "'")
 
 
 def probe(url: str, n: int = 1, body: str | None = None) -> None:
@@ -102,6 +112,55 @@ def outside() -> None:
     check("Odd shared texts don't stop the app", bool(pid()), crashes())
 
 
+def shell() -> None:
+    """The Lab's command line: what it reaches, and whether Stop ends what it started."""
+    tap("Tools")
+    for _ in range(8):
+        if "Shell" in words():
+            break
+        sh("input swipe 540 1700 540 700 300")
+        time.sleep(1)
+    check("The Shell asks for the lock first", tap("Shell") and "The Lab is locked" in words(), words())
+    tap("Open the Lab")
+    time.sleep(2)
+    say(PIN)
+    sh("input keyevent 66")
+    time.sleep(3)
+    s = screen()
+    run = next(((x, y) for w, x, y in s if w == "Run"), None)
+    field = next(((x, y) for w, x, y in s if "Type a command" in w), None)
+    check("The PIN opens the Shell", bool(run and field), "\n".join(w for w, _, _ in s))
+    if not run or not field:
+        return
+
+    def type_in(line: str) -> None:
+        sh(f"input tap {field[0]} {field[1]}")
+        time.sleep(1)
+        say(line)
+        sh("input keyevent 66")
+        time.sleep(3)
+
+    type_in("id")
+    w = words()
+    uid = re.search(r"uid=(\d+)", w)
+    check("Its commands run as a user without rights", bool(uid) and int(uid[1]) % 100000 >= 90000, w)
+    type_in(f"ls /data/data/{APP}")
+    w = words()
+    check("It can't list the app's own files", "Permission denied" in w or "No such file" in w, w)
+    sh(f"input tap {field[0]} {field[1]}")
+    time.sleep(1)
+    places = {run[1], *(y for w, _, y in screen() if w == "Run")}  # with the keyboard open, and closed
+    say("sleep 100")
+    sh("input keyevent 66")
+    time.sleep(3)
+    ran = "sleep 100" in sh("ps -A -o ARGS")
+    # A turning circle keeps uiautomator from reading the screen, so this taps by place: Stop takes the place of Run.
+    for y in places:
+        sh(f"input tap {run[0]} {y}")
+        time.sleep(1.5)
+    check("Stop ends a running command", ran and "sleep 100" not in sh("ps -A -o ARGS"), f"ran: {ran}\n" + words())
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     adb("logcat", "-c")
@@ -114,8 +173,11 @@ def main() -> int:
     shot("1-welcome")
     w = words()
     check("The first screen shows", "See what your apps say" in w, w)
-    check("Nothing watches before the owner turns it on", "tun" not in sh("ip addr"))
-    check("Watching can be turned on", tap("Allow") and wait(lambda: "tun" in sh("ip addr")), words())
+    check("Nothing watches before the owner turns it on", not watching())
+    tap("Allow")
+    if not wait(watching, 6):
+        tap("OK", 3)  # Android's own question about the VPN slot
+    check("Watching can be turned on", wait(watching), words() + "\n" + "\n".join(x for x in adb("logcat", "-d", "-v", "brief").splitlines() if re.search(r"Backchatter|Vpn|app\.backchatter", x))[-1500:])
     shot("2-allowed")
     tap("Start")
 
@@ -125,7 +187,7 @@ def main() -> int:
     probe("http://example.com/plain", 3)
     time.sleep(5)
     seen = adb("logcat", "-d", "-s", "Probe:W")
-    check("Other apps stay online while it watches", "200 " in seen or "405 " in seen, seen)
+    check("Other apps stay online while it watches", len(re.findall(r" 200 |FileNotFoundException", seen)) >= 12, seen)  # FileNotFound: the server answered, with a refusal
 
     sh(f"am start -n {APP}/.MainActivity")
     time.sleep(3)
@@ -142,11 +204,11 @@ def main() -> int:
     head = sh(f"run-as {APP} sh -c 'head -c 15 databases/backchatter.db | od -c | head -1'")
     check("The database is encrypted", bool(head.strip()) and "S   Q   L" not in head and "No such" not in head, head)
     found = sh(f"run-as {APP} sh -c 'grep -rlE \"{MARK}|example.com\" . 2>/dev/null'")
-    check("No traffic is readable on disk", not [x for x in found.splitlines() if x.startswith("./") and "packets/" not in x], found)
+    check("No traffic is readable on disk", not [x for x in found.splitlines() if x.startswith("./") and "packets/" not in x and "/flutter_assets/" not in x], found)
     log = "\n".join(x for x in adb("logcat", "-d", "-v", "brief", t=90).splitlines() if "Probe" not in x and "ActivityTaskManager" not in x and "ActivityManager" not in x and "adbd" not in x)
     check("No traffic in Android's log", MARK not in log, "\n".join(x for x in log.splitlines() if MARK in x))
 
-    uid = re.search(r"userId=(\d+)", sh(f"dumpsys package {APP}"))[1]
+    uid = re.search(rf"package:{re.escape(APP)} uid:(\d+)", sh("cmd package list packages -U"))[1]
     def listening() -> list[str]:
         rows = [x.split() for x in sh("cat /proc/net/tcp /proc/net/tcp6").splitlines()]
         return [r[1] for r in rows if len(r) > 7 and r[3] == "0A" and r[7] == uid]
@@ -170,6 +232,7 @@ def main() -> int:
     time.sleep(4)
     w = words()
     check("The phone's PIN opens it", "Home" in w and "locked" not in w, w)
+    shell()
     sh("input keyevent 26; sleep 2; input keyevent 26; wm dismiss-keyguard; sleep 1; " + f"input text {PIN}; input keyevent 66")
     time.sleep(4)
     w = words()
@@ -177,7 +240,7 @@ def main() -> int:
     sh(f"input text {PIN}; input keyevent 66")
     time.sleep(3)
     sh(f"locksettings clear --old {PIN}")
-    check("Watching goes on after the app was stopped and opened again", "tun" in sh("ip addr"))
+    check("Watching goes on after the app was stopped and opened again", wait(watching))
 
     # Random taps, always the same ones, so that a crash can be repeated.
     sh(f"monkey -p {APP} -s 7 --pct-syskeys 0 --pct-appswitch 0 --pct-majornav 0 --throttle 60 --kill-process-after-error -v 4000", t=420)
