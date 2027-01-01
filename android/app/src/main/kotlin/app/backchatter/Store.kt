@@ -129,8 +129,10 @@ class Store private constructor(private val context: Context) :
          * Goes up whenever [TABLES] changes. Raised 8 -> 9 to add flow.state (the decrypt disposition of a connection).
          * Raised 9 -> 10 to add the packet offline store (packet, pflow), ble_seen, wifi_link, the nfc read columns
          * (tag, fields, unknown, steps on nfcitem) and flow.link.
+         * Raised 10 -> 11 to add pseq.lost: packets dropped for a run but not yet reported to the server, so the gap
+         * survives a restart. onUpgrade adds the column (default null; readers and writers treat null as 0).
          */
-        private const val VERSION = 10
+        private const val VERSION = 11
         /**
          * Every table Backchatter keeps. The ones the live-server work added, for feature code to write:
          *  - ble_seen: one row each time a Bluetooth device is noticed. address, name, dbm (signal), tx (advertised
@@ -149,7 +151,8 @@ class Store private constructor(private val context: Context) :
          *    uuid), us (microsecond time), len (real length), kept (bytes actually kept), bytes (from the IP header
          *    on), ok (1 once the server confirmed it). pflow holds a run's flows: run, n (the number used in the binary
          *    layout), id (flow uuid), app, host, announced (1 once listed to the server with its host). pseq keeps the
-         *    last message number handed out for a run, so numbers keep rising even after confirmed packets are deleted.
+         *    last message number handed out for a run, so numbers keep rising even after confirmed packets are deleted,
+         *    and lost (packets dropped for the run, by overload or trimming, not yet carried to the server).
          */
         internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
@@ -195,7 +198,7 @@ class Store private constructor(private val context: Context) :
         CREATE TABLE packet(id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, seq INTEGER, flow TEXT, us INTEGER, len INTEGER, kept INTEGER, bytes BLOB, ok INTEGER);
         CREATE INDEX packet_run ON packet(run, seq);
         CREATE TABLE pflow(run TEXT, n INTEGER, id TEXT, app TEXT, host TEXT, announced INTEGER, PRIMARY KEY(run, n));
-        CREATE TABLE pseq(run TEXT PRIMARY KEY, seq INTEGER);
+        CREATE TABLE pseq(run TEXT PRIMARY KEY, seq INTEGER, lost INTEGER);
         """.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         @Volatile private var it: Store? = null
 
