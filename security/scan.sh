@@ -36,6 +36,12 @@ code() {
   semgrep scan --error --quiet --severity ERROR --severity WARNING "${from[@]}" \
     --exclude tests --exclude server/e2e --exclude android/probe --sarif-output semgrep.sarif . </dev/null
   local result=$?
+  # GitHub opens an alert even for a finding that the code marks as intended (nosemgrep), so those stay out of the upload.
+  [ -f semgrep.sarif ] && python3 -Ic '
+import json
+s = json.load(open("semgrep.sarif"))
+for r in s["runs"]: r["results"] = [x for x in r["results"] if not x.get("suppressions")]
+json.dump(s, open("semgrep.sarif", "w"))'
   # Proof that Dart was read, and not skipped.
   local dart; dart=$(semgrep scan --quiet --json --config security/semgrep/dart.yaml lib </dev/null | python3 -Ic '
 import json, sys

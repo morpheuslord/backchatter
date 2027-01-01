@@ -45,7 +45,7 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Test
         run: |
-          flutter pub get --enforce-lockfile
+          .github/patient.sh flutter pub get --enforce-lockfile
           flutter test
       - name: Get the signing key
         env:
@@ -61,7 +61,7 @@ jobs:
           NAME: ${{ steps.version.outputs.name }}
           CODE: ${{ steps.version.outputs.code }}
         run: |
-          flutter build apk --release --target-platform android-arm64 --build-name "$NAME" --build-number "$CODE"
+          .github/patient.sh flutter build apk --release --target-platform android-arm64 --build-name "$NAME" --build-number "$CODE"
           mkdir out
           cp build/app/outputs/flutter-apk/app-release.apk "out/backchatter-$NAME-arm64.apk"
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "out/backchatter-$NAME-arm64.apk" > certs.txt

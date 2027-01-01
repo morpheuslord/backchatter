@@ -219,11 +219,12 @@ async def delete_record(ident: uuid.UUID, b=Depends(proved)):
 
 @app.get("/api/files/{sha}")
 async def download(sha: str, b=In):
-    f = await db.row("SELECT * FROM files WHERE sha=%s AND complete", sha)
+    path = config.file_path(sha)
+    f = path and await db.row("SELECT * FROM files WHERE sha=%s AND complete", sha)
     if not f:
         raise HTTPException(404, "This file has not arrived")
     await db.audit(b["name"], "Downloaded a file", sha=sha)
-    return FileResponse(config.FILES / sha[:2] / sha, media_type="application/octet-stream", filename=f"{sha[:16]}.bin",
+    return FileResponse(path, media_type="application/octet-stream", filename=f"{sha[:16]}.bin",
                         content_disposition_type="attachment")
 
 

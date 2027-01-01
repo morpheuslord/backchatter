@@ -7,7 +7,6 @@ NFC tag library, and sign-ins that are waiting for approval.
 import asyncio
 import hashlib
 import json
-import re
 import time
 import uuid
 
@@ -236,9 +235,10 @@ async def live(ws: WebSocket):
 
 
 def sha_path(sha: str):
-    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+    path = config.file_path(sha)
+    if not path:
         raise HTTPException(400, "Not a SHA-256")
-    return config.FILES / sha[:2] / sha
+    return path
 
 
 @app.get("/ingest/v1/files/{sha}")
