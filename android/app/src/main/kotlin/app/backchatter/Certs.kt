@@ -15,6 +15,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.net.Socket
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -109,14 +111,42 @@ class Trust(val given: Boolean, val base: Scope, val domains: List<Scope>) {
             return Trust(true, more(base), all.map(::more))
         }
 
+        // android:networkSecurityConfig, the attribute whose resource id this holds in any manifest.
+        private const val NSC = 0x01010527
+
+        /**
+         * The network security config resource id the app names, read from its BASE apk alone. A split apk has no
+         * such setting, so reading one would wrongly judge an app to trust only Android’s certificates.
+         */
+        fun configId(a: ApplicationInfo): Int = configId(a.sourceDir)
+        internal fun configId(base: String): Int = runCatching {
+            ZipFile(base).use { z -> z.getEntry("AndroidManifest.xml")?.let { e -> z.getInputStream(e).use { it.readNBytesMax(8_000_000) } } }
+        }.getOrNull()?.let(::networkSecurityConfigId) ?: 0
+
+        /** Pulls the networkSecurityConfig resource id out of a binary manifest, or 0. Bounded and crash-proof. Pure, for testing. */
+        internal fun networkSecurityConfigId(b: ByteArray): Int = runCatching {
+            val i = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+            fun short(p: Int) = i.getShort(p).toInt() and 0xffff
+            val end = minOf(i.getInt(4), b.size)
+            val parts = ArrayList<Pair<Int, Int>>(); var p = short(2)
+            while (p + 8 <= end) { val n = i.getInt(p + 4); if (n < 8 || n > end - p) break; parts += p to n; p += n; if (parts.size > 100_000) break }
+            val map = parts.firstOrNull { short(it.first) == 0x0180 } ?: return@runCatching 0
+            val ids = (0 until (map.second - short(map.first + 2)) / 4).map { i.getInt(map.first + short(map.first + 2) + it * 4) }
+            for ((q, n) in parts) if (short(q) == 0x0102) {
+                val ext = q + short(q + 2); val first = ext + short(ext + 8); val each = short(ext + 10); val count = short(ext + 12)
+                if (each < 20) continue
+                for (k in 0 until count) { val at = first + k * each; if (at + 20 > q + n) break; if (ids.getOrNull(i.getInt(at + 4)) == NSC) return@runCatching i.getInt(at + 16) }
+            }
+            0
+        }.getOrDefault(0)
+
         /** The rules of an installed app, and the certificates it brought for them. */
         fun of(c: Context, a: ApplicationInfo, files: MutableMap<String, ByteArray> = HashMap(), own: MutableSet<Int> = HashSet()): Trust {
             val clear = a.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC != 0
             return runCatching {
-                val r = c.packageManager.getResourcesForApplication(a)
-                var id = 0
-                r.assets.openXmlResourceParser("AndroidManifest.xml").use { m -> while (m.next() != XmlPullParser.END_DOCUMENT) if (m.eventType == XmlPullParser.START_TAG && m.name == "application") { id = m.getAttributeResourceValue("http://schemas.android.com/apk/res/android", "networkSecurityConfig", 0); break } }
+                val id = configId(a)
                 if (id == 0) return none(a.targetSdkVersion, clear)
+                val r = c.packageManager.getResourcesForApplication(a)
                 r.getXml(id).use { x -> read(x, a.targetSdkVersion, a.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) { ref ->
                     val n = ref.drop(1).toIntOrNull() ?: return@read ref
                     own += n
@@ -238,7 +268,11 @@ object Certs {
             .distinctBy { it.id.ifEmpty { it.title } }.take(400)
             .map { f -> mapOf("value" to f.title.take(80), "where" to f.where, "confirmed" to (f.id in spki), "name" to spki[f.id]) }
         val damaged = finds.count { it.kind == "key?" }
-        if (keys.isNotEmpty()) Steps.log(store, "search", pkg, run, "ok", "Key found", "${keys.size} private key${if (keys.size == 1) "" else "s"} found. A private key is the valuable find.")
+        if (keys.isNotEmpty()) {
+            Steps.log(store, "search", pkg, run, "ok", "Key found", "${keys.size} private key${if (keys.size == 1) "" else "s"} found. A private key is the valuable find.")
+            // A client certificate with its private key is the valuable find, so each is raised on its own, apart from public certs and pins.
+            store.transact { keys.forEach { k -> Tools.find(store, "search", Finding("key:$pkg:${k["id"]}", "wait", "A private key in $label’s files", "${k["where"]}. A private key can read or stand in for this app’s traffic, unlike a public certificate or pinned key.", "Keep it safe, and save it only if you have a reason to."), System.currentTimeMillis()) } }
+        }
         val note = if (h.limited) when (h.why) {
             "stopped" -> "You stopped the search, so it didn’t finish. What’s below is only the part it had reached."
             "time", "bytes" -> "The app was too large to search all the way, so this stopped at a safe limit. What’s below may be incomplete."
@@ -326,10 +360,13 @@ object Certs {
         val i = info(c, pkg); val own = HashMap<String, ByteArray>(); Trust.of(c, i.applicationInfo!!, own)
         val seen = look(c, pkg)
         val s = i.signingInfo
+        val nowSha = runCatching { Certificate.current(c)?.let { X509.sha256(it) } }.getOrNull()
+        fun mine(x: X509Certificate) = x.subjectX500Principal == x.issuerX500Principal && X509.name(x.subjectX500Principal.name) == "Backchatter on this phone"
         return mapOf(
             "signer" to s?.apkContentsSigners.orEmpty().mapNotNull { x -> runCatching { X509.show(X509.of(x.toByteArray())) }.getOrNull() },
             "older" to (if (s?.hasPastSigningCertificates() == true) s.signingCertificateHistory.orEmpty().dropLast(1).mapNotNull { x -> runCatching { X509.show(X509.of(x.toByteArray())) }.getOrNull() } else emptyList()),
-            "files" to (own.flatMap { (n, b) -> Inside.parse(b).map { n to it } } + seen.certificates).distinctBy { X509.sha256(it.second) }.map { (n, x) -> X509.show(x) + ("file" to n) },
+            // "mine" marks Backchatter’s own certificate; "replaced" marks an older one of ours whose key the phone no longer uses.
+            "files" to (own.flatMap { (n, b) -> Inside.parse(b).map { n to it } } + seen.certificates).distinctBy { X509.sha256(it.second) }.map { (n, x) -> X509.show(x) + ("file" to n) + ("mine" to mine(x)) + ("replaced" to (mine(x) && X509.sha256(x) != nowSha)) },
             "stores" to seen.stores, "pins" to seen.pins.sorted(), "marks" to seen.marks.toList(),
         )
     }

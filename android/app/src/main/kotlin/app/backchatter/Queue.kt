@@ -17,7 +17,7 @@ interface Db {
 /** What only the phone knows about an app. */
 class Around(
     val permissions: (String) -> List<String> = { emptyList() }, val tracker: (String) -> String? = { null },
-    val browser: (String) -> Boolean = { false }, val secret: (String) -> Boolean = { false },
+    val browser: (String) -> Boolean = { false },
 )
 
 /** One waiting row and the records it turns into. */
@@ -121,7 +121,6 @@ class Queue(private val db: Db) {
     ) {
         private val captures = db.all("SELECT id, start, ended, pkgs FROM capture").map { Triple(it["id"] as Long, (it["start"] as Long)..((it["ended"] as Long).takeIf { e -> e > 0 } ?: Long.MAX_VALUE), list(it["pkgs"])) }
         private val versions = HashMap<String, List<Pair<Long, String?>>>()
-        private val secret = HashMap<String, Boolean>()
 
         fun next(limit: Int, bytes: Int, newest: Boolean): List<Ref> {
             val out = ArrayList<Ref>()
@@ -211,7 +210,7 @@ class Queue(private val db: Db) {
 
         private fun http(r: Map<String, Any?>): List<Pair<String, String>> {
             val pkg = r["pkg"] as String? ?: ""; val at = r["at"] as Long; val host = r["host"] as String
-            if (pkg.isEmpty() || secret.getOrPut(pkg) { around.secret(pkg) }) return emptyList()
+            if (pkg.isEmpty()) return emptyList()
             val name = "http:${r["id"]}"
             val kinds = db.all("SELECT DISTINCT kind FROM personal WHERE http = ?", r["id"]).map { it["kind"] as String }
             val id = Envelope.uuid(at, salt, name)
