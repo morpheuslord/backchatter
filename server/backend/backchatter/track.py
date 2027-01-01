@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from psycopg.types.json import Jsonb
 
 from . import db
+from .db import number
 
 router = APIRouter(prefix="/api/track")
 MOST = 600  # points in one answer
@@ -16,11 +17,6 @@ SPELLS = 400
 # The same identity as on the page of each kind.
 CELL = "concat_ws('-', body->>'mcc', body->>'mnc', body->>'tac', body->>'cid')"
 UNIT = {"sat": "dB-Hz", "cell": "dBm", "wifi": "dBm", "flow": "bytes", "server": "bytes"}
-
-
-def number(k: str) -> str:
-    """A field that should be a number. Whatever else a phone sent there counts as missing."""
-    return f"CASE WHEN jsonb_typeof(body->'{k}')='number' OR body->>'{k}' ~ '^-?[0-9]+$' THEN (body->>'{k}')::float END"
 
 
 async def source(what: str, ident: str) -> tuple[str, str, str, list]:
@@ -31,7 +27,7 @@ async def source(what: str, ident: str) -> tuple[str, str, str, list]:
             raise HTTPException(404, "No such satellite")
         # A phone lists a satellite once per frequency. One moment becomes one reading with the strongest, and `all` keeps each.
         # The name goes in as text, because a path with variables takes three times as long. It holds only letters and digits.
-        signals = f"jsonb_path_query(body, '$.sats[*] ? (@.svid == {int(m[2])} && @.system == \"{m[1]}\" && @.cn0 > 0)')"
+        signals = f"jsonb_path_query(body, '$.sats[*] ? (@.svid == {int(m[2])} && @.system == \"{m[1]}\" && @.cn0 > 0.1 && @.cn0 < 1000)')"
         return ("kind='sat.seen' AND body @> %s", f"(SELECT max((x->>'cn0')::float) FROM {signals} x)",
                 f"""(SELECT (array_agg(x ORDER BY (x->>'cn0')::float DESC))[1] || jsonb_build_object('used', bool_or(x->>'used'='true'),
                       'all', jsonb_agg(x->'cn0' ORDER BY (x->>'cn0')::float DESC)) FROM {signals} x)""",

@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from . import db
 from .auth import proved
+from .forget import records
 
 router = APIRouter(prefix="/api/history")
 TWO = {"co", "com", "net", "org", "gov", "ac", "edu", "gob", "go", "or", "ne"}
@@ -60,8 +61,9 @@ class Forget(BaseModel):
 @router.post("/forget")
 async def forget(f: Forget, b=Depends(proved)):
     """Delete a browser's records for one site. Evidence stays."""
-    n = await db.run("DELETE FROM records WHERE kind IN ('flow','http') AND body->>'browser'='true' AND NOT evidence "
-                     "AND (host=%s OR host LIKE %s)", f.site, "%." + f.site.replace("%", "").replace("_", "\\_"))
+    found = await db.rows("SELECT id FROM records WHERE kind IN ('flow','http') AND body->>'browser'='true' AND (host=%s OR host LIKE %s)",
+                          f.site, "%." + f.site.replace("%", "").replace("_", "\\_"))
+    n = await records([r["id"] for r in found])
     await db.audit(b["name"], "Forgot a site", records=n)  # the log does not name the site
     return {"deleted": n}
 

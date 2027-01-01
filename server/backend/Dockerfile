@@ -8,8 +8,8 @@ RUN go build -trimpath -ldflags="-s -w" -o /go/bin/ filippo.io/age/cmd/age filip
 
 # pg_dump must not be older than the database, and Debian's own is. These come from the same release as the database image.
 FROM postgres:18-trixie AS pg
-RUN mkdir -p /out/bin /out/lib && cd /usr/lib/postgresql/18/bin && cp pg_dump pg_restore /out/bin/ \
- && ldd pg_dump pg_restore | awk '/=> \//{print $3}' | sort -u | grep -vE '/(libc|libm|libresolv)\.so' | xargs -I{} cp -L {} /out/lib/
+RUN mkdir -p /out/bin /out/lib && cd /usr/lib/postgresql/18/bin && cp pg_dump pg_restore psql /out/bin/ \
+ && ldd pg_dump pg_restore psql | awk '/=> \//{print $3}' | sort -u | grep -vE '/(libc|libm|libresolv)\.so' | xargs -I{} cp -L {} /out/lib/
 
 FROM python:3.13-slim-trixie AS build
 RUN pip install --no-cache-dir uv==0.11.32
@@ -24,7 +24,7 @@ FROM python:3.13-slim-trixie
 COPY --from=age /go/bin/age /go/bin/age-keygen /usr/local/bin/
 COPY --from=pg /out /opt/pg
 RUN python -m pip uninstall -qy pip \
- && for x in pg_dump pg_restore; do printf '#!/bin/sh\nLD_LIBRARY_PATH=/opt/pg/lib exec /opt/pg/bin/%s "$@"\n' $x > /usr/local/bin/$x; chmod 755 /usr/local/bin/$x; done \
+ && for x in pg_dump pg_restore psql; do printf '#!/bin/sh\nLD_LIBRARY_PATH=/opt/pg/lib exec /opt/pg/bin/%s "$@"\n' $x > /usr/local/bin/$x; chmod 755 /usr/local/bin/$x; done \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin backchatter \
  && install -d -o backchatter -g backchatter -m 700 /data /keys /ai-keys /backups
 COPY --from=build /app /app
