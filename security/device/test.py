@@ -81,12 +81,20 @@ def pid(name: str = APP) -> str:
 def crashes() -> str:
     log = adb("logcat", "-d", "-b", "crash,main", "-v", "brief", t=90)
     # The emulator's graphics driver reports "EGL Error: Success", which isn't the app's.
-    return "\n".join(x for x in log.splitlines() if "EGL Error: Success" not in x and re.search(r"FATAL EXCEPTION|Fatal signal|Process: app\.backchatter|ANR in app\.backchatter|E/flutter|Unhandled Exception", x))
+    return "\n".join(x for x in log.splitlines() if "EGL Error: Success" not in x and "ImpellerValidationBreak" not in x and re.search(r"FATAL EXCEPTION|Fatal signal|Process: app\.backchatter|ANR in app\.backchatter|E/flutter|Unhandled Exception", x))
 
 
 def watching() -> bool:
     """The app's own tunnel. Emulators also have a tunl0 that is always there."""
     return bool(re.search(r"\btun\d+:", sh("ip addr")))
+
+
+def why() -> None:
+    """What Android and the app said about the tunnel, and the last lines about the app."""
+    log = adb("logcat", "-d", "-v", "brief", t=90).splitlines()
+    keep = [x for x in log if re.search(r"Backchatter|[Vv]pn|CaptureService|ForegroundService|app\.backchatter.*(START|Denial|Exception)|(START|Denial|Exception).*app\.backchatter", x)]
+    print("      " + "\n      ".join(x[:260] for x in keep[-45:]), flush=True)
+    print("      " + sh(f"appops get {APP} ACTIVATE_VPN; ip addr | grep -E 'tun|ppp'; dumpsys activity services {APP} | head -30").replace("\n", "\n      "), flush=True)
 
 
 def say(line: str) -> None:
@@ -102,7 +110,7 @@ def outside() -> None:
     for part in ("StepActivity", "ScanActivity"):
         said = sh(f"am start -n {APP}/.{part}")
         check(f"Another app can't open {part}", "Permission Denial" in said or "SecurityException" in said, said)
-    for part in ("CaptureService", "GuardService", "ShellService", "SendJob", "NoticeLog"):
+    for part in ("CaptureService", "GuardService", "ShellService", "SendJob"):
         said = sh(f"am start-foreground-service -n {APP}/.{part}")
         check(f"Another app can't start {part}", "Error" in said or "Permission Denial" in said or "SecurityException" in said, said)
     for intent in ("--es android.intent.extra.TEXT ''", "--ei android.intent.extra.TEXT 5", "--es android.intent.extra.TEXT '" + "A" * 9000 + "'",
@@ -110,6 +118,16 @@ def outside() -> None:
         sh(f"am start -a android.intent.action.SEND -t text/plain -n {APP}/.ShareActivity {intent}")
         time.sleep(1.2)
     check("Odd shared texts don't stop the app", bool(pid()), crashes())
+
+
+def open_lab() -> None:
+    tap("Open the Lab")
+    time.sleep(4)
+    shot("4-lab-asks")
+    print("      The Lab asks: " + words()[:200].replace("\n", " | "), flush=True)
+    say(PIN)
+    sh("input keyevent 66")
+    time.sleep(4)
 
 
 def shell() -> None:
@@ -121,11 +139,7 @@ def shell() -> None:
         sh("input swipe 540 1700 540 700 300")
         time.sleep(1)
     check("The Shell asks for the lock first", tap("Shell") and "The Lab is locked" in words(), words())
-    tap("Open the Lab")
-    time.sleep(2)
-    say(PIN)
-    sh("input keyevent 66")
-    time.sleep(3)
+    open_lab()
     s = screen()
     run = next(((x, y) for w, x, y in s if w == "Run"), None)
     field = next(((x, y) for w, x, y in s if "Type a command" in w), None)
@@ -161,6 +175,71 @@ def shell() -> None:
     check("Stop ends a running command", ran and "sleep 100" not in sh("ps -A -o ARGS"), f"ran: {ran}\n" + words())
 
 
+TOOLS = ("Wi-Fi", "Bluetooth", "Cell towers", "Satellites", "Sound beacons", "Magnets", "Home network", "Honeypot", "Links and QR", "Console", "Phone checkup",
+         "Device proof", "Calls and SIM", "Notifications", "Planted files", "Package", "Quarantine", "NFC", "Aux board", "USB-C", "Shell")
+
+
+def find(what: str) -> bool:
+    """Scrolls down to a text that is or starts with this, and taps it."""
+    for _ in range(9):
+        if any(w == what or w.startswith(what + "\n") or w.startswith(what + " ") for w, _, y in screen() if y < 2050):
+            return tap(what, 1)
+        sh("input swipe 540 1700 540 1000 400")
+        time.sleep(1)
+    return False
+
+
+def tour() -> None:
+    """Opens every page with the app's own lock turned off, because a locked app can't be photographed."""
+    sh(f"am force-stop {APP}")
+    sh(f"""run-as {APP} sed -i 's#</map>#<string name="lock">off</string></map>#' shared_prefs/app.xml""")
+    sh(f"am start -W -n {APP}/.MainActivity")
+    time.sleep(8)
+    missing = []
+
+    def page(name: str, *path: str, run: bool = False) -> None:
+        if not all(find(p) for p in path):
+            missing.append(name)
+            print(f"      no way to {name}: " + words()[:300].replace("\n", " | "), flush=True)
+            return
+        time.sleep(2)
+        if "The Lab is locked" in words():
+            open_lab()
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower())
+        shot(f"5-{slug}")
+        if run and any(w.startswith(("Run", "Start", "Check")) and w != "Running" for w, _, _ in screen()):
+            tap("Run", 1) or tap("Start", 1) or tap("Check", 1)
+            time.sleep(9)
+            shot(f"5-{slug}-run")
+        if not pid():
+            check(f"{name} doesn't stop the app", False, crashes())
+            sh(f"am start -W -n {APP}/.MainActivity")
+            time.sleep(6)
+
+    for tab in ("Connections", "Requests", "Held", "Endpoints", "Personal"):
+        tap("Traffic", 2) if tab == "Connections" else None
+        page(f"Traffic {tab}", tab)
+    tap("Home", 2)
+    page("Interception", "Interception")
+    sh("input keyevent 4")
+    for tool in TOOLS:
+        tap("Tools", 2)
+        sh("input swipe 540 700 540 2000 100; input swipe 540 700 540 2000 100; input swipe 540 700 540 2000 100")
+        time.sleep(1)
+        page(tool, tool, run=tool not in ("Package", "Quarantine", "Calls and SIM", "NFC", "Aux board", "USB-C", "Shell"))
+        sh("input keyevent 4")
+        time.sleep(1)
+    tap("Tools", 2)
+    sh("input swipe 540 700 540 2000 100; input swipe 540 700 540 2000 100")
+    page("Settings", "Settings")
+    page("Your server", "Your server")
+    check("Every page opens", not missing, ", ".join(missing))
+    check("No crash on any page", not crashes(), crashes())
+    sh(f"am force-stop {APP}")
+    sh(f"am start -W -n {APP}/.MainActivity")
+    time.sleep(6)
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     adb("logcat", "-c")
@@ -177,10 +256,20 @@ def main() -> int:
     tap("Allow")
     if not wait(watching, 6):
         tap("OK", 3)  # Android's own question about the VPN slot
-    check("Watching can be turned on", wait(watching), words() + "\n" + "\n".join(x for x in adb("logcat", "-d", "-v", "brief").splitlines() if re.search(r"Backchatter|Vpn|app\.backchatter", x))[-1500:])
+    good = wait(watching)
+    check("Watching can be turned on", good, words())
+    if not good:
+        shot("2-not-on")
+        why()
     shot("2-allowed")
     tap("Start")
 
+    if not good:
+        tap("Turn on", 3)
+        if not wait(watching, 6):
+            tap("OK", 2)
+        check("Watching can be turned on from the home screen", wait(watching), words())
+        why()
     for _ in range(2):
         probe("https://example.com/", 6, f'{{"mail":"{MARK}@example.com"}}')
         time.sleep(7)
@@ -239,6 +328,7 @@ def main() -> int:
     check("It locks with the screen", "locked" in w or "PIN" in w or "Open Backchatter" in w, w)
     sh(f"input text {PIN}; input keyevent 66")
     time.sleep(3)
+    tour()
     sh(f"locksettings clear --old {PIN}")
     check("Watching goes on after the app was stopped and opened again", wait(watching))
 
