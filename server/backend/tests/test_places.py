@@ -11,7 +11,7 @@ import pytest
 from .conftest import LAB
 from .phone import now, rec
 
-LA, LO = 12.9700, 77.5900
+LA, LO = 51.4800, -0.0100  # Greenwich
 
 
 def at(east: float, north: float, **more) -> dict:
@@ -19,7 +19,7 @@ def at(east: float, north: float, **more) -> dict:
 
 
 def tower(cid, dbm, place=None, when=None, **body):
-    return rec("tower.seen", {"radio": "LTE", "mcc": "404", "mnc": "45", "tac": 9, "cid": cid, "dbm": dbm, **body}, when, place=place)
+    return rec("tower.seen", {"radio": "LTE", "mcc": "234", "mnc": "99", "tac": 9, "cid": cid, "dbm": dbm, **body}, when, place=place)
 
 
 def wifi(bssid, dbm, place=None, when=None, **body):
@@ -115,7 +115,7 @@ def test_a_straight_walk_does_not_tell_the_side(owner, phone):
 
 def test_rounded_places_are_never_precise(owner, phone):
     for kind, make, key in (("wifi", wifi, "02:00:00:00:70:04"), ("ble", ble, "AA:00:00:00:70:04"), ("tower", tower, 7004)):
-        phone.send([make(key, -90, {"lat": 12.97 + i / 100, "lon": 77.59 + i % 2 / 100, "rounded_m": 1000}) for i in range(4)])
+        phone.send([make(key, -90, {"lat": LA + i / 100, "lon": LO + i % 2 / 100, "rounded_m": 1000}) for i in range(4)])
         p = get(owner, kind, key)["place"]
         assert p["rounded"] and p["off"] >= 1000 and p["placed"] == (kind == "tower")
 
@@ -134,9 +134,9 @@ def test_what_travels_has_no_place(owner, phone, second):
 
 def test_tower_from_another_source_and_timing_advance(owner, phone):
     near = [(at(500, 0), 6), (at(0, 500), None), (at(-500, 0), 7), (at(0, -500), None)]
-    phone.send([tower(7007, -80, p, ta=ta) for p, ta in near] + [tower(7007, -80, cell_lat=12.971, cell_lon=77.591, cell_m=300, cell_from="BeaconDB"), tower(7007, -80, cell_lat="x", cell_lon=1)])
+    phone.send([tower(7007, -80, p, ta=ta) for p, ta in near] + [tower(7007, -80, cell_lat=51.481, cell_lon=-0.009, cell_m=300, cell_from="BeaconDB"), tower(7007, -80, cell_lat="x", cell_lon=1)])
     c = get(owner, "tower", 7007)
-    assert c["known"] == {"lat": 12.971, "lon": 77.591, "off": 300, "from": "BeaconDB"} and c["place"]["lat"] == pytest.approx(LA, abs=1e-5)
+    assert c["known"] == {"lat": 51.481, "lon": -0.009, "off": 300, "from": "BeaconDB"} and c["place"]["lat"] == pytest.approx(LA, abs=1e-5)
     s = owner.get(f"/api/places/tower/{c['id']}").json()
     assert sorted(r["metres"] for r in s["rings"]) == [468.75, 546.875] and s["rings"][0]["within"] == 78.125
 

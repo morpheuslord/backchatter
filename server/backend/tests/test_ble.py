@@ -53,10 +53,10 @@ def test_a_device_and_what_changed(owner, phone):
 def test_place_is_that_of_guess(owner, phone):
     from backchatter.place import NEAR, guess
     a, t = "AA:00:00:00:00:02", now()
-    spots = [(12.9700 + i * 0.0003, 77.5900 + (i % 3) * 0.0004, -90 + i * 3) for i in range(9)]
+    spots = [(51.4800 + i * 0.0003, -0.0100 + (i % 3) * 0.0006, -90 + i * 3) for i in range(9)]
     near = [(la + 0.00002, lo, v - 5) for la, lo, v in spots]  # the same squares, weaker
     phone.send([heard(a, at=t - i * 1000, place={"lat": la, "lon": lo}, dbm=v) for i, (la, lo, v) in enumerate(near + spots)]
-               + [heard(a, at=t, place={"lat": 13.5, "lon": 77, "rounded_m": 1000}, dbm=-30)])
+               + [heard(a, at=t, place={"lat": 52, "lon": -0.6, "rounded_m": 1000}, dbm=-30)])
     p, g = find(owner, a)["place"], guess(spots + near, **NEAR)
     assert p["places"] == g["places"] and not p["rounded"]
     assert p["lat"] == pytest.approx(g["lat"]) and p["lon"] == pytest.approx(g["lon"]) and p["off"] == pytest.approx(g["off"])

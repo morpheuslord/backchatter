@@ -43,9 +43,9 @@ It records through Android's VPN slot, on the phone itself. Your traffic still g
 
 You only need the app. It works without the other two.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/server/towers-dark.webp"><img src="docs/assets/shots/server/towers-light.webp" alt="The server's tower map: a route with cell towers, one marked with an alert" width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/server/radio-dark.webp"><img src="docs/assets/shots/server/radio-light.webp" alt="The server's radio page: a recorded Wi-Fi frame, byte by byte, with the meaning of each field" width="100%"></picture>
 
-The server's tower map, with made-up data. The red tower dropped the phone to 2G.
+The server translates a radio recording field by field. This one is made up.
 
 ## Where your data goes
 
