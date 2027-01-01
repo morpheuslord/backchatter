@@ -76,7 +76,6 @@ object Tools {
         store.transact {
             id = store.put("run", "tool" to tool, "at" to now, "state" to o.state, "result" to o.line, "data" to data)
             o.findings.forEach { find(store, tool, it, now) }
-            Outbox.add(store, "tool.run", now, mapOf("tool" to tool, "state" to o.state, "result" to o.line, "data" to o.data))
         }
         Live.tell("runs")
         return mapOf("id" to id, "tool" to tool, "at" to now, "state" to o.state, "result" to o.line, "data" to data)
@@ -137,10 +136,14 @@ object Tools {
     }
 }
 
-/** Waits to go to the owner's server. Nothing is kept here unless a server is paired. */
+/**
+ * For records that no table keeps. Everything in the tables run, finding, tag, flow, http, capture, place, app and change
+ * goes to the owner's server by itself. Nothing is kept here while no server is paired or that kind is switched off.
+ */
 object Outbox {
-    @Volatile var paired = false
+    private val COVERED = setOf("tool.run", "finding", "nfc.tag", "flow", "http", "session", "app", "app.change")
     fun add(store: Store, kind: String, at: Long, body: Map<String, Any?>) {
-        if (paired) store.put("outbox", "id" to java.util.UUID.randomUUID().toString(), "kind" to kind, "at" to at, "json" to Tools.json(body).toString(), "state" to 0)
+        val group = Queue.group(kind)?.takeIf { kind !in COVERED } ?: return
+        store.run("INSERT INTO outbox(id, kind, at, json, state) SELECT ?, ?, ?, ?, abs(random() / 2) WHERE EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name LIKE ?)", "own:$kind:${java.util.UUID.randomUUID()}", group, at, Tools.json(body).toString(), "link_${group}_%")
     }
 }
