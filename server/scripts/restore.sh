@@ -12,17 +12,18 @@ docker compose stop caddy web api ingest worker ai
 docker compose up -d --wait postgres
 docker compose run --rm --no-deps -T --user root --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
   -v "$(realpath "$(dirname "$1")"):/from:ro,z" -v "$(realpath "$2"):/key:ro,z" \
-  -v backchatter_keys:/keys -v backchatter_ai-keys:/ai-keys -v backchatter_files:/data --tmpfs /work:mode=700 \
+  -v backchatter_keys:/to/keys -v backchatter_ai-keys:/to/ai-keys -v backchatter_files:/to/data \
   -e BACKUP="$backup" worker sh -euc '
-    age -d -i /key "/from/$BACKUP" | tar -x -C /work
-    pg_restore --clean --if-exists --no-owner --exit-on-error --single-transaction -d "$DATABASE_URL" /work/database.dump
-    for k in /work/keys/*; do case $k in */ai.key) cp "$k" /ai-keys/;; *) cp "$k" /keys/;; esac; done
+    work=/to/data/.restore; rm -rf $work; mkdir -m 700 $work; trap "rm -rf $work" EXIT
+    age -d -i /key "/from/$BACKUP" | tar -x -C $work
+    pg_restore --clean --if-exists --no-owner --exit-on-error --single-transaction -d "$DATABASE_URL" $work/database.dump
+    for k in $work/keys/*; do case $k in */ai.key) cp "$k" /to/ai-keys/;; *) cp "$k" /to/keys/;; esac; done
     n=0
     for f in /from/files/*.age; do
       [ -e "$f" ] || break
-      sha=$(basename "$f" .age); to=/data/files/$(echo "$sha" | cut -c1-2); mkdir -p "$to"
+      sha=$(basename "$f" .age); to=/to/data/files/$(echo "$sha" | cut -c1-2); mkdir -p "$to"
       [ -e "$to/$sha" ] || { age -d -i /key "$f" > "$to/$sha.part"; echo "$sha  $to/$sha.part" | sha256sum -c --quiet; mv "$to/$sha.part" "$to/$sha"; n=$((n+1)); }
     done
-    chown -R 10001:10001 /data /keys /ai-keys
+    chown -R 10001:10001 /to/data /to/keys /to/ai-keys
     echo "Database and keys are back, and $n files."'
 docker compose up -d
