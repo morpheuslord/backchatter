@@ -26,6 +26,7 @@ class Tool {
 const groups = <(String, List<Tool>)>[
   ('Around you', [
     Tool('nfc', LucideIcons.nfc, 'NFC tags and cards', 'Hold one to the phone to read and keep it', mode: Mode.open),
+    Tool('rfid', LucideIcons.radio, 'RFID and radio', 'Every band, and what this phone hears on it', mode: Mode.open),
     Tool('wifi', LucideIcons.wifi, 'Wi-Fi', 'Which networks are near, and which ones copy another’s name', time: '10 s'),
     Tool('ble', LucideIcons.bluetooth, 'Bluetooth', 'Which devices are near, and whether a tag follows you', time: '12 s'),
     Tool('cell', LucideIcons.radioTower, 'Cell towers', 'Which tower you use, and whether it behaves oddly', mode: Mode.live, time: '5 s'),
