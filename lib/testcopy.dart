@@ -122,6 +122,7 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
       },
       children: [
         Line(lead: AppIcon(widget.pkg), title: label, sub: switch (stage) { 'on' => 'The test copy is installed', 'made' => 'The copy is ready. The original is still installed.', 'gone' => 'The original is uninstalled', 'away' => 'The test copy is uninstalled', 'missing' => 'Not installed', _ => 'The original is installed' }, subColor: stage == 'on' ? t.wait : null),
+        if (stage != 'missing') Line(icon: LucideIcons.copy, title: 'Clone beside the original', lines: 2, sub: 'Keep the original, and read a renamed copy installed next to it', onTap: () => context.go(ClonePage(widget.pkg))),
         if (broken != null) Note('$broken${broken!.endsWith('.') ? '' : '.'}', state: 'stop'),
         if (stage == 'none' && why != null) Empty(LucideIcons.shield, 'No test copy of this app', '$why.'),
         if (stage == 'none' && why == null || at > 0) ...[
@@ -166,3 +167,165 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
 }
 
 Widget _text(BuildContext context, String s) => Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Text(s, style: sans(13.5, c: context.t.dim)));
+
+/// Leads to a clone that installs beside the original, for an app the owner may test.
+class CloneLine extends StatelessWidget {
+  const CloneLine(this.pkg, {super.key});
+  final String pkg;
+  @override
+  Widget build(BuildContext context) => Line(
+    icon: LucideIcons.copy, title: 'Clone beside the original', lines: 2, sub: 'A renamed copy installed next to the original, read like any other target',
+    onTap: () => context.go(ClonePage(pkg)),
+  );
+}
+
+/// A copy that installs beside the original under a new name, watched and read like any other target, with its own
+/// data the owner can save and put back. The original and its private data are never touched.
+class ClonePage extends StatefulWidget {
+  const ClonePage(this.pkg, {super.key});
+  final String pkg;
+  @override
+  State<ClonePage> createState() => _ClonePageState();
+}
+
+class _ClonePageState extends State<ClonePage> with WidgetsBindingObserver {
+  Rec? r;
+  String? broken, now;
+  double? part;
+  bool busy = false;
+  List<Rec>? data;
+  StreamSubscription? news;
+  Map<String, Object> get args => {'pkg': widget.pkg};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    news = Phone.it.said.stream.listen((m) {
+      if (m['new'] != 'clone' || m['pkg'] != widget.pkg || !mounted) return;
+      if (m['done'] != true) { setState(() { now = m['now'] as String?; part = (m['part'] as num?)?.toDouble(); }); return; }
+      if (m['why'] != null && m['ok'] != true) setState(() => broken = '${m['why']}');
+      load();
+    });
+    load();
+  }
+  @override
+  void dispose() { news?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) { Phone.it.glance(); load(); } }
+
+  Future<void> load() async {
+    try {
+      final was = r?['stage'], v = await Phone.row('clone.state', args);
+      if (!mounted) return;
+      setState(() { r = v; if (v?['busy'] != true) { now = null; part = null; } });
+      if (was != null && was != v?['stage']) Phone.it.refresh();
+    } on PlatformException catch (e) { if (mounted) setState(() => broken = e.message ?? 'This app can’t be read'); }
+  }
+
+  Future<void> act(String what, [Map<String, Object> more = const {}]) async {
+    setState(() { busy = true; broken = null; });
+    try { await Phone.ask(what, {...args, ...more}); } on PlatformException catch (e) { if (mounted) setState(() => broken = e.message ?? 'That didn’t work'); }
+    if (!mounted) return;
+    setState(() => busy = false);
+    await load();
+  }
+
+  Future<void> make() async {
+    var may = false;
+    final ok = await sheet<bool>(context, 'Clone ${r!['label']} beside the original?', (c) => [StatefulBuilder(builder: (c, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Only test apps that are yours, or whose owner agreed, such as in a bug bounty. The original stays as it is. The clone starts with no data.', style: sans(14, c: c.t.dim))),
+      Line(title: 'I may test this app', rule: false, end: Toggle(may, (v) => set(() => may = v), name: 'I may test this app'), onTap: () => set(() => may = !may)),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(spacing: 8, children: [Btn('Cancel', () => Navigator.pop(c, false), kind: Kind.outline, wide: true), Btn('Make it', may ? () => Navigator.pop(c, true) : null, wide: true)])),
+    ]))]);
+    if (ok == true && mounted) await act('clone.make', {'may': true});
+  }
+
+  Future<void> browse() async {
+    setState(() { busy = true; broken = null; });
+    try {
+      final v = await Phone.row('clone.browse', args);
+      if (mounted) setState(() => data = [for (final i in (v?['items'] as List? ?? const [])) Rec.from(i as Map)]);
+    } on PlatformException catch (e) { if (mounted) setState(() => broken = e.message ?? 'That didn’t work'); }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> save() async {
+    setState(() { busy = true; broken = null; });
+    try { final n = await Phone.ask<String>('clone.save', args); if (mounted && n != null) context.say('Saved to Downloads as $n'); }
+    on PlatformException catch (e) { if (mounted) setState(() => broken = e.message ?? 'That didn’t work'); }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> restore() async {
+    if (!await sure(context, 'Put data back into the clone?', 'Files in the archive you pick are written into the clone, replacing any with the same name. The original is not touched.', 'Pick a file') || !mounted) return;
+    final uri = await Phone.ask<String>('pickFile', 'application/zip');
+    if (uri != null && mounted) { await act('clone.restore', {'uri': uri}); if (mounted && broken == null) context.say('The data was put back'); }
+  }
+
+  Future<void> uninstall() async {
+    if (await sure(context, 'Uninstall the clone?', 'Everything the clone keeps on this phone is deleted. The original and its data are not touched. Save the clone’s data first if you want to keep it.', 'Uninstall') && mounted) await act('clone.uninstall');
+  }
+  Future<void> drop() async {
+    if (await sure(context, 'Delete the built files?', 'The clone on your phone, if installed, stays as it is.', 'Delete') && mounted) await act('clone.drop');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, r = this.r, stage = r?['stage'] as String?;
+    if (r == null) return Page(title: 'Clone', children: [broken == null ? const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator())) : Note('$broken.', state: 'stop')]);
+    final label = r['label'] as String? ?? widget.pkg, why = r['why'] as String?, clonePkg = r['clonePkg'] as String?;
+    final making = r['busy'] == true || busy && now != null, allowed = r['allowed'] == true, but = [...?(r['but'] as List?)?.cast<String>()];
+    final at = switch (stage) { 'made' => 2, 'on' => 3, _ => making ? 1 : 0 };
+    Widget step(int n, String title, String sub) => Opacity(opacity: n > at + 1 ? .55 : 1, child: Line(lead: StepNumber(n, done: n <= at), title: title, sub: sub, lines: 3));
+    return Page(
+      title: 'Clone',
+      bottom: making ? [Btn('Stop', () => Phone.ask('clone.stop', args), icon: LucideIcons.square, kind: Kind.stop, wide: true)] : switch (stage) {
+        'none' when why == null => [Btn('Make the clone', make, icon: LucideIcons.copy, wide: true, busy: busy)],
+        'made' => [allowed ? Btn('Install beside the original', () => act('clone.install'), icon: LucideIcons.packagePlus, wide: true, busy: busy) : Btn('Allow installing', () => act('clone.allow'), icon: LucideIcons.externalLink, wide: true)],
+        'on' => [Btn('Uninstall the clone', uninstall, kind: Kind.outline, icon: LucideIcons.trash2, wide: true), Btn('Decrypt', () { Phone.it.set('target', clonePkg); context.go(const DecryptPage()); }, icon: LucideIcons.lockOpen, kind: Kind.read, wide: true)],
+        _ => null,
+      },
+      children: [
+        Line(lead: AppIcon(widget.pkg), title: label, sub: switch (stage) { 'on' => 'The clone is installed beside the original' , 'made' => 'The clone is built. The original is untouched.', _ => 'The original is installed' }, subColor: stage == 'on' ? t.ok : null),
+        if (broken != null) Note('$broken${broken!.endsWith('.') ? '' : '.'}', state: 'stop'),
+        if (stage == 'none' && why != null) Empty(LucideIcons.shield, 'No clone of this app', '$why.'),
+        if (stage == 'none' && why == null || at > 0) ...[
+          step(1, 'Check', 'The clone keeps the app’s code, under a new package name, with every authority and permission renamed so it installs next to the original.'),
+          step(2, 'Build and sign', making ? now ?? 'Working' : at > 1 ? 'Built as $clonePkg, signed with a test key that stays in this phone' : 'Renamed, set to accept your certificate, signed with a test key made on this phone'),
+          if (making) LinearProgressIndicator(value: part, minHeight: 3, color: t.ink, backgroundColor: t.p3),
+          step(3, 'Install beside the original', at > 2 ? 'Installed' : 'Both stay on the phone. Android asks you before it installs.'),
+          () { final certOn = Phone.it.ca['installed'] == true; return Line(
+            lead: StepNumber(4, done: certOn), lines: 3, title: 'Read it like any target',
+            sub: certOn ? 'Pick the clone as a target and turn on decryption' : 'Install the Backchatter certificate, then pick the clone as a target',
+            subColor: certOn ? null : t.wait,
+            end: certOn ? null : Btn('Certificate', () => context.go(const CertificatePage()), kind: Kind.outline),
+            onTap: certOn ? null : () => context.go(const CertificatePage()),
+          ); }(),
+        ],
+        Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Note('The original and its private data stay as they are. The clone starts empty: Android won’t move another app’s private data into a differently signed copy without root.', state: 'wait')),
+        if (stage == 'on') ...[
+          const Head('The clone’s own data'),
+          _text(context, 'The data the clone makes as you use it. It can be saved to a file and put back later, through a provider in the clone that only Backchatter may read.'),
+          Line(icon: LucideIcons.folderSearch, title: 'Browse its data', sub: data == null ? 'See the files the clone has made' : '${data!.length} file${data!.length == 1 ? '' : 's'}', onTap: busy ? null : browse),
+          if (data != null) for (final f in data!.take(200)) Line(icon: LucideIcons.file, title: f['path'] as String, sub: size(f['size'] as int), lines: 2),
+          if (data != null && data!.isEmpty) _text(context, 'The clone has no data yet. Open and use it first.'),
+          Line(icon: LucideIcons.download, title: 'Save its data', sub: 'To one file in Downloads', onTap: busy ? null : save),
+          Line(icon: LucideIcons.upload, title: 'Put its data back', sub: 'Restore a saved file into the clone', onTap: busy ? null : restore),
+        ],
+        if (but.isNotEmpty) ...[const Head('Found in this app'), for (final b in but) Line(lead: Icon(LucideIcons.triangleAlert, size: 19, color: t.wait), title: b, lines: 4)],
+        if (why == null && stage != 'none' || stage == 'on') ...[
+          const Head('What often fails in a clone'),
+          Line(icon: LucideIcons.userX, title: 'Signing in with Google, and push messages', lines: 3, sub: 'Google knows the app by its signature'),
+          Line(icon: LucideIcons.badgeAlert, title: 'Apps that check their own signature', lines: 3, sub: 'Some stop, or hide parts'),
+          Line(icon: LucideIcons.pin, title: 'Keys pinned in the code, and Flutter apps', lines: 3, sub: 'The code stays as it is, so these connections stay closed'),
+        ],
+        if (!making && stage != 'none') ...[
+          const Head('Built files'),
+          Line(icon: LucideIcons.hardDrive, title: 'The clone, version ${r['version']}', sub: '${size(r['size'] as int)}, only inside Backchatter', end: Tap(LucideIcons.trash2, 'Delete the built files', drop)),
+        ],
+        StepLog('clone', widget.pkg, label: label),
+      ],
+    );
+  }
+}

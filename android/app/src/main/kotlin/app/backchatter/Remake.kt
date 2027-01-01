@@ -30,14 +30,18 @@ object Remake {
     private const val REF = 1; private const val TEXT = 3; private const val BOOL = 0x12
     private const val NONE = -1
 
-    /** Writes the changed main APK to [out], unsigned. [splits] are only read. [own] are the app's own certificates, by resource number. */
-    fun base(from: File, splits: List<File>, out: File, clear: Boolean, own: List<Int>, scratch: File, going: () -> Boolean = { true }) {
+    /**
+     * Writes the changed main APK to [out], unsigned. [splits] are only read. [own] are the app's own certificates, by
+     * resource number. [rename], when given, also rewrites the manifest to install beside the original: a new package,
+     * and every authority, permission and relative component name renamed so it doesn't clash. The code stays as it is.
+     */
+    fun base(from: File, splits: List<File>, out: File, clear: Boolean, own: List<Int>, scratch: File, going: () -> Boolean = { true }, rename: Rename? = null) {
         val used = (splits + from).flatMapTo(HashSet()) { f -> Zip(f).use { z -> z.find("resources.arsc")?.let { z.open(it).use(::packages) }.orEmpty() } }
         // A number of its own, so nothing the app has is touched.
         val id = (0x7e downTo 0x20).firstOrNull { it !in used } ?: throw Cant("This app uses every resource number")
         Zip(from).use { z ->
             val manifest = z.find("AndroidManifest.xml")?.let { e -> if (e.size > 20_000_000) null else z.open(e).use { it.readNBytesMax(20_000_000) } } ?: throw Cant("The app has no readable manifest")
-            val changed = manifest(manifest, id shl 24 or 0x010000)
+            val edited = manifest(manifest, id shl 24 or 0x010000); val changed = rename?.apply(edited) ?: edited
             try {
                 scratch.outputStream().buffered(1 shl 16).use { o -> val e = z.find("resources.arsc"); if (e == null) table(null, o, id) else z.open(e).use { table(it, o, id) } }
                 z.copy(out, mapOf("AndroidManifest.xml" to Zip.New(bytes = changed), FILE to Zip.New(bytes = settings(clear, own)), "resources.arsc" to Zip.New(file = scratch)), going)
@@ -45,8 +49,12 @@ object Remake {
         }
     }
 
-    /** Copies a split without its old signature files. */
-    fun split(from: File, out: File, going: () -> Boolean = { true }) = Zip(from).use { it.copy(out, emptyMap(), going) }
+    /** Copies a split without its old signature files. [rename], when given, renames the split's package to match the clone's. */
+    fun split(from: File, out: File, going: () -> Boolean = { true }, rename: Rename? = null) = Zip(from).use { z ->
+        val extra = if (rename == null) emptyMap() else z.find("AndroidManifest.xml")?.let { e -> if (e.size > 20_000_000) null else z.open(e).use { it.readNBytesMax(20_000_000) } }
+            ?.let { mapOf("AndroidManifest.xml" to Zip.New(bytes = rename.apply(it))) } ?: emptyMap()
+        z.copy(out, extra, going)
+    }
 
     /** Signs for Android 12 and later, which is all Backchatter runs on. */
     fun sign(from: File, out: File, key: PrivateKey, cert: X509Certificate) = ApkSigner.Builder(listOf(ApkSigner.SignerConfig.Builder("TEST", key, listOf(cert)).build()))
@@ -140,6 +148,7 @@ object Remake {
     private class Words(private val b: ByteArray, private val at: Int, private val size: Int) {
         private val i = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
         private val n = i.getInt(at + 8); val styles = i.getInt(at + 12); private val flags = i.getInt(at + 16); private val start = i.getInt(at + 20)
+        val count get() = n
         private val utf8 = flags and 0x100 != 0; private val head = i.getShort(at + 2).toInt()
         init { if (n < 0 || n > size / 4 || start !in 0..size) throw Odd("strings") }
 
@@ -167,6 +176,116 @@ object Remake {
         var at = 0; val all = l.map { text(it, true) }
         all.forEach { u32(at); at += it.size }; all.forEach { raw(it) }; pad()
     } }.bytes()
+
+    // ---- rename for a copy that installs beside the original ----
+
+    /** A change to a binary manifest. [apply] turns the old bytes into the new ones. */
+    fun interface Rename { fun apply(manifest: ByteArray): ByteArray }
+
+    /** What's added to a package name to name its clone. Short, valid, and unlikely to clash with anything the app has. */
+    const val CLONE = ".bcclone"
+    /** The clone's package name, which installs beside the original. */
+    fun clonePackage(pkg: String) = pkg + CLONE
+
+    private val COMPONENT = setOf("activity", "activity-alias", "service", "receiver", "provider", "application", "instrumentation")
+
+    /** Turns a relative component name into one that still points at the app's own code, whose package doesn't change. */
+    internal fun absolute(value: String, old: String): String? = when {
+        value.startsWith(".") -> old + value
+        '.' !in value -> "$old.$value"
+        else -> null // already absolute, and the code stays under the old package
+    }
+
+    /** Swaps the old package prefix for the new one. Leaves Android's own names (android.permission.*) alone. */
+    internal fun prefixed(value: String, old: String, new: String): String? = when {
+        value == old -> new
+        value.startsWith("$old.") -> new + value.substring(old.length)
+        else -> null
+    }
+
+    /** Every authority made unique, so the clone's providers never clash with the original's. */
+    internal fun authorities(value: String, old: String, new: String): String =
+        value.split(';').joinToString(";") { a -> if (a.startsWith(old)) new + a.substring(old.length) else if (a.isEmpty()) a else a + CLONE }
+
+    /** The new value for one manifest attribute, or null to leave it as it is. Pure, so it can be checked on its own. */
+    internal fun newValue(tag: String, android: Boolean, attr: String, value: String, old: String, new: String): String? {
+        if (!android) return if (tag == "manifest" && attr == "package") new else null
+        return when (attr) {
+            "authorities" -> authorities(value, old, new)
+            "name" -> if (tag in COMPONENT) absolute(value, old) else prefixed(value, old, new)
+            "targetActivity" -> absolute(value, old) ?: prefixed(value, old, new)
+            "permission", "readPermission", "writePermission", "targetPackage", "taskAffinity" -> prefixed(value, old, new)
+            else -> null
+        }
+    }
+
+    /**
+     * Rewrites a binary manifest so the copy installs beside the original: the package becomes [new], and every
+     * authority, custom permission and relative component name is renamed to match. Only string values change; the
+     * element layout stays. New strings go at the end of the pool, so nothing already referenced has to move.
+     */
+    fun rename(manifest: ByteArray, old: String, new: String): ByteArray = try { renameOf(manifest, old, new) } catch (_: Odd) { throw Cant("This app’s manifest is built in a way that can’t be cloned") } catch (_: RuntimeException) { throw Cant("This app’s manifest is damaged") }
+
+    private fun renameOf(b: ByteArray, old: String, new: String): ByteArray {
+        val i = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+        fun short(p: Int) = i.getShort(p).toInt() and 0xffff
+        val parts = ArrayList<Pair<Int, Int>>(); var p = short(2)
+        val end = minOf(i.getInt(4), b.size)
+        while (p + 8 <= end) { val n = i.getInt(p + 4); if (n < 8 || n > end - p) throw Odd("size"); parts += p to n; p += n }
+        val pool = parts.firstOrNull { short(it.first) == 0x0001 } ?: throw Odd("strings")
+        val words = Words(b, pool.first, pool.second)
+        if (words.styles > 0) throw Odd("styles")
+        val strings = ArrayList((0 until words.count).map { words[it] ?: throw Odd("string") })
+        val index = HashMap<String, Int>(); strings.forEachIndexed { k, s -> index.putIfAbsent(s, k) }
+        fun idx(s: String) = index.getOrPut(s) { strings.add(s); strings.size - 1 }
+
+        // First pass: find every value that changes, so the new strings exist before anything points at them.
+        fun eachAttr(q: Int, body: (name: Int, nsUri: String?, tag: String, raw: Int, type: Int, dataAt: Int) -> Unit) {
+            val ext = q + short(q + 2); val tag = words[i.getInt(ext + 4)] ?: return
+            val first = ext + short(ext + 8); val each = short(ext + 10); val count = short(ext + 12)
+            if (each < 20) throw Odd("attributes")
+            for (k in 0 until count) { val at = first + k * each; val ns = i.getInt(at); body(i.getInt(at + 4), if (ns < 0) null else words[ns], tag, at + 8, b[at + 15].toInt() and 0xff, at + 16) }
+        }
+        val ANDROID = "http://schemas.android.com/apk/res/android"
+        for ((q, _) in parts) if (short(q) == 0x0102) eachAttr(q) { name, ns, tag, raw, type, dataAt ->
+            val attr = words[name] ?: return@eachAttr
+            val now = if (raw.let { i.getInt(it) } >= 0) words[i.getInt(raw)] else if (type == TEXT) words[i.getInt(dataAt)] else null
+            now?.let { newValue(tag, ns == ANDROID, attr, it, old, new) }?.let { idx(it) }
+        }
+
+        val o = Out()
+        o.chunk(short(0), 8) {
+            for ((q, n) in parts) when {
+                q == pool.first -> raw(renamePool(strings))
+                short(q) != 0x0102 -> raw(b, q, n)
+                else -> {
+                    val c = b.copyOfRange(q, q + n); val y = ByteBuffer.wrap(c).order(ByteOrder.LITTLE_ENDIAN)
+                    eachAttr(q) { name, ns, tag, raw, type, dataAt ->
+                        val attr = words[name] ?: return@eachAttr
+                        val now = if (i.getInt(raw) >= 0) words[i.getInt(raw)] else if (type == TEXT) words[i.getInt(dataAt)] else null
+                        now?.let { newValue(tag, ns == ANDROID, attr, it, old, new) }?.let { to ->
+                            val ni = idx(to); y.putInt(raw - q, ni); if (type == TEXT) y.putInt(dataAt - q, ni)
+                        }
+                    }
+                    raw(c)
+                }
+            }
+        }
+        return o.bytes()
+    }
+
+    /** A fresh UTF-8 string pool, with lengths encoded the way Android reads them, so long names survive. */
+    private fun renamePool(strings: List<String>): ByteArray = Out().apply {
+        val data = Out()
+        val offsets = IntArray(strings.size)
+        strings.forEachIndexed { k, s -> offsets[k] = data.size(); val by = s.toByteArray(Charsets.UTF_8); data.len(s.length); data.len(by.size); data.raw(by); data.u8(0) }
+        val body = data.bytes()
+        val start = 28 + strings.size * 4
+        chunk(0x0001, 28) {
+            u32(strings.size); u32(0); u32(0x100); u32(start); u32(0)
+            offsets.forEach { u32(it) }; raw(body); pad()
+        }
+    }.bytes()
 
     // ---- resource table ----
 
@@ -222,6 +341,9 @@ object Remake {
         fun u32(v: Int) { u16(v); u16(v shr 16) }
         fun raw(b: ByteArray, at: Int = 0, n: Int = b.size) = o.write(b, at, n)
         fun pad() { while (o.size() % 4 != 0) u8(0) }
+        fun size() = o.size()
+        /** A string pool length the way Android writes it: one byte under 128, two with the high bit set otherwise. */
+        fun len(v: Int) { if (v >= 0x80) { u8((v shr 8) or 0x80); u8(v and 0xff) } else u8(v) }
         fun chunk(type: Int, head: Int, fill: Out.() -> Unit) { val b = Out().apply(fill).bytes(); u16(type); u16(head); u32(8 + b.size); raw(b) }
         fun bytes(): ByteArray = o.toByteArray()
     }
