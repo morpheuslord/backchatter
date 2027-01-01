@@ -108,7 +108,7 @@ class MainActivity : FlutterActivity() {
     private val hidden get() = getSharedPreferences("app", MODE_PRIVATE).getString("shots", null)?.let { it == "off" } ?: wantsLock
     private fun hide() = window.run { if (hidden) addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
 
-    override fun onCreate(saved: android.os.Bundle?) { super.onCreate(saved); registerReceiver(dark, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF)); hide(); CaptureService.restore(this); GuardService.restore(this) }
+    override fun onCreate(saved: android.os.Bundle?) { super.onCreate(saved); Root.resume(this); registerReceiver(dark, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF)); hide(); CaptureService.restore(this); GuardService.restore(this) }
     override fun onStop() { super.onStop(); left = android.os.SystemClock.elapsedRealtime() }
     override fun onStart() { super.onStart(); if (left > 0 && android.os.SystemClock.elapsedRealtime() - left > 5 * 60_000) unlocked = false }
 
