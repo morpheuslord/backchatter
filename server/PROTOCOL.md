@@ -81,10 +81,11 @@ higher `rev`, and the newer one replaces the older.
 | `server` | host, ip, country, owner, tls |
 | `tower.seen` | radio, mcc, mnc, tac, cid, dbm, operator, cell_lat, cell_lon (only when the cell sends its position) |
 | `wifi.seen` | ssid, bssid, channel, dbm, security |
+| `ble.seen` | **address**, name, dbm, tx, company, type, own, tag, raw (standard base64), fields, unknown. See [Bluetooth](#bluetooth) |
 | `sat.seen` | sats: a list of {system, svid, cn0, az, el, used}. `system` is `GPS`, `GLONASS`, `Galileo`, `BeiDou`, `QZSS` or `SBAS` |
 | `sat.fix` | accuracy_m, ttff_ms, satellites |
 | `tower.alert`, `sat.alert`, `wifi.alert`, `alert` | title, detail, app |
-| `nfc.read` | type, chip, uid, ndef (standard base64), locked |
+| `nfc.read` | type, chip, uid, ndef (standard base64), locked, tag, fields, unknown, steps. See [NFC reads](#nfc-reads) |
 | `nfc.reader` | title, detail |
 | `nfc.tag` | **name**, **ndef** (standard base64), type, lock, written |
 | `capture` | name, source, format (`pcap`, `ndef`, `cu8`, `cf32`, `sigmf`), freq, channel, start, ms, frames, rate (samples per second) |
@@ -95,6 +96,28 @@ higher `rev`, and the newer one replaces the older.
 | `finding` | **title**, detail, severity (`stop`, `leak`, `wait`, `ok`), area, app, target, state, by, model, tool, facts, next, evidence |
 
 Send a boolean as a boolean and a number as a number. Extra fields are kept and shown.
+
+### Bluetooth
+
+    {"address":"D4:3A:2C:10:9F:01","name":"Keys","dbm":-61,"tx":4,"company":"Apple","type":"Find My tag","own":true,"tag":"AirTag",
+     "raw":"Hv9MABIZ...","fields":{"Status":"With its owner","Battery":"Full"},"unknown":["Rotating key"]}
+
+`raw` is the whole advertisement, `fields` what the phone decoded from it, `unknown` the names of the parts that are encrypted or not understood. `own` is true
+for the owner's own devices, `tag` is the kind of tracker and is left out for everything else. Send a record for a device whenever `raw` or `fields`
+changes, otherwise one a minute, with the `place`.
+
+The server deletes each of these records 1 day after its `at`, whenever it arrived, and refuses one that is older already. This can't be changed. They are in
+no backup, search, export, collection or AI pack, can't be marked as evidence, and `files`, `session` and `labels` are ignored. Nothing in them is cleaned.
+
+### NFC reads
+
+    {"type":"NTAG215","uid":"04A1B2C3D4E5F6","tag":"04A1B2C3D4E5F6","ndef":"...","locked":false,"fields":{"Counter":12},"unknown":["Pages 130 to 134"],
+     "steps":[{"name":"Read the counter","sent":"OQI=","got":"DAAA","ok":true,"ms":3}]}
+
+`tag` is the same each time the same tag is read. `steps` is the whole exchange in order, `sent` and `got` in standard base64, `got` null without an answer.
+A field whose name means a secret, such as `Password` or `Signature`, loses its value as everywhere else. The bytes in `steps` are kept as they are.
+
+A bank card is sent as its `type` only, with the words "payment" or "bank card" in it. Should anything else come along, the server drops it, the place too.
 
 ### Contents of decrypted requests
 
@@ -136,11 +159,12 @@ A message on the live copy may also hold lines of the kind `scan`, which show wh
 | `sat` | sats: items as in `sat.seen` |
 | `cell` | cells: a list of items as in `tower.seen` |
 | `wifi` | networks: a list of items as in `wifi.seen` |
+| `ble` | devices: a list of items as in `ble.seen` |
 | any other, 2 to 12 letters | title, detail |
 
 They need no `id`, are never stored and are not counted in the answer. Open pages show them at once, and the server forgets them after 30 seconds. Send one a
 second at most for each tool, always with everything heard now, and drop one that has to wait when a newer one is ready. End with `"ended":true`. A line of more
-than 64 KB, or more than a minute old, is ignored, and so is Bluetooth. The finished scan still goes as its usual records.
+than 64 KB (256 KB for `ble`), or more than a minute old, is ignored. The finished scan still goes as its usual records.
 
 ## Whole packets
 
@@ -161,6 +185,8 @@ After the newline come the packets, one behind the other, little-endian:
 
 - `run` is new each time the VPN starts. `seq` counts 1, 2, 3 within a run, without holes.
 - `lost` is how many packets the phone dropped since the message before.
+- `"skipped":9` means that the phone deleted the 9 messages just before this one, unsent, for example because its storage was full. The server counts them as
+  received, so `have` moves past them. Put the packets they held in `lost`. Without `skipped`, `have` stops in front of a hole.
 - `"keys":["CLIENT_RANDOM <hex> <hex>"]` may be in the first line too: lines of a TLS key log (SSLKEYLOGFILE), for any connection, before or after its packets, in any
   message. The server keeps them encrypted, opens what they fit, and deletes them with those packets, or after 7 days if none came. Lines it can't use are skipped.
 - A connection is in `flows` the first time it appears in a run, and again when its host becomes known. Its flow record follows when it ends.
@@ -186,7 +212,8 @@ The server keeps packets for 7 days and at most 20 GB, unless the owner changes 
 ## At home, over plain HTTP
 
 A phone may send to `lan` first and fall back to `url`. `GET /ingest/v1/server`, purpose `server`, answers like the three below with
-`{"lan":"http://192.168.1.5:3333"}` or `{"lan":null}`, for phones that paired before the address was known.
+`{"lan":"http://192.168.1.5:3333","takes":["scan","ble","packets","wifi.link"]}`. `lan` is null while the address isn't known. `takes` lists what this server
+accepts that older ones don't. Without the list, or without an entry in it, don't send that.
 
 Everything the phone sends is encrypted and signed, so plain HTTP gives away only its id, sizes and times. But anyone on the network could answer in the
 server's place and say "stored". So every answer to a signed request, errors too, has the header `X-BC-Answer`:

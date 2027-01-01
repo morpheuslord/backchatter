@@ -15,7 +15,7 @@ import httpx
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 
-from . import config, db, keylog, packet_store, street
+from . import ble, config, db, keylog, packet_store, street
 from .ai_api import build
 from .cleaning import DEFAULT_RULES, KEEP_GROUPS, periods
 
@@ -131,8 +131,9 @@ async def backup() -> str:
         # The address goes in through the environment, because arguments show in the process list.
         at = {"host": "PGHOST", "port": "PGPORT", "user": "PGUSER", "password": "PGPASSWORD", "dbname": "PGDATABASE"}
         where = {at[k]: str(v) for k, v in conninfo_to_dict(config.DATABASE_URL).items() if k in at}
-        # Whole packets stay out, and so does the list of where they lie. They are large and live for days only.
-        await sh("pg_dump", "--format=custom", "--exclude-table-data=packet_*", f"--file={work}/database.dump", env={**os.environ, **where})
+        # Bluetooth stays out, because it lives for 1 day. Whole packets stay out too, and so does the list of where they lie. They are large and live for days only.
+        await sh("pg_dump", "--format=custom", "--exclude-table-data=packet_*", f"--exclude-table-data={ble.TABLE}",
+                 f"--file={work}/database.dump", env={**os.environ, **where})
         await sh("pg_restore", "--list", f"{work}/database.dump", stdout=asyncio.subprocess.DEVNULL)  # the dump can be read back
 
         def pack():
@@ -200,12 +201,23 @@ def due(last: datetime | None, hour: int, minute: int) -> bool:
     return last is None or last < when
 
 
+async def forget() -> None:
+    """Bluetooth goes after a day, to the minute. On its own, because a long backup holds up the other jobs."""
+    while True:
+        try:
+            await job("bluetooth cleaning", ble.forget)
+        except Exception:  # noqa: BLE001
+            log.exception("bluetooth cleaning")
+        await asyncio.sleep(60)
+
+
 async def main() -> None:
     logging.basicConfig(level="INFO")
     logging.getLogger("httpx").setLevel("WARNING")
     async with db.lifespan():
+        forgetting = asyncio.create_task(forget())  # the name keeps it from being collected as garbage
         await starter()
-        while True:
+        while not forgetting.done():
             last = {j["name"]: j["last"] for j in await db.rows("SELECT * FROM jobs")}
             asked = {n for n in ("cleaning", "backup", "orbits") if await db.redis.delete(f"run:{n}")}
             if "cleaning" in asked or due(last.get("cleaning"), 2, 30):

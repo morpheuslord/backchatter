@@ -2,7 +2,7 @@
 // node run.cjs  (env: ORIGIN, SETUP_CODE, BC_CA, PYTHON, SHOTS, SPKI)
 const {chromium} = require('playwright'), {execFileSync, spawn} = require('child_process'), fs = require('fs'), path = require('path');
 const {ORIGIN, LAN, SETUP_CODE, PYTHON, SHOTS, SPKI} = process.env;
-const SCREENS = ['overview', 'live', 'findings', 'collections', 'analysis', 'history', 'traffic', 'apps', 'timeline', 'wifi', 'towers', 'satellites', 'radio', 'nfc', 'cleaning', 'devices', 'access'];
+const SCREENS = ['overview', 'live', 'findings', 'collections', 'analysis', 'history', 'traffic', 'apps', 'timeline', 'wifi', 'bluetooth', 'towers', 'satellites', 'radio', 'nfc', 'cleaning', 'devices', 'access'];
 const phone = (...a) => execFileSync(PYTHON, [path.join(__dirname, 'phone_cli.py'), ...a], {encoding: 'utf8', maxBuffer: 1e8}).trim();
 const bad = [], done = [];
 const ok = (what, cond, more = '') => { (cond ? done : bad).push(what); console.log(cond ? '  ok  ' : ' FAIL ', what, cond ? '' : more); };

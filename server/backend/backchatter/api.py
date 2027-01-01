@@ -16,7 +16,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import ai_api, auth, cleaning, config, crypto, db, export, keylog, packet_store, packets, radio, sites, sky, street
+from . import (
+    ai_api, auth, ble, cleaning, config, crypto, db, export, keylog, packet_store, packets, radio, sites, sky, street, taps,
+)
 from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
 
@@ -41,6 +43,8 @@ app.include_router(sites.router, dependencies=[Depends(signed_in)])
 app.include_router(street.router, dependencies=[Depends(signed_in)])
 app.include_router(packets.router, dependencies=[Depends(signed_in)])
 app.include_router(keylog.router, dependencies=[Depends(signed_in)])
+app.include_router(ble.router, dependencies=[Depends(signed_in)])
+app.include_router(taps.router, dependencies=[Depends(signed_in)])
 In = Depends(signed_in)
 KIND_OF = {k: name for name, (kinds, _) in cleaning.KEEP_GROUPS.items() for k in kinds}
 
@@ -655,6 +659,7 @@ async def remove_device(ident: str, records: bool = False, b=Depends(proved)):
     n = await db.run("DELETE FROM records WHERE device=%s AND NOT evidence", ident) if records else 0
     if records:
         await packet_store.forget_device(ident)
+    n += await db.run("DELETE FROM ble_rows WHERE device=%s", ident) if records else 0
     await db.audit(b["name"], "Removed a device", device=ident, deleted=n)
     return {"deleted": n}
 
@@ -677,7 +682,7 @@ async def cleaning_state(b=In):
         "rules": [{"id": k, "name": n, "on": rules[k], "fixed": not can} for k, (n, can) in cleaning.RULES.items()],
         "keep": [{"name": n, "days": keep[n], "default": d, "records": sum(counts[k]["n"] for k in ks if k in counts),
                   "oldest": min((counts[k]["oldest"] for k in ks if k in counts), default=None)}
-                 for n, (ks, d) in cleaning.KEEP_GROUPS.items()],
+                 for n, (ks, d) in cleaning.KEEP_GROUPS.items()] + [await ble.kept()],
         "runs": await db.rows("SELECT * FROM cleanings ORDER BY id DESC LIMIT 30"),
         "files_through_tunnel": await db.setting("files_through_tunnel", False),
         "jobs": await db.rows("SELECT * FROM jobs")}

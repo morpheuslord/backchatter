@@ -25,9 +25,9 @@ def us() -> int:
     return time.time_ns() // 1000
 
 
-def contents(run: str, seq: int, packets: list, flows=(), lost=0) -> bytes:
+def contents(run: str, seq: int, packets: list, flows=(), lost=0, **more) -> bytes:
     """`packets` holds (flow, time, bytes) or (flow, time, bytes, real length)."""
-    line = json.dumps({"run": run, "seq": seq, "lost": lost, "flows": list(flows)}, separators=(",", ":")).encode()
+    line = json.dumps({"run": run, "seq": seq, "lost": lost, "flows": list(flows), **more}, separators=(",", ":")).encode()
     return line + b"\n" + b"".join(struct.pack("<IQII", p[0], p[1], p[3] if len(p) > 3 else len(p[2]), len(p[2])) + p[2] for p in packets)
 
 

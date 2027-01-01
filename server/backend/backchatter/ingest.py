@@ -34,6 +34,7 @@ MAX_BATCH = 8 * 1024 * 1024
 MAX_LINES = 5000
 PART = 8 * 1024 * 1024
 MAX_PARTS = 512  # 4 GB
+TAKES = ["scan", "ble", "packets", "wifi.link"]  # what a phone may send here that older servers refuse
 
 
 @app.get("/ingest/v1/health")
@@ -210,9 +211,11 @@ async def take(d: dict, ident: str, when: str, body: bytes, route: str, live: bo
 async def show(device: str, x: dict) -> None:
     """What a running scan hears right now. Shown on open pages and forgotten after 30 seconds, never stored."""
     tool, at, body, place = x.get("tool"), x.get("at"), x.get("body"), x.get("place")
-    if not isinstance(tool, str) or not re.fullmatch(r"[a-z]{2,12}", tool) or tool in ("ble", "bluetooth") or not isinstance(body, dict):
+    if not isinstance(tool, str) or not re.fullmatch(r"[a-z]{2,12}", tool) or tool == "bluetooth" or not isinstance(body, dict):
         return
-    if isinstance(at, bool) or not isinstance(at, int | float) or abs(time.time() * 1000 - at) > 60_000 or len(json.dumps(x)) > 65_536:
+    if isinstance(at, bool) or not isinstance(at, int | float) or abs(time.time() * 1000 - at) > 60_000:
+        return
+    if len(json.dumps(x)) > (262_144 if tool == "ble" else 65_536):  # a busy street has hundreds of devices, each with its bytes
         return
     try:
         at_place = {"lat": float(place["lat"]), "lon": float(place["lon"]), "rounded_m": place.get("rounded_m")} if isinstance(place, dict) else None
@@ -512,10 +515,10 @@ async def approvals(request: Request):
 
 @app.get("/ingest/v1/server")
 async def server(request: Request):
-    """Where a paired phone finds this server at home."""
+    """Where a paired phone finds this server at home, and what it accepts."""
     d, ident, when = await signed(request, "server", b"")
     fresh(when)
-    return reply(d, "server", ident, when, {"lan": await db.setting("lan_address")})
+    return reply(d, "server", ident, when, {"lan": await db.setting("lan_address"), "takes": TAKES})
 
 
 @app.post("/ingest/v1/approvals/{ident2}")

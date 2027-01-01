@@ -107,7 +107,7 @@ async def build(run: uuid.UUID, src: dict, key=None) -> tuple[int, int]:
     async with db.pool.connection() as c:
         await c.execute("DELETE FROM ai_pack WHERE run=%s", (run,))
         for n, r in enumerate(found, 1):
-            line = {k: v for k, v in r["body"].items() if k not in ("ndef", "raw")} | {"host": r["host"], "app": r["app"]}
+            line = {k: v for k, v in r["body"].items() if k not in ("ndef", "raw", "steps")} | {"host": r["host"], "app": r["app"]}
             if r["sealed"]:
                 x = await open_contents(r, key)
                 line["contents"] = json.dumps(x, ensure_ascii=False)[:CONTENTS] if x else "locked, not in this pack"

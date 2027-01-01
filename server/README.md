@@ -47,6 +47,10 @@ Port 3333 is for cloudflared and the phone. A browser that opens it at the bare 
 
 Point only Cloudflare's tunnel at the server from outside. Don't forward ports 3333 and 3443 from your router to the internet. `BIND=192.168.1.5` opens them on one address of the machine only.
 
+## Bluetooth
+
+What the phone hears over Bluetooth is mostly other people's phones, watches and earbuds. The server deletes each record 1 day after it was heard. No setting makes that longer, and these records are in no backup, search, export, collection or AI analysis.
+
 ## Extras
 
 Set them in `COMPOSE_PROFILES`, separated by commas, then run `docker compose up -d`.

@@ -4,6 +4,7 @@
 """
 
 import asyncio
+import base64
 import json
 import os
 import random
@@ -55,6 +56,44 @@ def flow(t, pkg, version="2.1.0", screen=True):
                         **({"browser": True} if "chrome" in pkg else {})}, t)
 
 
+def b64(h: str) -> str:
+    return base64.b64encode(bytes.fromhex(h)).decode()
+
+
+def ble(step: int = 0) -> list[dict]:
+    """Made-up Bluetooth devices. The tracker's broadcast changes with `step`, the others stay the same."""
+    away, key = step >= 2, "".join(f"{(step // 2 * 37 + i * 11) % 256:02x}" for i in range(22))
+    return [
+        {"address": "D4:3A:2C:10:9F:01", "name": "Keys", "tx": 4, "company": "Apple", "type": "Find My tag", "own": True, "tag": "AirTag", "raw": b64("1eff4c001219" + ("50" if away else "10") + key + "0100"),
+         "fields": {"Status": "Away from its owner" if away else "With its owner", "Battery": "Medium" if step > 3 else "Full"}, "unknown": ["Rotating key"]},
+        {"address": "7C:96:D2:33:41:02", "company": "Tile", "type": "Tracker", "tag": "Tile", "raw": b64("0201060303edfe0d16edfe0200a1b2c3d4e5f60708"), "fields": {"Service": "FEED"}, "unknown": ["Tile id"]},
+        {"address": "5A:11:BC:7E:20:03", "name": "Ana’s buds", "tx": 7, "company": "Sony", "type": "Earbuds", "own": True, "raw": b64("02011a07ff2d0104000112"), "fields": {"Battery left": "80%", "Battery right": "75%"}},
+        {"address": "62:0F:9A:55:C1:04", "company": "Samsung", "type": "Phone", "raw": b64("02011a0bff7500420981022f6f6e")},
+        {"address": "4E:81:77:0B:D9:05", "company": "Apple", "type": "Phone", "raw": b64("02011a0aff4c0010053b1c5f9e11"), "fields": {"Screen": "On"}, "unknown": ["Nearby data"]},
+        {"address": "C8:2E:47:19:6D:06", "name": "Polar H10", "type": "Heart rate sensor", "raw": b64("0201060303 0d18 0a09506f6c617220483130".replace(" ", "")), "fields": {"Service": "Heart rate"}},
+        {"address": "AC:23:3F:A0:14:07", "company": "Apple", "type": "Beacon", "raw": b64("0201061aff4c000215f7826da64fa24e988024bc5b71e0893e00010007c5"),
+         "fields": {"iBeacon": "F7826DA6-4FA2-4E98-8024-BC5B71E0893E", "Major": 1, "Minor": 7}}]
+
+
+def nearby(t: int) -> list[dict]:
+    """Two hours of a walk with them, and one tag read twice."""
+    out = []
+    for i in range(0, 120, 2):
+        for n, d in enumerate(ble(i // 24)):
+            if n in (3, 4) and not 30 < i < 50 + n * 10:  # two phones that pass by
+                continue
+            place = {"lat": 12.9352 + (0 if n in (0, 2) else i) * 1e-5 + n * 2e-5, "lon": 77.6245 + i * (1e-5 if n % 2 else 2e-5)}
+            out.append(rec("ble.seen", {**d, "dbm": -48 - n * 5 - abs(i - 60) // 4 - i % 5}, t - (120 - i) * MIN, place=place))
+    for at, count, link in ((t - 26 * HOUR, 11, b"example.org/door"), (t - 20 * MIN, 12, b"example.org/gate")):
+        ndef, pages = f"d101{len(link) + 1:02x}5504{link.hex()}", "0477b2c3d4e5f680440b480000e1103e00"
+        out.append(rec("nfc.read", {"type": "NTAG215", "chip": "NTAG215", "uid": "04:77:b2:c3:d4:e5:f6", "tag": "0477b2c3d4e5f6", "ndef": b64(ndef), "locked": False,
+                                    "fields": {"Read counter": count, "Maker": "NXP", "Memory": "504 bytes"}, "unknown": ["Pages 130 to 134, behind a password"],
+                                    "steps": [{"name": "Ask for the version", "sent": b64("60"), "got": b64("0004040201001103"), "ok": True, "ms": 3}, {"name": "Read pages 0 to 3", "sent": b64("3000"), "got": b64(pages), "ok": True, "ms": 4},
+                                              {"name": "Read pages 4 to 7", "sent": b64("3004"), "got": b64(f"03{len(ndef) // 2:02x}{ndef}fe"), "ok": True, "ms": 4}, {"name": "Read the counter", "sent": b64("3902"), "got": b64(f"{count:02x}0000"), "ok": True, "ms": 3},
+                                              {"name": "Read pages 130 to 133", "sent": b64("3082"), "got": None, "ok": False, "ms": 9}]}, at))
+    return [*out, rec("nfc.read", {"type": "Bank card"}, t - 3 * HOUR)]
+
+
 def records(p: Phone) -> list[dict]:
     t, out = now(), []
     for pkg, name, cat, trackers in APPS:
@@ -104,6 +143,7 @@ def records(p: Phone) -> list[dict]:
             rec("event", {"title": "Interception started", "detail": "Corner Shop", "app": "com.shop.app"}, t - 52 * MIN),
             rec("tool.run", {"tool": "posture", "title": "Posture check", "detail": "2 of 14 need attention", "new": 1, "gone": 0}, t - 3 * HOUR),
             rec("board.job", {"name": "Wi-Fi survey", "title": "Survey finished", "detail": "13 channels"}, t - 6 * HOUR)]
+    out += nearby(t)
     zig = [bytes.fromhex("6188") + bytes([i]) + bytes.fromhex("621affff000048020000") + bytes([0x1E, i]) + bytes(8) for i in range(30)]
     for name, form, blob, more in (("Wi-Fi, channel 6", "pcap", pcap(105, [BEACON] * 40), {"channel": 6, "source": "ESP32-P4 board", "frames": 40, "ms": 40_000}),
                                    ("Zigbee, channel 15", "pcap", pcap(195, zig), {"channel": 15, "source": "ESP32-P4 board", "frames": 30, "ms": 30_000}),
@@ -119,7 +159,7 @@ async def live(p: Phone, seconds: int, scan: bool = False):
     url = str(p.http.base_url).replace("http", "ws", 1).rstrip("/") + "/ingest/v1/live"
     ctx = ssl.create_default_context(cafile=os.environ.get("BC_CA"))
     ident, when = str(uuid.uuid4()), now()
-    async with websockets.connect(url, ssl=ctx, additional_headers=p.headers("live", ident, when)) as ws:
+    async with websockets.connect(url, ssl=ctx if url.startswith("wss") else None, additional_headers=p.headers("live", ident, when)) as ws:
         for i in range(seconds * 2):
             ident, when, body = p.batch(scans(i) if scan else [flow(now(), R.choice(APPS)[0]) for _ in range(R.randrange(1, 4))], purpose="live")
             head = json.dumps({"id": ident, "time": when, "sig": p.sign("live", ident, when, body)}).encode()
@@ -134,7 +174,8 @@ def scans(i: int) -> list[dict]:
     sats = [{"system": s, "svid": n, "cn0": 20 + (n * 7 + i) % 25, "az": (n * 47 + i) % 360, "el": 10 + n * 11 % 75, "used": n % 3 != 0} for s in ("GPS", "Galileo") for n in range(1, 9)]
     nets = [{"ssid": f"Live {n}", "bssid": f"02:aa:00:00:00:{n:02x}", "channel": [1, 6, 11, 44][n % 4], "dbm": -45 - n * 2 + i % 3, "security": "WPA2"} for n in range(12)]
     cells = [{"radio": "LTE", "mcc": 404, "mnc": 45, "tac": 1201, "cid": 999_000 + n, "dbm": -90 - n * 5, "operator": "Sample Mobile"} for n in range(3)]
-    return [{"kind": "scan", "tool": t, "at": now(), "place": place, "body": b} for t, b in (("sat", {"sats": sats}), ("wifi", {"networks": nets}), ("cell", {"cells": cells}))]
+    near = [{**d, "dbm": -50 - n * 6 + i % 4} for n, d in enumerate(ble(5 + i // 4))] + [{"address": "0A:BB:00:00:00:99", "name": "Live speaker", "dbm": -66, "type": "Speaker"}]
+    return [{"kind": "scan", "tool": t, "at": now(), "place": place, "body": b} for t, b in (("sat", {"sats": sats}), ("wifi", {"networks": nets}), ("cell", {"cells": cells}), ("ble", {"devices": near}))]
 
 
 def connection(n: int):
