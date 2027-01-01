@@ -440,6 +440,18 @@ def main() -> int:
     w = words()
     check("The first screen shows", "See which apps use the internet" in w, w)
     check("Nothing watches before the owner turns it on", not watching())
+    # The lock has to cover the setup page too. Afterwards the PIN is gone again and setup goes on.
+    sh(f"locksettings set-pin {PIN}")
+    asks = lambda w: "locked" in w or "PIN" in w or "Open Backchatter" in w
+    sh("input keyevent 26; sleep 2; input keyevent 26; wm dismiss-keyguard; sleep 1; " + f"input text {PIN}; input keyevent 66")
+    time.sleep(4)
+    w = words()
+    check("It locks with the screen during setup", asks(w), w)
+    sh(f"input text {PIN}; input keyevent 66")
+    time.sleep(4)
+    w = words()
+    check("The PIN brings setup back", "See which apps use the internet" in w and not asks(w), w)
+    sh(f"locksettings clear --old {PIN}")
     # Usage access and background use are granted above, so this is the step that is open.
     press("Turn on", lambda: watching() or any(w == "OK" for w, _, _ in screen()))
     if not watching():
