@@ -10,6 +10,7 @@ import 'captures.dart';
 import 'certs.dart';
 import 'figures.dart';
 import 'home.dart';
+import 'lab.dart';
 import 'main.dart';
 import 'phone.dart';
 import 'steps.dart';
@@ -194,7 +195,7 @@ class DecryptPage extends StatefulWidget {
 
 class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
   String? file;
-  bool busy = false, pulling = false, pull = false;
+  bool busy = false, pulling = false, pull = false, decrypted = false;
   Timer? soon;
   Rec? can;
   List<Rec> seen = const [];
@@ -206,7 +207,19 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.glance(); }
 
-  Future<void> check() async { final p = Phone.it.prefs['target']; if (mounted) setState(() => can = null); final v = p == null ? null : await Phone.row('readable', p); if (mounted) setState(() => can = v); }
+  Future<void> check() async {
+    final p = Phone.it.prefs['target'];
+    if (mounted) setState(() => can = null);
+    final v = p == null ? null : await Phone.row('readable', p);
+    final has = p == null ? false : (await Phone.rows('http', {'pkg': p, 'limit': 1})).any((x) => (x['method'] as String).isNotEmpty);
+    if (mounted) setState(() { can = v; decrypted = has; });
+  }
+
+  /// Writes a pcap Wireshark opens, rebuilt from what was decrypted from this app. It is not the original packets.
+  Future<void> exportWireshark(String pkg, String name) => attempt(context, () async {
+    final f = await Phone.ask<String>('rebuilt', {'pkg': pkg, 'name': name});
+    if (mounted) context.say('Saved to Downloads as $f');
+  });
   Future<void> pick() async { if (await pickTarget(context)) check(); }
   /// Fast updates are batched, so a burst becomes one read.
   void later() => soon ??= Timer(const Duration(milliseconds: 400), () { soon = null; news(); });
@@ -217,7 +230,7 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
     try {
       final r = Phone.it.reading;
       final l = r == null ? const <Rec>[] : [for (final x in await Phone.rows('http', {'pkg': r.pkg, 'limit': 500})) if ((x['at'] as int) > r.until - 15 * 60000) x];
-      if (mounted) setState(() => seen = l);
+      if (mounted) setState(() { seen = l; if (l.any((x) => (x['method'] as String).isNotEmpty)) decrypted = true; });
     } finally { pulling = false; if (pull) { pull = false; later(); } }
   }
 
@@ -328,6 +341,12 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
           ]),
         ),
         if (!shut && target != null) StepLog('decrypt', target, label: name, title: r != null ? 'What is happening' : 'What happened last time'),
+        if (!shut && target != null && decrypted) ...[
+          const Head('Open in Wireshark'),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('This rebuilds what was decrypted from $name as plain HTTP in a pcap file, so Wireshark opens it with no keys. The real packets can’t be saved with their keys. The addresses, ports and packets are made up; the host, headers and contents are the real ones that were read.', style: sans(13.5, c: t.dim))),
+          const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Note('The file holds the decrypted contents in the clear, including passwords and session tokens. Keep it to yourself.', state: 'leak', icon: LucideIcons.triangleAlert)),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Align(alignment: Alignment.centerLeft, child: Btn('Export for Wireshark (rebuilt)', () => exportWireshark(target, name), icon: LucideIcons.fileDown, kind: Kind.outline))),
+        ],
         if (installed) const Padding(padding: EdgeInsets.only(left: 40), child: Note('Remove the certificate in Android’s settings when you finish.')),
         const Head('Certificates you added'), AddedCertificates(key: ValueKey('$installed$file')),
         if (p.ca['made'] == true) Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Align(alignment: Alignment.centerLeft, child: Btn('Delete the certificate’s key', () async {
