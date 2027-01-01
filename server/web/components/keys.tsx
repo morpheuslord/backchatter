@@ -10,6 +10,7 @@ const STATE: Record<string, [string, string, string]> = {
   open: ['Decrypted', 'c-read', ''], missing: ['Keys missing', '', 'Import a key log that was written while this connection opened.'],
   nostart: ['Start missing', '', 'The first packets aren’t stored, so no key can be matched to it.'], misfit: ['Keys don’t fit', 'c-stop', ''],
   gap: ['Packets lost in the middle', 'c-wait', ''], quic: ['QUIC', '', 'Decrypting QUIC is not supported. The pcap can still be opened in Wireshark.'],
+  heavy: ['Too much work', 'c-wait', 'Opening it takes more work than any normal connection.'],
   other: ['Not TLS', '', 'It isn’t encrypted with TLS.'], new: ['Not checked yet', '', 'Its first packets are still arriving.'],
 };
 const dot = (t: string) => t && t.replace(/([^.])$/, '$1.');

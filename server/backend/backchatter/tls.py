@@ -2,10 +2,14 @@
 
 Each side of a connection is put together from its packets, then read record by record. Where packets are missing, the next
 record is found again and its number tried out, which works because every record proves itself.
+
+A hostile site chooses what is read here, so whatever it could make expensive has a limit, and what was read until then is
+kept. `opener` runs this in a process of its own, for what these limits miss.
 """
 
 import bisect
 import hmac
+import re
 import struct
 from dataclasses import dataclass, field
 
@@ -14,6 +18,26 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
+
+HEAD = struct.Struct("<IQII")  # connection, microseconds since 1970, real length, length kept
+HELLO = 1024 * 1024  # both hellos fit in far less
+RECORDS = 500_000  # of one connection
+RENEWED = 1000  # times one side may change its key. A large download does it a few times
+PASSED = 2000  # records one side may send before the one its key opens: early data, or a handshake without keys
+TRIED = 256 * 1024 * 1024  # bytes put through a cipher to find the way again after gaps, in one connection
+TRY = 1024  # what a try costs besides its bytes
+ENOUGH = "Too much work to open this connection. What was read before that is shown."
+
+
+def unpack(plain: bytes):
+    """Time, real length and bytes of each packet in stored chunks."""
+    at = 0
+    while at < len(plain):
+        _, us, real, kept = HEAD.unpack_from(plain, at)
+        at += HEAD.size
+        yield us, real, plain[at:at + kept]
+        at += kept
+
 
 # Streams ---------------------------------------------------------------------------------
 
@@ -155,6 +179,7 @@ def talk(packets) -> Talk | None:
 
 # Hellos ------------------------------------------------------------------------------------
 
+UNSEEN = re.compile(r"[^!-~]")  # no name has these, and the database takes no zero byte
 RETRY = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
 
 
@@ -203,7 +228,7 @@ def hello(kind: int, b: bytes) -> Hello:
         x, n = struct.unpack_from(">HH", b, at)
         v = b[at + 4:at + 4 + n]
         if x == 0 and kind == 1 and n > 5:
-            h.name = v[5:5 + int.from_bytes(v[3:5], "big")].decode("ascii", "replace").lower()[:253]
+            h.name = UNSEEN.sub("?", v[5:5 + min(253, int.from_bytes(v[3:5], "big"))].decode("latin1")).lower()
         elif x == 42:
             h.early = True
         elif x == 43 and kind == 2:
@@ -217,7 +242,7 @@ def hello(kind: int, b: bytes) -> Hello:
 def first_hello(data, kind: int) -> Hello | None:
     """The hello at the start of a stream. None when there is more to come, ValueError when it is something else."""
     buffer = bytearray()
-    for _, t, _, body in records(data):
+    for _, t, _, body in records(data[:HELLO]):
         if t != 22:
             if t == 20:  # may stand between a request to try again and the hello that follows
                 continue
@@ -360,7 +385,7 @@ class Key12:
         return (kind, plain) if hmac.compare_digest(right, tag) else None
 
 
-@dataclass
+@dataclass(slots=True)
 class Part:
     """Opened bytes of one record. `lost` tells what is missing in front of it: a number of bytes, or -1 for a record that didn't open."""
 
@@ -379,10 +404,35 @@ class Opened:
     down: list[Part] = field(default_factory=list)
 
 
+class TooMuch(Exception):
+    """This connection takes more work than any honest one."""
+
+
+class Budget:
+    """The work one connection may cause, both directions together."""
+
+    def __init__(self):
+        self.records, self.tried = RECORDS, TRIED
+
+    def record(self) -> None:
+        self.records -= 1
+        if self.records < 0:
+            raise TooMuch
+
+    def attempt(self, size: int) -> None:
+        self.tried -= size + TRY
+        if self.tried < 0:
+            raise TooMuch
+
+
+RESUME = re.compile(rb"[\x15-\x17]\x03\x03")
+
+
 class Reader:
     """Opens one direction. `later` is the key that follows the handshake in TLS 1.3."""
 
-    def __init__(self, version: int, key, later=None, early: bool = False, logged=None):
+    def __init__(self, budget: Budget, version: int, key, later=None, early: bool = False, logged=None):
+        self.budget = budget
         self.v13, self.key, self.later, self.early = version == 0x0304, key, later, early
         self.logged = logged or (lambda n: None)
         self.on = self.v13  # TLS 1.2 starts to encrypt after a change cipher spec
@@ -405,6 +455,7 @@ class Reader:
                 self.hole = p.start - done
             try:
                 for where, kind, head, body in records(p.data, at):
+                    self.budget.record()
                     self.take(kind, head, body, p.when(where))
                     done = p.start + where + 5 + len(body)
                     if self.stop:
@@ -421,15 +472,16 @@ class Reader:
         if not self.key:
             return None
         tries = min(gap // 22 + 2, 5000)
-        for at in range(min(len(p.data) - 5, 20_000)):
-            if p.data[at] not in (21, 22, 23) or p.data[at + 1:at + 3] != b"\3\3":
-                continue
+        for found in RESUME.finditer(p.data, 0, 20_000):
+            at = found.start()
+            self.budget.attempt(0)
             try:
                 _, _, head, body = next(records(p.data, at))
             except (ValueError, StopIteration):
                 continue
             for key, first in ((self.key, self.seq), (self.later, 0)):
                 for seq in range(first, first + tries) if key else ():
+                    self.budget.attempt(len(body))
                     if key.open(seq, head, body):
                         if key is self.later:
                             self.later = None
@@ -448,6 +500,8 @@ class Reader:
         if not got:
             if self.early and not self.count:
                 self.skipped += 1
+                if self.skipped > PASSED:
+                    self.stop = self.fault = "The secret is wrong, or the first record was changed"
                 return
             self.seq += 1
             self.bad += 1
@@ -470,6 +524,8 @@ class Reader:
                     self.key = None  # only the handshake keys are in the log
                 elif k == 24:
                     self.generation += 1
+                    if self.generation > RENEWED:
+                        raise TooMuch
                     self.key, self.seq = self.logged(self.generation) or self.key.next(), 0
         elif kind == 20 and not self.v13:
             self.stop = self.fault = "The two ends agreed on new keys in the middle, which is not supported"
@@ -502,10 +558,10 @@ def decrypt(packets, secrets: dict[str, bytes]) -> Opened:
             s = secrets.get(label)
             return Key13(s, server.suite) if s and len(s) == SUITES13[server.suite][3].digest_size else None
 
-        readers = []
+        readers, budget = [], Budget()
         for side, early in (("CLIENT", client.early), ("SERVER", False)):
             a, b = key(f"{side}_HANDSHAKE_TRAFFIC_SECRET"), key(f"{side}_TRAFFIC_SECRET_0")
-            readers.append(Reader(0x0304, a, b, early, lambda n, side=side: key(f"{side}_TRAFFIC_SECRET_{n}")))
+            readers.append(Reader(budget, 0x0304, a, b, early, lambda n, side=side: key(f"{side}_TRAFFIC_SECRET_{n}")))
         have = [bool(key(f"{side}_TRAFFIC_SECRET_0")) for side in ("CLIENT", "SERVER")]
         if not any(have):
             wrong = any(secrets.get(f"{s}_TRAFFIC_SECRET_0") for s in ("CLIENT", "SERVER"))
@@ -519,16 +575,23 @@ def decrypt(packets, secrets: dict[str, bytes]) -> Opened:
             return Opened("missing", "The key log has TLS 1.3 keys, but this is TLS 1.2", o.version, o.cipher)
         if server.squeezed or not (server.suite in GCM or server.suite in CHACHA or server.suite in CBC):
             return Opened("misfit", "TLS compression is not supported" if server.squeezed else f"Cipher {o.cipher} is not supported", o.version, o.cipher)
-        readers = [Reader(0x0303, Key12(master, server.suite, client.random, server.random, side, server.etm and client.etm)) for side in (True, False)]
+        budget = Budget()
+        readers = [Reader(budget, 0x0303, Key12(master, server.suite, client.random, server.random, side, server.etm and client.etm)) for side in (True, False)]
     else:
         return Opened("misfit", "Only TLS 1.2 and 1.3 can be decrypted", o.version, o.cipher)
-    readers[0].run(up)
-    readers[1].run(down)
+    heavy = False
+    for r, pieces in zip(readers, (up, down), strict=True):
+        try:
+            r.run(pieces)
+        except TooMuch:
+            heavy = True
     o.up, o.down = readers[0].out, readers[1].out
     used = [r for r, x in zip(readers, have, strict=True) if x]
     lost = sum(r.lost for r in readers) + t.up.tail(up) + t.down.tail(down)
     fault = next((r.fault for r in used if r.fault), "")
-    if fault:
+    if heavy:
+        o.state, o.why = "heavy", ENOUGH
+    elif fault:
         o.state, o.why = "misfit", fault
     elif lost:
         o.state, o.why = "gap", f"{lost:,} bytes are missing. What could be read around them is shown."

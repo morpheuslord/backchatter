@@ -24,10 +24,10 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from . import config, crypto, db, records
+from . import config, crypto, db, records, tls
 
 FOLDER = config.DATA / "packets"
-HEAD = struct.Struct("<IQII")  # connection, microseconds since 1970, real length, length kept
+HEAD, packets = tls.HEAD, tls.unpack  # how packets lie in a chunk
 MAX_BODY, MAX_PLAIN = 4 * 1024 * 1024, 8 * 1024 * 1024
 FILE, HOUR = 64 * 1024 * 1024, 3_600_000_000
 DEFAULT = {"days": 7, "bytes": 20_000_000_000}
@@ -337,16 +337,6 @@ async def read(chunks: list[dict]) -> list[bytes]:
             again = await db.row(PLACE + "WHERE c.run=%s AND c.flow=%s AND c.seq=%s", c["run"], c["flow"], c["seq"])
             out[i] = (await asyncio.to_thread(_read, [again]))[0] if again else None
     return [x or b"" for x in out]
-
-
-def packets(plain: bytes):
-    """Time, real length and bytes of each packet in a chunk."""
-    at = 0
-    while at < len(plain):
-        _, us, real, kept = HEAD.unpack_from(plain, at)
-        at += HEAD.size
-        yield us, real, plain[at:at + kept]
-        at += kept
 
 
 # Deleting ----------------------------------------------------------------------------------

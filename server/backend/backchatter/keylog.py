@@ -6,22 +6,24 @@ search, the AI, the audit log or a backup.
 """
 
 import asyncio
+import logging
 import time
 import uuid
+from hashlib import sha256
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
-from . import db, packet_store, plain, tls
+from . import db, opener, packet_store, tls
 from .packet_store import PLACE
 from .packets import flows_of, viewer
 
 router = APIRouter(prefix="/api/packets")
+log = logging.getLogger("keylog")
 MOST = 5 * 1024 * 1024
 READ = 32 * 1024 * 1024  # of one connection
-busy = asyncio.Semaphore(2)  # opening a large connection takes memory
 
 
-async def load(run: int, n: int, most: int = READ, chunks: int = 1_000_000) -> tuple[list[tuple], bool]:
+async def load(run: int, n: int, most: int = READ, chunks: int = 1_000_000) -> tuple[bytes, bool]:
     """A connection's packets from its start, up to a limit. True when that was all."""
     places, size = [], 0
     for c in await db.rows("SELECT seq,size FROM packet_chunks WHERE run=%s AND flow=%s ORDER BY seq LIMIT %s", run, n, chunks + 1):
@@ -32,13 +34,13 @@ async def load(run: int, n: int, most: int = READ, chunks: int = 1_000_000) -> t
     return await fetch(run, n, places), True
 
 
-async def fetch(run: int, n: int, places: list[int]) -> list[tuple]:
+async def fetch(run: int, n: int, places: list[int]) -> bytes:
     rows = await db.rows(PLACE + "WHERE c.run=%s AND c.flow=%s AND c.seq=ANY(%s) ORDER BY c.seq", run, n, places)
-    out = []
+    out = bytearray()
     for i in range(0, len(rows), 16):
         for data in await packet_store.read(rows[i:i + 16]):
-            out += packet_store.packets(data)
-    return out
+            out += data
+    return bytes(out)
 
 
 # Which connections could be opened -----------------------------------------------------------
@@ -47,10 +49,13 @@ async def fetch(run: int, n: int, places: list[int]) -> list[tuple]:
 async def look(run: int, n: int, final: bool) -> None:
     """Read a connection's first packets and note its client random, or why there is none."""
     try:
-        packets, _ = await load(run, n, 4 * 1024 * 1024, 8)
-        state, why, random, name, more = await asyncio.to_thread(tls.look, packets)
+        data, _ = await load(run, n, 4 * 1024 * 1024, 8)
+        state, why, random, name, more = await asyncio.to_thread(tls.look, tls.unpack(data))
     except packet_store.Damaged as e:
         state, why, random, name, more = "misfit", str(e), None, None, False
+    except Exception as e:  # one odd connection must not hold up those behind it
+        log.warning("The first packets of a connection could not be read: %s", type(e).__name__)
+        state, why, random, name, more = "other", "Its first packets could not be read", None, None, False
     if more and not final:
         return
     async with db.pool.connection() as c:
@@ -67,36 +72,63 @@ async def look_at_new(until: float) -> None:
         found = await db.rows("SELECT run,n,coalesce(last_us,0) < extract(epoch FROM now()-interval '2 minutes')*1000000 AS final FROM packet_flows "
                               "WHERE NOT looked AND packets>0 AND (run,n)>(%s,%s) ORDER BY run,n LIMIT 200", *last)
         for f in found:
+            if time.monotonic() > until:
+                return
             await look(f["run"], f["n"], f["final"])
         if len(found) < 200:
             return
         last = found[-1]["run"], found[-1]["n"]
 
 
-async def open_one(run: int, n: int) -> tuple[tls.Opened | None, bool]:
-    """Decrypt a connection if its keys are here, and note how it went."""
-    t = await db.row("SELECT t.random,f.packets FROM packet_tls t JOIN packet_flows f ON f.run=t.run AND f.n=t.n WHERE t.run=%s AND t.n=%s", run, n)
-    random = bytes(t["random"]) if t and t["random"] else None
+async def open_one(run: int, n: int, view: dict | None = None) -> dict:
+    """Decrypt a connection if its keys are here, and note how it went. With `view`, also what a page shows of it."""
+    t = await db.row("SELECT t.state,t.why,t.random,f.packets FROM packet_tls t JOIN packet_flows f ON f.run=t.run AND f.n=t.n WHERE t.run=%s AND t.n=%s", run, n)
+    o = {"state": "new", "why": "", "keys": False, "version": "", "cipher": "", "protocol": "bytes", "note": "", "whole": True, "requests": [], "turns": [], "more": False}
+    if not t:
+        return o
+    random = bytes(t["random"]) if t["random"] else None
     secrets = (await packet_store.keys_of([random])).get(random) if random else None
-    if not secrets:
-        return None, True
-    async with busy:
+    o |= {"state": t["state"], "why": t["why"], "keys": bool(secrets)}
+    if not secrets and (not view or t["state"] != "other"):
+        return o
+    # The same packets and the same secrets say the same, so a page that asks again gets the same answer.
+    left = await db.row("SELECT count(*) AS n, max(seq) AS last, sum(size)::bigint AS size FROM packet_chunks WHERE run=%s AND flow=%s", run, n)
+    ident = (run, n, left["n"], left["last"], left["size"], sha256(repr(sorted((secrets or {}).items())).encode()).digest(), *(view or {}).values())
+    if view and (got := opener.known(ident)):
+        return got
+    async with opener.places:
         try:
-            packets, whole = await load(run, n)
-            o = await asyncio.to_thread(tls.decrypt, packets, secrets)
+            data, o["whole"] = await load(run, n)
         except packet_store.Damaged as e:
-            o, whole = tls.Opened("misfit", str(e)), True
-    await db.run("UPDATE packet_tls SET state=%s,why=%s,tried=%s WHERE run=%s AND n=%s", o.state, o.why, t["packets"], run, n)
-    return o, whole
+            o |= {"state": "misfit", "why": str(e)}
+        else:
+            o |= await opener.run(data, secrets, view)
+            if view:
+                opener.keep(ident, o)
+    if secrets:
+        await db.run("UPDATE packet_tls SET state=%s,why=%s,tried=%s WHERE run=%s AND n=%s", o["state"], o["why"], t["packets"], run, n)
+    return o
+
+
+async def open_some(found: list[dict], until: float) -> None:
+    """Several connections, as many at once as there are places."""
+    left = iter(found)
+
+    async def take() -> None:
+        for f in left:
+            if time.monotonic() > until:
+                return
+            await open_one(f["run"], f["n"])
+
+    async with asyncio.TaskGroup() as g:
+        for _ in range(opener.PLACES):
+            g.create_task(take())
 
 
 async def open_due(until: float) -> None:
     """Connections whose keys are here and that grew since the last try: when they pause, or at twice the packets."""
-    for f in await db.rows("SELECT t.run,t.n FROM packet_tls t JOIN packet_flows f ON f.run=t.run AND f.n=t.n WHERE t.random IN (SELECT random FROM packet_keys) AND f.packets>t.tried "
-                           "AND (t.tried=0 OR f.packets>2*t.tried OR f.last_us < extract(epoch FROM now()-interval '20 seconds')*1000000) LIMIT 500"):
-        if time.monotonic() > until:
-            return
-        await open_one(f["run"], f["n"])
+    await open_some(await db.rows("SELECT t.run,t.n FROM packet_tls t JOIN packet_flows f ON f.run=t.run AND f.n=t.n WHERE t.random IN (SELECT random FROM packet_keys) AND f.packets>t.tried "
+                           "AND (t.tried=0 OR f.packets>2*t.tried OR f.last_us < extract(epoch FROM now()-interval '20 seconds')*1000000) LIMIT 500"), until)
 
 
 async def work(seconds: float = 20) -> None:
@@ -135,10 +167,7 @@ async def take_keys(request: Request, b=Depends(viewer)):
     randoms = list({r for r, _ in found})
     until = time.monotonic() + 20
     await look_at_new(until)
-    for f in await db.rows("SELECT run,n FROM packet_tls WHERE random=ANY(%s) AND tried=0 ORDER BY run DESC,n DESC", randoms):
-        if time.monotonic() > until:
-            break  # the worker does the rest
-        await open_one(f["run"], f["n"])
+    await open_some(await db.rows("SELECT run,n FROM packet_tls WHERE random=ANY(%s) AND tried=0 ORDER BY run DESC,n DESC", randoms), until)  # the worker does the rest
     await packet_store.mark_keys()
     fits = await db.rows(ROW.replace("SELECT ", "SELECT t.random, t.tried=0 AS later, ", 1) + f"WHERE t.random=ANY(%s) AND {STORED} ORDER BY f.last_us DESC", randoms)
     hit = {bytes(f.pop("random")) for f in fits}
@@ -180,56 +209,33 @@ async def state_of(record: uuid.UUID, b=Depends(viewer)):
                         f["run"], f["n"]) or {"state": "new", "why": "", "keys": False}
 
 
-def parts(side: tls.Side) -> list[tls.Part]:
-    """An unencrypted stream in the shape of an opened one."""
-    out, end = [], 0
-    for p in side.pieces():
-        for i, at in enumerate(p.at):
-            stop = p.at[i + 1] if i + 1 < len(p.at) else len(p.data)
-            out.append(tls.Part(p.us[i], bytes(p.data[at:stop]), 0 if i else max(0, p.start - end)))
-        end = p.start + len(p.data)
-    return out
+async def wanted(request: Request, work):
+    """Wait for work only as long as the page does. Starlette's is_disconnected never says so behind a middleware."""
+    async def left() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
 
-
-def head(x: dict | None) -> dict | None:
-    return x and {"size": len(x["body"]), "type": plain.get(x["headers"], "content-type"), "cut": x["cut"]}
-
-
-def full(x: dict | None) -> dict | None:
-    return x and {"headers": x["headers"][:500], "missing": x["cut"], "body": plain.show(x["body"], plain.get(x["headers"], "content-encoding"))}
+    task, gone = asyncio.ensure_future(work), asyncio.ensure_future(left())
+    try:
+        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            raise HTTPException(499, "The page went away")
+        return task.result()
+    finally:
+        task.cancel()
+        gone.cancel()
 
 
 @router.get("/flows/{record}/plain")
-async def opened(record: uuid.UUID, skip: int = Query(0, ge=0), one: int | None = Query(None, ge=0), b=Depends(viewer)):
+async def opened(request: Request, record: uuid.UUID, skip: int = Query(0, ge=0), one: int | None = Query(None, ge=0), b=Depends(viewer)):
     """What a connection said, 50 requests or turns at a time. `one` gives a request with its headers and contents."""
     f = await chosen(record)
-    o, whole = await open_one(f["run"], f["n"])
-    keys = bool(o)
-    if not o:
-        t = await db.row("SELECT state,why FROM packet_tls WHERE run=%s AND n=%s", f["run"], f["n"]) or {"state": "new", "why": ""}
-        o = tls.Opened(t["state"], t["why"])
-        if o.state == "other":
-            try:
-                packets, whole = await load(f["run"], f["n"])
-            except packet_store.Damaged as e:
-                raise HTTPException(409, f"{e}") from e
-            if t := await asyncio.to_thread(tls.talk, packets):
-                o.up, o.down = parts(t.up), parts(t.down)
-
-    def put() -> dict:
-        r = plain.read(o.up, o.down)
-        if one is not None:
-            if one >= len(r["requests"]):
-                raise HTTPException(404, "This request is not stored any more")
-            x = r["requests"][one]
-            return {k: x[k] for k in ("at", "method", "url", "status")} | {"i": one, "req": full(x["req"]), "res": full(x["res"])}
-        return {"state": o.state, "why": o.why, "keys": keys, "version": o.version, "cipher": o.cipher, "protocol": r["protocol"], "note": r["note"], "whole": whole,
-                "requests": [{k: x[k] for k in ("at", "method", "url", "status")} | {"i": skip + i, "req": head(x["req"]), "res": head(x["res"])}
-                             for i, x in enumerate(r["requests"][skip:skip + 50])],
-                "turns": [{"at": x["at"], "out": x["out"], "lost": x["lost"], **plain.show(bytes(x["data"]))} for x in r["turns"][skip:skip + 50]],
-                "more": max(len(r["requests"]), len(r["turns"])) > skip + 50}
-
-    return await asyncio.to_thread(put)
+    o = await wanted(request, open_one(f["run"], f["n"], {"skip": skip, "one": one}))
+    if one is None:
+        return o
+    if not o.get("found"):
+        raise HTTPException(404, "This request is not stored any more" if "found" in o else o["note"] or o["why"])
+    return o["found"]
 
 
 @router.get("/flows/{record}/keylog")
