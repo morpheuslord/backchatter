@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import 'access.dart';
 import 'apps.dart';
 import 'figures.dart';
 import 'intercept.dart';
@@ -255,7 +256,7 @@ class _NoticesPageState extends State<NoticesPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) load(); }
   Future<void> load() async { final x = await Phone.row('notices'); if (mounted) setState(() => r = x); }
-  void open() => Phone.ask('settings', 'usage');
+  void open() => allowUsage(context);
 
   @override
   Widget build(BuildContext context) {
@@ -266,7 +267,6 @@ class _NoticesPageState extends State<NoticesPage> with WidgetsBindingObserver {
     return Page(title: 'Notifications', refresh: load, children: [
       if (r != null && !on) ...[
         Empty(LucideIcons.bellRing, 'Not counting yet', 'This needs usage access. Android then tells which app notified you, and when. It doesn’t tell what a notification says.', action: 'Open the setting', onAction: open),
-        Note('If Android calls it a restricted setting, open Backchatter’s app info, tap the three dots at the top and choose Allow restricted settings. Then try again.', action: 'App info', onAction: () => Phone.ask('settings', 'app:app.backchatter')),
       ],
       if (on && times.isEmpty) const Empty(LucideIcons.bellRing, 'None noted yet', 'Android lists the notifications that interrupted you here, by app and by hour.'),
       if (times.isNotEmpty) ...[

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'access.dart';
 import 'captures.dart';
 import 'figures.dart';
 import 'home.dart';
@@ -68,7 +69,7 @@ class _AppNetworkState extends State<AppNetwork> {
       if (fixed != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('$fixed, so it can’t be blocked.', style: sans(13.5, c: t.dim)))
       else Chips(modes, rule?['mode'] as String?, (m) => setRule(context, widget.pkg, m)),
       if (rule != null && (rule['until'] as int) > 0) RuleTrial(rule),
-      if (rule?['mode'] == 'back' && !Phone.it.usage) Note('Needs usage access to know when this app is open.', state: 'wait', action: 'Allow', onAction: () => Phone.ask('settings', 'usage')),
+      if (rule?['mode'] == 'back' && !Phone.it.usage) Note('Needs usage access to know when this app is open.', state: 'wait', action: 'Allow', onAction: () => allowUsage(context)),
       const SizedBox(height: 10),
       Line(
         icon: can == 'yes' ? LucideIcons.lockOpen : can == 'no' ? LucideIcons.lock : LucideIcons.shield,
