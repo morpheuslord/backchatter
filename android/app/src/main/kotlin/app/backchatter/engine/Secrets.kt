@@ -5,29 +5,48 @@ object Secrets {
     class Found(val kind: String, val value: String, val where: String)
 
     /** A secret key name, as one word or a phrase of words. camelCase, under_scores and hyphens in a key all read as word breaks. */
-    private val NAME = Regex("(?i)\\b(password|passwd|pwd|pass|passcode|token|access token|refresh token|id token|secret|client secret|api key|apikey|session|sessionid|session id|sid|auth|otp|mpin|tpin|pin|upi pin|cvv|cvc|pan|aadhaar|card number|account number|csrf|xsrf|seed|mnemonic)\\b")
+    private val NAME = Regex("(?i)\\b(password|passwd|pwd|pass|passcode|token|access token|refresh token|id token|secret|client secret|api key|apikey|session|sessionid|jsessionid|session id|sid|auth|otp|mpin|tpin|pin|upi pin|cvv2|cvv|cvc|pan|aadhaar|card number|account number|account no|acc no|security answer|private key|recovery code|backup code|csrf|xsrf|seed|mnemonic)\\b")
     private val CAMEL = Regex("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
     /** Whether a key names a secret, reading camelCase and separators as word breaks. */
     private fun named(key: String) = NAME.containsMatchIn(CAMEL.replace(key, " ").replace('_', ' ').replace('-', ' '))
 
     private val HEADER = Regex("(?im)^((?:proxy-)?authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-access-token)(:[ \\t]*)([^\\r\\n]+)")
+    /** A header-style `Name: value` line in the body whose name reads as a secret, e.g. `accessToken: ...`. */
+    private val NAMED_HEADER = Regex("(?im)^([A-Za-z][A-Za-z0-9_-]{0,64}+)[ \\t]*:[ \\t]*([^\\r\\n]++)")
     /** Every key with its value, the value either a quoted string or a bare number. */
     private val JSON = Regex("(\"(?:[^\"\\\\]++|\\\\.)*+\")\\s*:\\s*(\"(?:[^\"\\\\]++|\\\\.)*+\"|-?\\d[\\d.]*+)")
+    /** JSON inside an escaped JSON string, e.g. `\"otp\":\"123456\"`. Backslashes are bounded so a run of them can't slow the search. */
+    private val NESTED = Regex("\\\\{1,8}\"([\\w.-]{1,64})\\\\{1,8}\"\\s*:\\s*(?:\\\\{1,8}\"([^\"\\\\]{0,8192})\\\\{1,8}\"|(-?\\d[\\d.]{0,38}))")
+    /** A labelled name/value pair, e.g. `{"name":"mpin","value":"1234"}` (and the same with `"key"`). */
+    private val PAIR = Regex("\"(?:name|key|id|field|type|label|param|code)\"\\s*:\\s*\"([^\"\\\\]{1,64})\"\\s*,\\s*\"(?:value|val|data|text|content|answer|input)\"\\s*:\\s*(\"(?:[^\"\\\\]++|\\\\.)*+\"|-?\\d[\\d.]{0,38})", RegexOption.IGNORE_CASE)
+    /** An XML tag whose name reads as a secret, e.g. `<mpin>1234</mpin>`. */
+    private val XML = Regex("<(?:\\w{1,32}:)?([\\w.-]{1,64}+)(?:\\s[^<>]{0,300})?>([^<]{1,8192})")
     private val FORM = Regex("(?:^|[?&\\s])([A-Za-z0-9_.\\[\\]-]+)=([^&\\s\"']+)", RegexOption.MULTILINE)
-    private val JWT = Regex("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}+\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{4,}")
+    private val JWT = Regex("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,8192}+\\.[A-Za-z0-9_-]{8,8192}+\\.[A-Za-z0-9_-]{4,8192}+")
     private val HIDDEN = Regex("⟨hidden (\\d+)⟩")
 
     /** The text with every secret replaced by a numbered note, and the secrets in that order. */
     fun hide(text: String): Pair<String, List<String>> {
         val spans = ArrayList<IntRange>()
         HEADER.findAll(text).forEach { spans += it.groups[3]!!.range }
+        NAMED_HEADER.findAll(text).forEach { m -> if (named(m.groupValues[1])) spans += m.groups[2]!!.range }
+        // A quoted value keeps its quotes; a bare number is hidden whole, so it comes back without quotes.
+        fun quotedOrNumber(g: MatchGroup): IntRange? {
+            val r = g.range
+            return if (g.value.startsWith("\"")) { if (g.value.length <= 2) null else IntRange(r.first + 1, r.last - 1) } else r
+        }
         JSON.findAll(text).forEach { m ->
             if (!named(m.groupValues[1].trim('"'))) return@forEach
-            val g = m.groups[2]!!; val r = g.range
-            // A quoted value keeps its quotes; a bare number is hidden whole, so it comes back without quotes.
-            spans += if (g.value.startsWith("\"")) { if (g.value.length <= 2) return@forEach; IntRange(r.first + 1, r.last - 1) } else r
+            quotedOrNumber(m.groups[2]!!)?.let { spans += it }
         }
+        NESTED.findAll(text).forEach { m ->
+            if (!named(m.groupValues[1])) return@forEach
+            val str = m.groups[2]; val num = m.groups[3]
+            if (str != null && str.value.isNotEmpty()) spans += str.range else if (num != null) spans += num.range
+        }
+        PAIR.findAll(text).forEach { m -> if (named(m.groupValues[1])) quotedOrNumber(m.groups[2]!!)?.let { spans += it } }
         FORM.findAll(text).forEach { m -> if (named(m.groupValues[1])) spans += m.groups[2]!!.range }
+        XML.findAll(text).forEach { m -> if (named(m.groupValues[1])) m.groups[2]!!.takeIf { it.value.isNotBlank() }?.let { spans += it.range } }
         JWT.findAll(text).forEach { spans += it.range }
         if (spans.isEmpty()) return text to emptyList()
         spans.sortBy { it.first }
