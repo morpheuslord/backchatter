@@ -327,7 +327,12 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
           else ...[
             _small('Only $name is read, for 15 minutes or until the screen locks. Everything else passes through untouched. HTTP/3 is blocked for it meanwhile, so it falls back to a connection that can be read.'),
             if (r != null) ...[const SizedBox(height: 10), _box([
-              Line(icon: LucideIcons.lockOpen, title: read == 0 ? 'Waiting for its first request' : '${many(read, 'request')} read', sub: refused > 0 ? '${many(refused, 'connection')} refused the certificate and passed untouched' : read == 0 ? 'Open ${p.name(r.pkg)} and use it' : 'Use it as you normally do', lines: 2, end: read == 0 ? Btn('Open', () => Phone.ask('launch', r.pkg), kind: Kind.outline) : null),
+              Line(
+                icon: read > 0 ? LucideIcons.lockOpen : refused > 0 ? LucideIcons.lock : LucideIcons.lockOpen,
+                title: read > 0 ? '${many(read, 'request')} read' : refused > 0 ? 'Refused on ${many(refused, 'connection')}' : 'Waiting for its first request',
+                sub: refused > 0 ? '${many(refused, 'connection')} refused your certificate and now pass through unread' : read == 0 ? 'Open ${p.name(r.pkg)} and use it' : 'Use it as you normally do',
+                lines: 2, end: read == 0 && refused == 0 ? Btn('Open', () => Phone.ask('launch', r.pkg), kind: Kind.outline) : null,
+              ),
               Line(title: 'Hold requests so you can edit them', lines: 2, rule: false, end: Toggle(r.hold != null, (v) => hold(v ? '' : null, r.answers), name: 'Hold requests')),
             ])],
           ],
