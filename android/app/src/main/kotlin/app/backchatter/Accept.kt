@@ -16,6 +16,7 @@ object Accept {
 
     const val COPY = "Only its network settings refuse your certificate, and a test copy changes those"
     const val UNITY = "Built with Unity, which may use its own network stack. A test copy often opens it, but check this app by itself."
+    const val PLAY = "Play protects this app"
 
     /**
      * Native libraries a test copy can't talk round, so the app stays closed however it's re-signed:
@@ -57,12 +58,23 @@ object Accept {
     /** Whether the app is built with Unity, which needs a per-app check. Pure, for testing. */
     fun unity(files: List<File>): Boolean = natives(files).any { it in UNITY_LIBS }
 
+    /**
+     * Whether the Play store's tamper and licence guard (PairIP) is in these files, read cheaply for a whole-device scan:
+     * the libpairipcore.so by name, or the wrapper named in the base apk's manifest (the licence-check-only form that
+     * ships no such library). Bounded, never crashes. Pure, for testing.
+     */
+    internal fun playGuarded(files: List<File>): Boolean = "libpairipcore.so" in natives(files) ||
+        (files.firstOrNull()?.let { f -> runCatching { ZipFile(f).use { z -> z.getEntry("AndroidManifest.xml")?.let { e -> z.getInputStream(e).use { it.readNBytesMax(8_000_000) } } } }.getOrNull()?.let(Inside::guarded) } ?: false)
+
     /** The verdict for one installed app. */
     fun of(c: Context, pkg: String): Verdict {
         val (can, why) = Readable.of(c, pkg)
         if (can != "no") return decide(can, why, emptyList())
         val a = runCatching { c.packageManager.getApplicationInfo(pkg, 0) }.getOrNull() ?: return decide(can, why, emptyList())
-        val found = natives(Certs.files(a))
+        val files = Certs.files(a)
+        // Play-protected apps go to the closed group: re-signing a copy or clone can't get round Play's licence page.
+        if (playGuarded(files)) return Verdict("no", PLAY)
+        val found = natives(files)
         return decide(can, why, found.mapNotNull { NATIVE[it] }.distinct(), found.any { it in UNITY_LIBS })
     }
 

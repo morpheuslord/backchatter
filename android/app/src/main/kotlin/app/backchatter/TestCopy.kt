@@ -81,7 +81,7 @@ object TestCopy {
         val pkg = call.argument<String>("pkg") ?: throw Cant("Pick an app first")
         return when (call.method) {
             "copy.state" -> state(c, store, pkg)
-            "copy.make" -> { if (call.argument<Boolean>("may") != true) throw Cant("Confirm first that you may test this app"); make(c, store, pkg); state(c, store, pkg) }
+            "copy.make" -> { if (call.argument<Boolean>("may") != true) throw Cant("Confirm first that you may test this app"); if (Certs.playProtected(c, pkg) && call.argument<Boolean>("force") != true) throw Cant("Play protects this app, a copy won’t run"); make(c, store, pkg); state(c, store, pkg) }
             "copy.stop" -> { stopped = true; null }
             "copy.uninstall" -> { if (row(store, pkg) == null && !isOne(c, pkg)) throw Cant("There is no test copy of this app"); c.startActivity(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", pkg, null))); null }
             "copy.allow" -> { c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", c.packageName, null))); null }
@@ -132,6 +132,7 @@ object TestCopy {
             "stage" to stage, "back" to back, "label" to (r?.get("label") ?: runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)) } }.getOrNull()?.toString()), "busy" to (busy.get() && doing == pkg),
             "why" to if (stage == "none") cant(c, pkg) else null, "kept" to (r != null && apks(File(place(c, pkg), "original")).isNotEmpty()), "size" to if (r == null) 0L else place(c, pkg).walk().filter { it.isFile }.sumOf { it.length() },
             "version" to r?.get("version"), "at" to r?.get("at"), "allowed" to c.packageManager.canRequestPackageInstalls(),
+            "play" to runCatching { Certs.playProtected(c, pkg) }.getOrDefault(false),
             "but" to if (stage == "none" || stage == "made" || stage == "on") runCatching { doubts(c, pkg) }.getOrDefault(emptyList()) else emptyList(),
         )
     }
