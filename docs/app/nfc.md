@@ -39,8 +39,14 @@ Writing copies the contents, not the ID. A door or travel card that checks its I
 
 ## RFID cards
 
-A phone reads only 13.56 MHz, the band of NFC. Other cards need a reader on the USB-C port.
+Open **Tools**, then **RFID and radio**. It has three tabs:
 
-Cheap readers that type the card number like a keyboard work: open **RFID and radio**, plug one in and hold a card to it. While that page is open, it records everything a plugged-in keyboard types, so don't type a password there.
+- **Scan** reads a key fob, door card or travel card at 13.56 MHz as you hold it to the phone.
+- **Record** keeps every card you hold there, one row each.
+- **Library** has your recordings and saved tags. The NFC tool uses the same library.
+
+This tool only reads. It can't change or send a card's data yet.
+
+Cards at other frequencies need a reader on the USB-C port. Cheap readers that type the card number like a keyboard work: tap **See the whole spectrum**, then the keyboard symbol, and hold a card to the reader. While that page is open, it records everything a plugged-in keyboard types, so don't type a password there.
 
 Smart card readers and software radios, such as an RTL-SDR, are recognised but can't be used yet.

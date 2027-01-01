@@ -35,7 +35,7 @@ The server can't transmit radio signals, and it can't send commands to the phone
 3. In the app, open **Settings**, then **Your server**, and scan the code.
 4. Compare the numbers on both screens. If they differ, tap **They're different**: someone is in between.
 
-Then choose what the phone sends. Contents of decrypted requests and packet files are off at first. You can limit sending to Wi-Fi or to charging.
+Then choose what the phone sends. Contents of decrypted requests and packet files are off at first. Contents from banking, payment, password and health apps aren't sent at all. You can limit sending to Wi-Fi or to charging.
 
 !!! warning "Packet files go as they are"
 
