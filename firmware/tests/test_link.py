@@ -76,7 +76,7 @@ def test_wifi():
         assert b.command("wifi.survey")["err"] == "lab_closed"
         assert b.bad == 0 and b.gaps == 0, (b.bad, b.gaps)
 
-        path = tempfile.mktemp(suffix=".pcap")
+        path = pathlib.Path(tempfile.mkdtemp(), "packets.pcap")
         pcap = bcctl.Pcap(path)
         for p in packets:
             pcap.add(p)

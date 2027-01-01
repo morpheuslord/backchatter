@@ -1,0 +1,8 @@
+# CodeQL findings that were read by hand and are fine: rule, file, how many, and why.
+# One more of the same kind in the same file still fails.
+java/unsafe-cert-trust android/app/src/main/kotlin/app/backchatter/engine/Interceptor.kt 2 secure() checks the host name and uses Android's own certificates
+java/android/insecure-local-authentication android/app/src/main/kotlin/app/backchatter/MainActivity.kt 1 recording goes on while the app is locked, so the database key can't depend on a fingerprint
+py/path-injection server/backend/backchatter/api.py 1 the path is only used when the database holds that exact SHA-256
+py/path-injection server/backend/backchatter/ingest.py 3 sha_path() only lets 64 hexadecimal digits through
+py/clear-text-storage-sensitive-data server/backend/backchatter/auth.py 1 the browser's own sign-in cookie, which has to hold its secret
+cpp/uninitialized-local firmware/components/bc_ctl/bc_ctl.c 1 cJSON_ArrayForEach sets it before the first use
