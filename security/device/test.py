@@ -51,6 +51,8 @@ def screen() -> list[tuple[str, int, int]]:
             out = []
             for n in re.findall(r"<node [^>]*>", x):
                 words = " ".join(filter(None, (html.unescape(v) for v in re.findall(r'(?:text|content-desc)="([^"]*)"', n))))
+                if 'class="android.widget.EditText"' in n:
+                    words = (words + " [field]").strip()  # older Android doesn't tell a field's hint
                 b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
                 if words and b:
                     x1, y1, x2, y2 = map(int, b.groups())
@@ -132,7 +134,8 @@ def say(line: str) -> None:
 
 
 def probe(url: str, n: int = 1, body: str | None = None) -> None:
-    sh(f"am start -n {PROBE}/.ProbeActivity --es url '{url}' --ei n {n} --ei every 400 --es host {MARK}" + (f" --es body '{body}'" if body else ""))
+    """Traffic from another app. The flags open a new one each time, because Android only brings the old one back for the same order."""
+    sh(f"am start -f 0x18000000 -n {PROBE}/.ProbeActivity --es url '{url}' --ei n {n} --ei every 400 --es host {MARK}" + (f" --es body '{body}'" if body else ""))
 
 
 def threads() -> None:
@@ -187,7 +190,7 @@ def shell() -> None:
     open_lab()
     s = screen()
     run = next(((x, y) for w, x, y in s if w == "Run"), None)
-    field = next(((x, y) for w, x, y in s if "Type a command" in w), None)
+    field = next(((x, y) for w, x, y in s if "[field]" in w), None)
     check("The PIN opens the Shell", bool(run and field), "\n".join(w for w, _, _ in s))
     if not run or not field:
         why()
@@ -422,7 +425,7 @@ def main() -> int:
     probe("http://example.com/plain", 3)
     time.sleep(5)
     seen = adb("logcat", "-d", "-s", "Probe:W")
-    check("Other apps stay online while it watches", len(re.findall(r" 200 |FileNotFoundException", seen)) >= 12, seen)  # FileNotFound: the server answered, with a refusal
+    check("Other apps stay online while it watches", len(re.findall(r" 200 |FileNotFoundException", seen)) >= 12, f"{len(seen.splitlines())} lines\n{seen[-500:]}")  # FileNotFound: the server answered, with a refusal
 
     sh(f"am start -n {APP}/.MainActivity")
     time.sleep(3)
