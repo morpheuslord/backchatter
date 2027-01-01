@@ -1,0 +1,56 @@
+# Runs the app in an Android emulator: starts it, makes traffic, opens every tab, and checks from the outside that the
+# record is encrypted, the lock holds, no port is open and other apps can't reach closed parts.
+name: Device
+
+on:
+  push:
+    branches: [main]
+    paths: [lib/**, android/**, pubspec.lock, security/device/**, .github/workflows/device.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: Android ${{ matrix.api }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31, 35]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+      - run: flutter build apk --debug --target-platform android-x64
+      - run: ./gradlew --console=plain -q :probe:assembleDebug
+        working-directory: android
+      - name: Let the emulator use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install -g build/app/outputs/flutter-apk/app-debug.apk
+            adb install -g "$(find build android -name 'probe-debug.apk' | head -1)"
+            python3 -I security/device/test.py "$RUNNER_TEMP/seen"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seen-${{ matrix.api }}
+          path: ${{ runner.temp }}/seen
+          retention-days: 7
