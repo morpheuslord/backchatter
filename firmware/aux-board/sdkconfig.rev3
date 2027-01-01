@@ -1,0 +1,3 @@
+# Boards with a P4 chip v3.0 or newer (package marked ESP32-P4NRW32X)
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n
+CONFIG_ESP32P4_REV_MIN_300=y

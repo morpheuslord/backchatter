@@ -1,0 +1,190 @@
+// Talks to the radio chip (ESP32-C6) over SDIO with ESP-Hosted. Calls into
+// ESP-Hosted block until the C6 answers, so they all happen in one task here.
+#include "bc_version.h"
+#include "board.h"
+#include "bc_frame.h"
+#include "eh_host.h"
+#include "eh_host_core.h"
+#include "eh_host_feat_peer_data.h"
+#include "esp_log.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include <stdio.h>
+#include <string.h>
+
+static const char *TAG = "radio_link";
+
+// Written in front of the image by tools/pack_radio.py.
+typedef struct {
+    char magic[4]; // "BCRF"
+    uint32_t size;
+    uint32_t crc;
+    char version[20];
+} bundle_t;
+_Static_assert(sizeof(bundle_t) == 32, "shared with tools/pack_radio.py");
+
+typedef struct {
+    enum { DO_START, DO_STOP, DO_UPDATE } what;
+    bc_radio_cfg_t cfg;
+} order_t;
+
+static QueueHandle_t orders;
+static uint32_t running_major, running_minor;
+
+static void on_records(uint32_t id, const uint8_t *data, size_t len, void *ctx)
+{
+    post_radio_records(data, len);
+}
+
+static void on_stats(uint32_t id, const uint8_t *data, size_t len, void *ctx)
+{
+    bc_radio_stats_t s;
+    if (len == sizeof(s)) {
+        memcpy(&s, data, len);
+        post_radio_stats(&s);
+    }
+}
+
+static const esp_partition_t *find_bundle(bundle_t *b)
+{
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "radio_fw");
+    if (!p || esp_partition_read(p, 0, b, sizeof(*b)) != ESP_OK || memcmp(b->magic, "BCRF", 4)
+            || b->size == 0 || b->size > p->size - sizeof(*b)) {
+        return NULL;
+    }
+    return p;
+}
+
+static bool connect_radio(void)
+{
+    if (eh_host_init(NULL) != 0 || eh_host_connect_to_slave() != 0) {
+        return false;
+    }
+    char running[40] = "";
+    esp_hosted_app_desc_t app = {0};
+    eh_host_coprocessor_fwver_t v = {0};
+    if (eh_host_sys_get_cp_fw_version(&v) == ESP_OK) {
+        running_major = v.major1;
+        running_minor = v.minor1;
+        snprintf(running, sizeof(running), "%lu.%lu.%lu", (unsigned long)v.major1, (unsigned long)v.minor1, (unsigned long)v.patch1);
+    }
+    bool ours = eh_host_sys_get_cp_app_desc(&app) == ESP_OK
+             && !strncmp(app.version, BC_RADIO_PREFIX, strlen(BC_RADIO_PREFIX));
+    if (ours) {
+        snprintf(running, sizeof(running), "%.31s", app.version + strlen(BC_RADIO_PREFIX));
+    } else if (!running[0]) {
+        return false; // connected, but it answers nothing
+    }
+    if (!ours || strcmp(running, BC_FW_VERSION)) {
+        post_radio_state(BC_RADIO_OUTDATED, running);
+        return true;
+    }
+    if (eh_host_peer_data_register(BC_RADIO_RECORDS, on_records, NULL) != ESP_OK
+            || eh_host_peer_data_register(BC_RADIO_STATS, on_stats, NULL) != ESP_OK) {
+        return false;
+    }
+    post_radio_state(BC_RADIO_READY, running);
+    return true;
+}
+
+static bool write_image(const esp_partition_t *p, const bundle_t *b)
+{
+    static uint8_t chunk[1400];
+    uint32_t crc = 0;
+    for (size_t at = 0; at < b->size; at += sizeof(chunk)) { // check before touching the C6
+        size_t n = b->size - at < sizeof(chunk) ? b->size - at : sizeof(chunk);
+        if (esp_partition_read(p, sizeof(*b) + at, chunk, n) != ESP_OK) {
+            return false;
+        }
+        crc = bc_crc32(crc, chunk, n);
+    }
+    if (crc != b->crc) {
+        ESP_LOGE(TAG, "stored radio firmware is damaged");
+        return false;
+    }
+    if (eh_host_cp_ota_begin() != ESP_OK) {
+        return false;
+    }
+    int shown = -1;
+    for (size_t at = 0; at < b->size; at += sizeof(chunk)) {
+        size_t n = b->size - at < sizeof(chunk) ? b->size - at : sizeof(chunk);
+        if (esp_partition_read(p, sizeof(*b) + at, chunk, n) != ESP_OK || eh_host_cp_ota_write(chunk, n) != ESP_OK) {
+            ESP_LOGE(TAG, "radio update stopped at byte %u", (unsigned)at);
+            return false;
+        }
+        int percent = (int)((at + n) * 100 / b->size);
+        if (percent != shown) {
+            post_update(BC_UPDATE_WRITING, percent);
+            shown = percent;
+        }
+    }
+    if (eh_host_cp_ota_end() != ESP_OK) {
+        return false;
+    }
+    // Older factory firmware switches images at the end step and has no
+    // activate command.
+    bool has_activate = running_major > 2 || (running_major == 2 && running_minor > 5);
+    return !has_activate || eh_host_cp_ota_activate() == ESP_OK;
+}
+
+static void update(void)
+{
+    bundle_t b;
+    const esp_partition_t *p = find_bundle(&b);
+    if (!p || !write_image(p, &b)) {
+        post_update(BC_UPDATE_FAILED, 0);
+        return;
+    }
+    post_update(BC_UPDATE_RESTARTING, 100);
+    vTaskDelay(pdMS_TO_TICKS(2500)); // the C6 needs about 600 ms to come back
+    esp_restart();
+}
+
+static void radio_task(void *arg)
+{
+    while (!connect_radio()) {
+        post_radio_state(BC_RADIO_OFFLINE, NULL);
+        ESP_LOGW(TAG, "no answer from the radio chip, trying again in 15 s");
+        eh_host_deinit();
+        vTaskDelay(pdMS_TO_TICKS(15000));
+    }
+    for (;;) {
+        order_t o;
+        xQueueReceive(orders, &o, portMAX_DELAY);
+        switch (o.what) {
+        // A failed send needs no handling: the missing stats end the job.
+        case DO_START: eh_host_peer_data_send(BC_RADIO_START, (const uint8_t *)&o.cfg, sizeof(o.cfg)); break;
+        case DO_STOP: eh_host_peer_data_send(BC_RADIO_STOP, (const uint8_t *)"", 1); break;
+        case DO_UPDATE: update(); break;
+        }
+    }
+}
+
+void radio_link_start(void)
+{
+    orders = xQueueCreate(8, sizeof(order_t));
+    ESP_ERROR_CHECK(orders ? ESP_OK : ESP_ERR_NO_MEM);
+    xTaskCreatePinnedToCore(radio_task, "radio_link", 8192, NULL, 8, NULL, 0);
+}
+
+bool radio_link_run(const bc_radio_cfg_t *cfg)
+{
+    order_t o = {.what = DO_START, .cfg = *cfg};
+    return xQueueSend(orders, &o, 0) == pdTRUE;
+}
+
+void radio_link_stop(void)
+{
+    order_t o = {.what = DO_STOP};
+    xQueueSend(orders, &o, 0);
+}
+
+bool radio_link_update(void)
+{
+    bundle_t b;
+    order_t o = {.what = DO_UPDATE};
+    return find_bundle(&b) && xQueueSend(orders, &o, 0) == pdTRUE;
+}

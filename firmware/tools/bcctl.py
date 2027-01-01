@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Drive the aux board (or the simulator) from a computer.
+
+  bcctl.py PORT hello
+  bcctl.py PORT wifi.survey channels=[1,6,11] --for 20
+  bcctl.py PORT wifi.capture bssid=02:00:00:aa:00:01 channel=6 --for 30 --pcap home.pcap
+  bcctl.py PORT usb.test as=keyboard --for 15
+  bcctl.py PORT radio.update
+
+Needs pyserial. See ../PROTOCOL.md for every command.
+"""
+import argparse
+import json
+import queue
+import struct
+import sys
+import threading
+import time
+import zlib
+
+import serial
+
+CMD, REPLY, EVENT, PACKET, LOG = 0x01, 0x02, 0x03, 0x10, 0x7F
+NO_LAB = {"hello", "ping", "status", "link.baud", "lab.open", "lab.close", "job.stop", "radio.update"}
+PCAP_LINK = {1: 105, 2: 230}
+
+
+def cobs_encode(data):
+    out, block = bytearray(), bytearray()
+    for byte in data:
+        if len(block) == 254:
+            out += b"\xff" + block
+            block.clear()
+        if byte:
+            block.append(byte)
+        else:
+            out += bytes([len(block) + 1]) + block
+            block.clear()
+    return bytes(out + bytes([len(block) + 1]) + block)
+
+
+def cobs_decode(data):
+    out, at = bytearray(), 0
+    while at < len(data):
+        code = data[at]
+        if code == 0 or at + code > len(data):
+            raise ValueError("bad COBS")
+        out += data[at + 1 : at + code]
+        at += code
+        if code != 0xFF and at < len(data):
+            out.append(0)
+    return bytes(out)
+
+
+def encode(kind, seq, payload):
+    body = struct.pack("<BBH", 1, kind, seq & 0xFFFF) + payload
+    return cobs_encode(body + struct.pack("<I", zlib.crc32(body))) + b"\0"
+
+
+def decode(wire):
+    raw = cobs_decode(wire)
+    if len(raw) < 8 or raw[0] != 1 or zlib.crc32(raw[:-4]) != struct.unpack("<I", raw[-4:])[0]:
+        raise ValueError("bad frame")
+    return raw[1], struct.unpack_from("<H", raw, 2)[0], raw[4:-4]
+
+
+class Board:
+    """One connection. Replies come from command(); everything else is in `inbox`."""
+
+    def __init__(self, port):
+        self.serial = serial.Serial(port, 921600, timeout=0.1)
+        self.inbox = queue.Queue()
+        self.replies = queue.Queue()
+        self.bad = self.gaps = 0
+        self.next_id = self.seq = 0
+        self.lock = threading.Lock()
+        self.alive = True
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        pending, last = bytearray(), None
+        while self.alive:
+            try:
+                pending += self.serial.read(self.serial.in_waiting or 1)
+            except (serial.SerialException, OSError, TypeError):
+                return
+            *frames, rest = pending.split(b"\0")
+            pending = bytearray(rest)
+            for wire in filter(None, frames):
+                try:
+                    kind, seq, payload = decode(wire)
+                except ValueError:
+                    self.bad += 1
+                    continue
+                if last is not None and seq != (last + 1) & 0xFFFF:
+                    self.gaps += 1
+                last = seq
+                if kind == REPLY:
+                    self.replies.put(json.loads(payload))
+                elif kind == EVENT:
+                    self.inbox.put((EVENT, json.loads(payload)))
+                else:
+                    self.inbox.put((kind, payload))
+
+    def command(self, op, timeout=3, **params):
+        with self.lock:
+            self.next_id += 1
+            text = json.dumps({"id": self.next_id, "op": op, **params}).encode()
+            self.serial.write(encode(CMD, self.seq, text))
+            self.seq += 1
+            until = time.monotonic() + timeout
+            while True:
+                reply = self.replies.get(timeout=max(0.01, until - time.monotonic()))
+                if reply["id"] == self.next_id:
+                    return reply
+
+    def connect(self, tries=10):
+        """Opening the port can reset the board, so ask until it answers."""
+        for _ in range(tries):
+            try:
+                return self.command("hello", timeout=1)
+            except queue.Empty:
+                pass
+        raise SystemExit("The board did not answer. Is this the right port?")
+
+    def close(self):
+        self.alive = False
+        self.serial.close()
+
+
+def parse_packet(payload):
+    source, channel, rssi, flags, t_us, orig, length = struct.unpack_from("<BBbBQHH", payload)
+    data = payload[16:]
+    if len(data) != length:
+        raise ValueError("bad packet")
+    return dict(source=source, channel=channel, rssi=rssi, flags=flags, t_us=t_us, orig=orig, data=data)
+
+
+class Pcap:
+    def __init__(self, path):
+        self.path, self.file, self.count = path, None, 0
+
+    def add(self, p):
+        if not self.file:
+            self.file = open(self.path, "wb")
+            self.file.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, PCAP_LINK[p["source"]]))
+            self.zero = time.time() - p["t_us"] / 1e6
+        t = self.zero + p["t_us"] / 1e6
+        self.file.write(struct.pack("<IIII", int(t), int(t % 1 * 1e6), len(p["data"]), p["orig"]) + p["data"])
+        self.count += 1
+
+    def close(self):
+        if self.file:
+            self.file.close()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("port")
+    ap.add_argument("op")
+    ap.add_argument("params", nargs="*", help="key=value")
+    ap.add_argument("--for", dest="seconds", type=int, default=15, help="how long a job runs, up to 890 (default 15)")
+    ap.add_argument("--pcap", help="save captured frames here")
+    args = ap.parse_args()
+    params = {}
+    for item in args.params:
+        key, _, value = item.partition("=")
+        try:
+            params[key] = json.loads(value)
+        except ValueError:
+            params[key] = value
+    seconds = min(args.seconds, 890)
+
+    board = Board(args.port)
+    print(json.dumps(board.connect()))
+    job = args.op not in NO_LAB
+    if job:
+        print(json.dumps(board.command("lab.open", seconds=seconds + 10)))
+    reply = board.command(args.op, **params)
+    print(json.dumps(reply))
+    pcap = Pcap(args.pcap) if args.pcap else None
+    until = time.monotonic() + (seconds if job and reply["ok"] else 300 if args.op == "radio.update" and reply["ok"] else 0)
+    ping_at, restarted = 0, False
+    try:
+        while time.monotonic() < until:
+            if job and time.monotonic() >= ping_at:
+                board.command("ping")
+                ping_at = time.monotonic() + 3
+            try:
+                kind, body = board.inbox.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if kind == EVENT:
+                print(json.dumps(body))
+                if args.op == "radio.update":
+                    if body.get("phase") == "failed":
+                        break
+                    restarted = restarted or body["ev"] == "hello"
+                    if restarted and body.get("radio", {}).get("state") in ("ready", "outdated"):
+                        break
+            elif kind == PACKET and pcap:
+                pcap.add(parse_packet(body))
+            elif kind == LOG:
+                print(body.decode(errors="replace").rstrip(), file=sys.stderr)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if job:
+            board.command("lab.close")
+        board.close()
+        if pcap:
+            pcap.close()
+            print(f"Saved {pcap.count} frames to {args.pcap}")
+
+
+if __name__ == "__main__":
+    main()

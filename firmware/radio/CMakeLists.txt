@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+file(READ ${CMAKE_CURRENT_LIST_DIR}/../components/bc_core/include/bc_version.h BC_VERSION_H)
+string(REGEX MATCH "BC_FW_VERSION \"([^\"]+)\"" _ "${BC_VERSION_H}")
+set(PROJECT_VER "bc-${CMAKE_MATCH_1}")
+set(EXTRA_COMPONENT_DIRS ../deps/esp_hosted ../components/bc_core)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+project(backchatter_radio)
