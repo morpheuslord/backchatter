@@ -5,6 +5,7 @@ import 'access.dart';
 import 'figures.dart';
 import 'home.dart';
 import 'lab.dart';
+import 'main.dart';
 import 'phone.dart';
 import 'server_link.dart';
 import 'traffic.dart';
@@ -12,27 +13,6 @@ import 'ui.dart';
 import 'words.dart';
 
 String limit(int minutes) => minutes == 0 ? 'until you stop it' : 'stops after ${span(minutes * 60)}';
-
-/// Above the tabs while a capture runs.
-class RecordingStrip extends StatelessWidget {
-  const RecordingStrip(this.c, {super.key});
-  final Capture c;
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    child: InkWell(
-      onTap: () => context.go(const RecordingPage()),
-      child: Container(
-        height: 44, padding: const EdgeInsets.symmetric(horizontal: 16), color: context.t.p2,
-        child: Row(children: [
-          Container(width: 9, height: 9, decoration: BoxDecoration(color: context.t.stop, shape: BoxShape.circle)), const SizedBox(width: 10),
-          Expanded(child: Text('Recording ${c.name}', overflow: TextOverflow.ellipsis, style: sans(14, w: 500, c: context.t.ink))),
-          Ticking(builder: (_, now) => Text(clock(now - c.start), style: mono(14, c: context.t.ink))),
-        ]),
-      ),
-    ),
-  );
-}
 
 class Ticking extends StatefulWidget {
   const Ticking({super.key, required this.builder});
@@ -251,9 +231,9 @@ class _RecordingPageState extends State<RecordingPage> {
   bool left = false, stopping = false;
 
   @override
-  void initState() { super.initState(); id = Phone.it.running?.id; load(); timer = Timer.periodic(const Duration(seconds: 1), (_) => load()); }
+  void initState() { super.initState(); Running.page(RecordingPage, true); id = Phone.it.running?.id; load(); timer = Timer.periodic(const Duration(seconds: 1), (_) => load()); }
   @override
-  void dispose() { timer?.cancel(); super.dispose(); }
+  void dispose() { Running.page(RecordingPage, false); timer?.cancel(); super.dispose(); }
 
   Future<void> load() async {
     if (id == null || left) return;

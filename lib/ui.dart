@@ -3,7 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 export 'package:lucide_icons_flutter/lucide_icons.dart';
-export 'package:material_ui/material_ui.dart' hide Step;
+export 'package:material_ui/material_ui.dart' hide Chip, Step;
 
 /// The two colour schemes. Black, white and grey carry the screens; each other colour has one job.
 class Tones {
@@ -85,8 +85,17 @@ ThemeData look(Tones t) {
 
 /// A page with a title bar, optional underline tabs and an optional action bar at the bottom.
 class Page extends StatelessWidget {
-  const Page({super.key, required this.title, required this.children, this.actions = const [], this.tabs, this.bottom, this.refresh, this.root = false, this.scroll});
+  const Page({super.key, required this.title, required this.children, this.actions = const [], this.tabs, this.bottom, this.refresh, this.root = false, this.scroll, this.lead, this.head, this.data = false, this.pill});
   final String title;
+
+  /// A small picture before the title, or something in place of it.
+  final Widget? lead, head;
+
+  /// The title is a server or an address.
+  final bool data;
+
+  /// Floats over the top of the list, such as how many new entries wait there.
+  final Widget? pill;
   final List<Widget> children;
   final List<Widget> actions;
   final Widget? tabs;
@@ -114,18 +123,18 @@ class Page extends StatelessWidget {
             SizedBox(
               height: 52,
               child: Row(children: [
-                if (root) const SizedBox(width: 16) else Tap(LucideIcons.arrowLeft, 'Back', () => Navigator.maybePop(context)),
-                if (!root) const SizedBox(width: 2),
-                Expanded(child: Semantics(header: true, child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(18.5, w: 600, c: t.ink)))),
+                if (root) const SizedBox(width: 16) else Padding(padding: const EdgeInsets.only(left: 4, right: 4), child: Tap(LucideIcons.arrowLeft, 'Back', () => Navigator.maybePop(context))),
+                if (lead != null) Padding(padding: const EdgeInsets.only(right: 8), child: lead),
+                Expanded(child: head ?? Semantics(header: true, child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: data ? mono(16, w: 600, c: t.ink) : sans(root ? 19 : 17, w: 700, c: t.ink)))),
                 ...actions, const SizedBox(width: 4),
               ]),
             ),
             ?tabs,
-            Expanded(child: list),
+            Expanded(child: pill == null ? list : Stack(alignment: Alignment.topCenter, children: [list, Positioned(top: 6, child: pill!)])),
             if (bottom != null)
               Container(
                 decoration: BoxDecoration(color: t.bg, border: Border(top: BorderSide(color: t.line))),
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
                 child: Row(spacing: 8, children: bottom!),
               ),
           ]),
@@ -162,25 +171,25 @@ class Tap extends StatelessWidget {
 }
 
 class Head extends StatelessWidget {
-  const Head(this.text, {super.key, this.link, this.onLink, this.note, this.top = 24});
+  const Head(this.text, {super.key, this.link, this.onLink, this.note, this.top = 20, this.icon, this.color});
   final String text;
   final String? link, note;
   final VoidCallback? onLink;
   final double top;
+  final IconData? icon;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    return Padding(
-      padding: EdgeInsets.only(left: 16, right: 16, top: top),
-      child: Row(children: [
-        Expanded(child: Semantics(header: true, child: Text(text, style: sans(15, w: 600, c: t.ink)))),
-        if (note != null) Text(note!, style: sans(12.5, c: t.dim)),
-        if (link != null)
-          InkWell(
-            onTap: onLink,
-            child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44, minWidth: 44), child: Align(alignment: Alignment.centerRight, widthFactor: 1, child: Text(link!, style: sans(13.5, w: 500, c: t.read)))),
-          ) else const SizedBox(height: 36),
+    final name = Semantics(header: true, child: Text(text, style: sans(15, w: 700, c: t.ink)));
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: link == null ? 0 : 44),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Expanded(child: Padding(padding: EdgeInsets.only(left: 16, top: top, bottom: 5), child: icon == null ? name : Row(children: [Icon(icon, size: 16, color: color), const SizedBox(width: 8), Flexible(child: name)]))),
+        if (note != null) Flexible(child: Padding(padding: EdgeInsets.fromLTRB(8, 0, link == null ? 16 : 0, 6), child: Text(note!, textAlign: TextAlign.end, style: sans(13, c: t.dim)))),
+        // The word sits on the heading's line, and the space above it can be tapped too.
+        if (link != null) InkWell(onTap: onLink, child: Container(constraints: const BoxConstraints(minHeight: 44, minWidth: 56), padding: const EdgeInsets.fromLTRB(12, 0, 16, 6), child: Align(alignment: Alignment.bottomRight, widthFactor: 1, heightFactor: 1, child: Text(link!, style: sans(13.5, w: 600, c: t.read))))),
       ]),
     );
   }
@@ -205,7 +214,7 @@ class Line extends StatelessWidget {
     return InkWell(
       onTap: onTap, onLongPress: onLong,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 50),
+        constraints: const BoxConstraints(minHeight: 52),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
         decoration: rule ? BoxDecoration(border: Border(bottom: BorderSide(color: t.line, width: .8))) : null,
         child: Row(children: [
@@ -253,11 +262,11 @@ class Btn extends StatelessWidget {
         child: InkWell(
           onTap: off ? null : onTap,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 44), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            constraints: const BoxConstraints(minHeight: 44), padding: EdgeInsets.symmetric(horizontal: wide ? 8 : 16, vertical: 8),
             child: Row(mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
               if (busy) Padding(padding: const EdgeInsets.only(right: 8), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.faint)))
               else if (icon != null) Padding(padding: const EdgeInsets.only(right: 8), child: Icon(icon, size: 18, color: fore)),
-              Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14, w: 600, c: fore))),
+              Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, style: sans(14, w: 600, c: fore)))),
             ]),
           ),
         ),
@@ -277,36 +286,62 @@ class Chips<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = context.t;
     return SingleChildScrollView(
-      scrollDirection: Axis.horizontal, padding: EdgeInsets.symmetric(horizontal: pad, vertical: 4),
+      scrollDirection: Axis.horizontal, padding: EdgeInsets.symmetric(horizontal: pad),
       child: Row(spacing: 8, children: [
         for (final e in items.entries)
           Semantics(
             button: true, selected: e.key == on,
-            child: Material(
-              color: e.key == on ? t.ink : Colors.transparent,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: e.key == on ? BorderSide.none : BorderSide(color: t.p3)),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => pick(e.key),
-                child: Container(
-                  height: 40, padding: const EdgeInsets.symmetric(horizontal: 13), alignment: Alignment.center,
-                  child: Text(e.value, style: sans(13.5, w: 500, c: e.key == on ? t.bg : t.ink)),
-                ),
-              ),
-            ),
+            child: InkWell(onTap: () => pick(e.key), child: Chip(e.value, on: e.key == on)),
           ),
       ]),
     );
   }
 }
 
-class Tabs extends StatelessWidget {
+/// The look of one choice. The space above and below it can be tapped too.
+class Chip extends StatelessWidget {
+  const Chip(this.text, {super.key, this.on = false, this.icon, this.lead, this.after, this.data = false});
+  final String text;
+  final bool on, data;
+  final IconData? icon, after;
+  final Widget? lead;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, c = on ? t.bg : t.ink;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 36), padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(color: on ? t.ink : null, borderRadius: BorderRadius.circular(6), border: Border.all(color: on ? t.ink : t.p3)),
+        child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+          ?lead, if (icon != null) Icon(icon, size: 16, color: c),
+          if (text.isNotEmpty) Text(text, style: data ? mono(13.5, c: c) : sans(13.5, w: 500, c: c)),
+          if (after != null) Icon(after, size: 15, color: on ? t.bg : t.dim),
+        ]),
+      ),
+    );
+  }
+}
+
+class Tabs extends StatefulWidget {
   const Tabs(this.items, this.on, this.pick, {super.key});
   final List<(String, int?)> items;
   final int on;
   final ValueChanged<int> pick;
+  @override
+  State<Tabs> createState() => _TabsState();
+}
+
+class _TabsState extends State<Tabs> {
+  final _on = GlobalKey();
+  @override
+  void initState() { super.initState(); _show(); }
+  @override
+  void didUpdateWidget(Tabs o) { super.didUpdateWidget(o); if (o.on != widget.on) _show(); }
+  /// The open tab is never the one that is scrolled away.
+  void _show() => WidgetsBinding.instance.addPostFrameCallback((_) { if (_on.currentContext case final c?) Scrollable.ensureVisible(c, alignment: .5); });
 
   @override
   Widget build(BuildContext context) {
@@ -316,15 +351,16 @@ class Tabs extends StatelessWidget {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Row(children: [
-          for (final (i, (name, n)) in items.indexed)
+          for (final (i, (name, n)) in widget.items.indexed)
             Semantics(
-              button: true, selected: i == on,
+              key: i == widget.on ? _on : null,
+              button: true, selected: i == widget.on,
               child: InkWell(
-                onTap: () => pick(i),
+                onTap: () => widget.pick(i),
                 child: Container(
-                  height: 44, margin: const EdgeInsets.symmetric(horizontal: 8), alignment: Alignment.center, constraints: const BoxConstraints(minWidth: 34),
-                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: i == on ? t.ink : Colors.transparent, width: 2))),
-                  child: Text.rich(TextSpan(text: name, children: [if (n != null) TextSpan(text: '  $n', style: mono(13, c: t.dim))]), style: sans(14, w: i == on ? 600 : 400, c: i == on ? t.ink : t.dim)),
+                  height: 44, margin: const EdgeInsets.symmetric(horizontal: 8), alignment: Alignment.center, constraints: const BoxConstraints(minWidth: 30),
+                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: i == widget.on ? t.ink : Colors.transparent, width: 2))),
+                  child: Text.rich(TextSpan(text: name, children: [if (n != null) TextSpan(text: ' $n', style: mono(13, c: t.dim))]), style: sans(14, w: i == widget.on ? 700 : 500, c: i == widget.on ? t.ink : t.dim)),
                 ),
               ),
             ),
@@ -350,11 +386,11 @@ class Toggle extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140), width: 48, height: 28, padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(color: on ? t.ink : Colors.transparent, borderRadius: BorderRadius.circular(14), border: Border.all(color: on ? t.ink : t.faint, width: 1.6)),
+            duration: const Duration(milliseconds: 140), width: 50, height: 30, padding: EdgeInsets.all(on ? 2 : 5),
+            decoration: BoxDecoration(color: on ? t.ink : Colors.transparent, borderRadius: BorderRadius.circular(15), border: Border.all(color: on ? t.ink : t.faint, width: 2)),
             child: AnimatedAlign(
               duration: const Duration(milliseconds: 140), alignment: on ? Alignment.centerRight : Alignment.centerLeft,
-              child: Container(width: 18, height: 18, decoration: BoxDecoration(color: on ? t.bg : t.faint, shape: BoxShape.circle)),
+              child: Container(width: on ? 22 : 16, height: on ? 22 : 16, decoration: BoxDecoration(color: on ? t.bg : t.faint, shape: BoxShape.circle)),
             ),
           ),
         ),
@@ -416,6 +452,7 @@ class Note extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    if (state == null && icon == null && action == null) return Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: Text(text, style: sans(13.5, c: t.dim, h: 1.45)));
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
       child: Container(
@@ -441,36 +478,48 @@ class Empty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 48, 32, 32),
+    padding: const EdgeInsets.fromLTRB(32, 40, 32, 32),
     child: Column(children: [
-      Icon(icon, size: 30, color: context.t.dim), const SizedBox(height: 14),
-      Text(title, textAlign: TextAlign.center, style: sans(16, w: 600, c: context.t.ink)), const SizedBox(height: 4),
+      Icon(icon, size: 22, color: context.t.faint), const SizedBox(height: 10),
+      Text(title, textAlign: TextAlign.center, style: sans(15, w: 700, c: context.t.ink)), const SizedBox(height: 4),
       Text(text, textAlign: TextAlign.center, style: sans(14, c: context.t.dim)),
-      if (action != null) ...[const SizedBox(height: 18), Btn(action!, onAction)],
+      if (action != null) ...[const SizedBox(height: 14), Btn(action!, onAction)],
     ]),
   );
 }
 
 /// Name and value pairs.
 class Facts extends StatelessWidget {
-  const Facts(this.rows, {super.key});
+  const Facts(this.rows, {super.key, this.color = const {}, this.first = false});
   final List<(String, String?)> rows;
 
+  /// Values that need the owner's eye, by name.
+  final Map<String, Color?> color;
+
+  /// Without a line above the first pair, for a place that has one already.
+  final bool first;
+
+  /// Addresses, keys and numbers read better in the data font. Sentences don't.
+  static bool _data(String v) => !v.contains(' ') && RegExp(r'[.:/_\d]').hasMatch(v) && v.length > 3;
+
   @override
-  Widget build(BuildContext context) => Column(children: [
-    for (final (k, v) in rows)
-      if (v != null && v.isNotEmpty)
+  Widget build(BuildContext context) {
+    final t = context.t, l = rows.where((r) => r.$2?.isNotEmpty ?? false).toList();
+    return Column(children: [
+      for (final (i, (k, v)) in l.indexed)
         InkWell(
           onLongPress: () { Clipboard.setData(ClipboardData(text: v)); context.say('Copied'); },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 36), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+            decoration: first && i == 0 ? null : BoxDecoration(border: Border(top: BorderSide(color: t.line, width: .8))),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(width: 118, child: Text(k, style: sans(13.5, c: context.t.dim))),
-              Expanded(child: Text(v, style: mono(13.5, c: context.t.ink))),
+              SizedBox(width: 118, child: Text(k, style: sans(13.5, c: t.dim))), const SizedBox(width: 10),
+              Expanded(child: Text(v!, style: _data(v) ? mono(13.5, c: color[k] ?? t.ink) : sans(13.5, c: color[k] ?? t.ink))),
             ]),
           ),
         ),
-  ]);
+    ]);
+  }
 }
 
 class Totals extends StatelessWidget {
@@ -478,16 +527,70 @@ class Totals extends StatelessWidget {
   final List<(String, String)> items;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(border: Border.symmetric(horizontal: BorderSide(color: context.t.line))), padding: const EdgeInsets.fromLTRB(16, 8, 8, 9),
     child: Row(children: [
       for (final (k, v) in items)
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(k, style: sans(12.5, c: context.t.dim)),
-          Text(v, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(17, w: 600, c: context.t.ink)),
+          Text(k, style: sans(12.5, c: context.t.dim)), const SizedBox(height: 1),
+          Text(v, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(19, w: 600, c: context.t.ink, h: 1.15)),
         ])),
     ]),
   );
+}
+
+/// One step of a path that runs down the page: its number, or how it ended, and the line to the next.
+class Stage extends StatelessWidget {
+  const Stage(this.n, this.title, {super.key, required this.child, this.state = 'next', this.last = false});
+  final int n;
+  final String title;
+
+  /// next, now, ok or stop.
+  final String state;
+  final bool last;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, k = switch (state) { 'ok' => t.ok, 'stop' => t.stop, 'now' => t.ink, _ => t.faint };
+    return Stack(children: [
+      if (!last) Positioned(left: 28.25, top: 26, bottom: 0, child: Container(width: 1.5, color: state == 'ok' ? t.ok : t.p3)),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 26, height: 26, alignment: Alignment.center,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: state == 'now' ? t.ink : t.bg, border: Border.all(color: k, width: 1.5)),
+            child: state == 'ok' || state == 'stop' ? Icon(state == 'ok' ? LucideIcons.check : LucideIcons.x, size: 15, color: k) : Text('$n', textScaler: TextScaler.noScaling, style: mono(14, w: 600, c: state == 'now' ? t.bg : t.dim)),
+          ),
+          const SizedBox(width: 14),
+          Expanded(child: Padding(
+            padding: const EdgeInsets.only(top: 2, bottom: 20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Semantics(header: true, child: Text(title, style: sans(15, w: 700, c: state == 'next' ? t.dim : t.ink))), const SizedBox(height: 2), child]),
+          )),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// A new entry opens its own space instead of jumping in.
+class Fresh extends StatefulWidget {
+  const Fresh({super.key, required this.child, required this.on});
+  final Widget child;
+  final bool on;
+  @override
+  State<Fresh> createState() => _FreshState();
+}
+
+class _FreshState extends State<Fresh> with SingleTickerProviderStateMixin {
+  late final a = AnimationController(vsync: this, duration: const Duration(milliseconds: 250), value: widget.on ? 0 : 1);
+  @override
+  void didChangeDependencies() { super.didChangeDependencies(); if (a.value < 1) MediaQuery.disableAnimationsOf(context) ? a.value = 1 : a.forward(); }
+  @override
+  void dispose() { a.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => widget.on ? SizeTransition(sizeFactor: CurvedAnimation(parent: a, curve: Curves.easeOut), alignment: Alignment.topLeft, child: FadeTransition(opacity: a, child: widget.child)) : widget.child;
 }
 
 Future<T?> sheet<T>(BuildContext context, String title, List<Widget> Function(BuildContext) build) => showModalBottomSheet<T>(
@@ -497,7 +600,8 @@ Future<T?> sheet<T>(BuildContext context, String title, List<Widget> Function(Bu
     child: SafeArea(
       top: false,
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 18, 16, 8), child: Text(title, style: sans(17, w: 600, c: c.t.ink))),
+        Center(child: Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 10, bottom: 4), decoration: BoxDecoration(color: c.t.faint, borderRadius: BorderRadius.circular(2)))),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 8), child: Text(title, style: sans(17, w: 700, c: c.t.ink))),
         Flexible(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: build(c)))),
         const SizedBox(height: 12),
       ]),
