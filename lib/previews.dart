@@ -102,6 +102,15 @@ class Preview extends CustomPainter {
         final n = recs(d['notes']);
         for (var i = 0; i < 7; i++) { final s = i < n.length ? n[i]['state'] as String : null, y = 10.0 + i * 11.5; c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(26, y, (w - 50) * const [.8, .6, .7, .9, .5, .65, .4][i], 6), const Radius.circular(1)), Paint()..color = s == null ? t.p3 : t.state(s)); if (s != null) c.drawCircle(Offset(14, y + 3), 3, Paint()..color = t.state(s)); }
       case 'quarantine': dashBox(c, Rect.fromCenter(center: Offset(w / 2, h / 2), width: 64, height: 64), t.faint); icon(c, LucideIcons.box, Offset(w / 2, h / 2), 26, t.dim);
+      case 'accept': // One bar per bucket: take the certificate now, would with a copy, or won't.
+        final cc = Rec.from(d['counts'] as Map? ?? const {}), vals = [cc['yes'] as int? ?? 0, cc['copy'] as int? ?? 0, cc['no'] as int? ?? 0], cols = [t.read, t.wait, t.stop];
+        final top = max(1, vals.reduce(max)), rh = (h - 16) / 3;
+        for (var i = 0; i < 3; i++) {
+          final y = 8 + rh * (i + .5);
+          if (none) { cell(w / 2, y, w - 20, rh - 9, 2); continue; }
+          c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10, y - 5, max(3, vals[i] / top * (w - 52)), 10), const Radius.circular(2)), Paint()..color = cols[i]);
+          text(c, '${vals[i]}', Offset(w - 10, y - 9), sans(14, w: 700, c: t.ink), right: true);
+        }
       case 'nfc':
         final m = d['mark'] as String? ?? '';
         if (m.isEmpty && !none) { icon(c, LucideIcons.nfc, Offset(w / 2, h / 2), 32, t.ink); return; }
