@@ -126,19 +126,31 @@ object Decrypt : Sink {
         val leak = (store.one("SELECT COUNT(*) AS n FROM personal WHERE pkg = ? AND at >= ?", pkg, start)?.get("n") as Long? ?: 0)
         val refusedApp = (store.one("SELECT COUNT(*) AS n FROM http WHERE pkg = ? AND at >= ? AND method = '' AND note LIKE '%accept the certificate%'", pkg, start)?.get("n") as Long? ?: 0)
         val refusedOther = (store.one("SELECT COUNT(*) AS n FROM http WHERE pkg = ? AND at >= ? AND method = '' AND note NOT LIKE '%accept the certificate%'", pkg, start)?.get("n") as Long? ?: 0)
-        val flutter = "flutter" in runCatching { Certs.look(c, pkg).marks }.getOrDefault(emptySet())
+        val marks = runCatching { Certs.look(c, pkg).marks }.getOrDefault(emptySet())
+        val flutter = "flutter" in marks
+        val native = marks.any { it in Inside.NATIVE_PIN }
         val copy = TestCopy.isOne(c, pkg)
-        return verdictOf(read, leak, refusedApp, refusedOther, flutter, copy)
+        return verdictOf(read, leak, refusedApp, refusedOther, flutter, native, copy)
     }
 
-    /** The pure decision, so it can be checked on its own: which of the three cases this attempt fell into. */
-    internal fun verdictOf(read: Long, leak: Long, refusedApp: Long, refusedOther: Long, flutter: Boolean, copy: Boolean): Map<String, Any?> = when {
+    /**
+     * The pure decision, so it can be checked on its own: which case this attempt fell into, and whether to suggest a
+     * test copy. [native] means the app pins its certificates in its own native code (Flutter, or another .so), where a
+     * test copy is unlikely to help; [flutter] is the Flutter kind of that, which has its own plain explanation. Only
+     * apps that are not native-pinned get the test-copy suggestion, since for them a copy (a user cert) can accept it.
+     */
+    internal fun verdictOf(read: Long, leak: Long, refusedApp: Long, refusedOther: Long, flutter: Boolean, native: Boolean, copy: Boolean): Map<String, Any?> = when {
         read > 0 -> mapOf("job" to "read", "title" to "Decryption worked.", "detail" to "$read request${if (read == 1L) " was" else "s were"} read${if (leak > 0) ", $leak with personal data" else ""}.")
         refusedApp == 0L && refusedOther == 0L -> mapOf(
             "job" to "wait", "title" to "No traffic was seen.",
-            "detail" to (if (!copy) "Nothing was driven through. Install the test copy, then open and use it while decryption is on." else "Nothing was driven through. Open the test copy and use it while decryption is on."),
+            "detail" to when {
+                native -> "Nothing was driven through. Open and use the app while decryption is on, though it pins its certificates in its own code and may keep its traffic closed."
+                !copy -> "Nothing was driven through. Install the test copy, then open and use it while decryption is on."
+                else -> "Nothing was driven through. Open the test copy and use it while decryption is on."
+            },
         )
         flutter -> mapOf("job" to "wait", "title" to "The app kept its traffic closed.", "detail" to "It is built with Flutter, which ignores added certificates, so even a test copy stays closed here. This is expected, not a fault in Backchatter.")
+        native -> mapOf("job" to "wait", "title" to "The app refused your certificate.", "detail" to "It closed $refusedApp connection${if (refusedApp == 1L) "" else "s"} rather than accept it. It pins its certificates in its own code, so a test copy is unlikely to help, and re-signing it may stop it from running. This is the app’s doing, not a fault in Backchatter.")
         refusedApp > 0 -> mapOf("job" to "wait", "title" to "The app refused your certificate.", "detail" to "It closed $refusedApp connection${if (refusedApp == 1L) "" else "s"} rather than accept it${if (!copy) ". A test copy accepts it unless the app pins its keys." else ", likely because it pins its keys. This is the app’s doing, not a fault in Backchatter."}")
         else -> mapOf("job" to "stop", "title" to "Connections could not be read.", "detail" to "$refusedOther connection${if (refusedOther == 1L) "" else "s"} could not be set up. Check that the server answers and the copy is installed.")
     }

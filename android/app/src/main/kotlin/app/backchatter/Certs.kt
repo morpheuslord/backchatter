@@ -165,6 +165,8 @@ class Inside(val certificates: List<Pair<String, X509Certificate>>, val stores: 
         private val PIN = Regex("sha256/[A-Za-z0-9+/]{43}=")
         private val CODE = mapOf("Lcom/datatheorem/android/trustkit/" to "trustkit", "Lcom/appmattus/certificatetransparency/" to "transparency", "Lcom/google/android/play/core/integrity/" to "integrity", "Lcom/pairip/" to "pairip")
         private val LIBS = mapOf("libflutter.so" to "flutter", "libpairipcore.so" to "pairip")
+        /** Marks that come from an app’s own native code (its .so files). Native pinning here won’t yield to a test copy. */
+        val NATIVE_PIN = setOf("flutter", "pairip")
 
         /** Reads in small pieces, so the size of an app doesn't matter. */
         internal fun scan(i: InputStream, pins: MutableSet<String>, marks: MutableSet<String>) {
