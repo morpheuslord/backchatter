@@ -1,6 +1,6 @@
 # Every push: our Dart and Kotlin rules, Semgrep, secrets in the whole history, known vulnerabilities, container and
-# workflow settings, the spec's guardrails, and CodeQL for the parts that changed.
-# Every Monday, and when started by hand: all of it, plus CodeQL for Kotlin and the finished container images.
+# workflow settings, the spec's guardrails, and CodeQL for each language that changed since its last scan, Kotlin too.
+# Every Monday, and when started by hand: all of it, plus the finished container images.
 # Results are under the repository's Security tab.
 name: Security
 
@@ -30,6 +30,7 @@ jobs:
       security-events: write
     outputs:
       languages: ${{ steps.changed.outputs.languages }}
+      kotlin: ${{ steps.changed.outputs.kotlin }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,18 +40,32 @@ jobs:
         name: Which languages need CodeQL
         env:
           EVENT: ${{ github.event_name }}
-          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # A push counts from the last commit on main whose scan GitHub has, not from the push before it, whose scan may still
+          # be running. Otherwise the list of open alerts would show what this commit no longer has.
+          [ "$EVENT" != push ] || gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?ref=refs/heads/main&tool_name=CodeQL&per_page=100" > "$RUNNER_TEMP/scans.json" || echo '[]' > "$RUNNER_TEMP/scans.json"
           l=()
-          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] || ! git cat-file -e "$FROM^{commit}" 2>/dev/null; then
-            l=(python javascript-typescript c-cpp actions)
-          else
-            files=$(git diff --name-only "$FROM" HEAD)
-            grep -q '\.py$' <<<"$files" && l+=(python)
-            grep -qE '\.(c?js|mjs|tsx?)$' <<<"$files" && l+=(javascript-typescript)
-            grep -qE '\.[ch]$' <<<"$files" && l+=(c-cpp)
-            grep -q '^\.github/' <<<"$files" && l+=(actions)
+          look() { # language, and the files it is about
+            local from=$BASE
+            [ "$EVENT" != push ] || from=$(jq -r --arg c "codeql-$1" 'map(select(.category == $c and .error == "")) | .[0].commit_sha // ""' "$RUNNER_TEMP/scans.json")
+            if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] || ! git cat-file -e "$from^{commit}" 2>/dev/null || git diff --name-only "$from" HEAD | grep -E "$2" >/dev/null; then
+              l+=("$1")
+              echo "$1: to scan, last scanned at ${from:-no known commit}"
+            fi
+          }
+          look python '\.py$'
+          look javascript-typescript '\.(c?js|mjs|tsx?)$'
+          look c-cpp '\.[ch]$'
+          look actions '^\.github/'
+          kotlin=false
+          look java-kotlin '^android/.*\.(kts?|java|xml)$'
+          if [[ " ${l[*]} " == *" java-kotlin "* ]]; then # has its own job, because it needs a build
+            kotlin=true
+            unset 'l[-1]'
           fi
+          echo "kotlin=$kotlin" >> "$GITHUB_OUTPUT"
           echo "languages=$(jq -cn '$ARGS.positional' --args "${l[@]}")" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: security/install.sh "$RUNNER_TEMP/tools"
@@ -91,7 +106,8 @@ jobs:
 
   kotlin:
     name: CodeQL for Kotlin
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: scan
+    if: always() && needs.scan.outputs.kotlin == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
