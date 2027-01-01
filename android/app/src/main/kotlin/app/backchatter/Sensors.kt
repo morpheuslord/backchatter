@@ -24,10 +24,13 @@ object Sensors {
     @SuppressLint("MissingPermission")
     fun sound(c: Context, job: Job): Outcome {
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), N * 4)
-        val r = AudioRecord(MediaRecorder.AudioSource.UNPROCESSED, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
-        if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); throw Cant("The microphone is in use") }
+        // Unprocessed keeps the high tones. Phones without it get the next plainest source.
+        val r = listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC).firstNotNullOfOrNull { from ->
+            AudioRecord(from, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size).let { if (it.state == AudioRecord.STATE_INITIALIZED) it else { it.release(); null } }
+        } ?: throw Cant("The microphone is in use")
         val sum = DoubleArray(N / 2)
         var n = 0
+        var silent = true
         try {
             r.startRecording()
             val b = ShortArray(N)
@@ -36,6 +39,7 @@ object Sensors {
                 var got = 0
                 while (got < N) { val k = r.read(b, got, N - got); if (k <= 0) break; got += k }
                 if (got < N) break
+                if (silent) silent = b.all { it.toInt() == 0 }
                 val p = power(b)
                 for (i in p.indices) sum[i] += p[i]
                 n++
@@ -43,14 +47,10 @@ object Sensors {
             }
         } finally { runCatching { r.stop() }; r.release() }
         if (n == 0) throw Cant("The microphone gave no sound")
-        val hz = RATE.toDouble() / N
-        fun db(v: Double) = 10 * log10(v / n + 1e-9)
-        val high = (17_500 / hz).toInt()..(22_500 / hz).toInt()
-        val floor = high.map { db(sum[it]) }.sorted()[high.count() / 2]
-        val top = high.maxBy { sum[it] }
-        val over = db(sum[top]) - floor
+        // Android hands out pure silence when the microphone is switched off. That must not count as quiet.
+        if (silent) throw Cant("The microphone gives only silence. Turn on microphone access in Android’s quick settings.")
+        val (khz, over) = loudest(sum, n)
         val beacon = over > 18
-        val khz = (top * hz / 100).roundToInt() / 10.0
         return Outcome(
             if (beacon) "leak" else "ok", if (beacon) "Beacon at $khz kHz" else "Quiet above 17 kHz",
             mapOf("bars" to bars(sum, n), "khz" to if (beacon) khz else null, "over" to over.roundToInt()),
@@ -58,10 +58,22 @@ object Sensors {
         )
     }
 
-    /** 96 bars from 0 to 24 kHz, in dB. */
-    private fun bars(p: DoubleArray, n: Int): List<Int> { val w = p.size / 96; return List(96) { i -> (10 * log10((i * w until (i + 1) * w).maxOf { p[it] } / n + 1e-9)).roundToInt() } }
+    private fun db(v: Double, n: Int) = 10 * log10(v / n + 1e-9)
 
-    private fun power(x: ShortArray): DoubleArray {
+    /** The strongest tone people can't hear, in kHz, and how many dB it stands over its surroundings. */
+    internal fun loudest(sum: DoubleArray, n: Int): Pair<Double, Double> {
+        val hz = RATE.toDouble() / N
+        val high = (17_500 / hz).toInt()..(22_500 / hz).toInt()
+        val floor = high.map { db(sum[it], n) }.sorted()[high.count() / 2]
+        val top = high.maxBy { sum[it] }
+        return (top * hz / 100).roundToInt() / 10.0 to db(sum[top], n) - floor
+    }
+
+    /** 96 bars from 0 to 24 kHz, in dB. */
+    internal fun bars(p: DoubleArray, n: Int) = List(96) { i -> db((i * p.size / 96 until (i + 1) * p.size / 96).maxOf { p[it] }, n).roundToInt() }
+
+    /** How strong each tone is, from 4096 samples. */
+    internal fun power(x: ShortArray): DoubleArray {
         val re = DoubleArray(N) { x[it] * (.5 - .5 * cos(2 * PI * it / (N - 1))) }
         val im = DoubleArray(N)
         var j = 0
@@ -95,8 +107,8 @@ object Sensors {
                 if (e.timestamp - last < 100_000_000) return
                 last = e.timestamp
                 val v = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]).roundToInt()
-                synchronized(all) { if (all.size < 3000) all += v }
-                job.say(mapOf("ut" to v))
+                val recent = synchronized(all) { if (all.size < 3100) all += v; all.takeLast(150) }
+                job.say(mapOf("ut" to v, "values" to recent, "start" to synchronized(all) { all.take(10).average().roundToInt() }))
             }
         }
         sm.registerListener(l, s, SensorManager.SENSOR_DELAY_UI)

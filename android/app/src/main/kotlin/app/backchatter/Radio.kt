@@ -42,9 +42,9 @@ object Radio {
         "SAE" in caps && "PSK" in caps.replace("SAE", "") -> "WPA2/WPA3"
         "SAE" in caps -> "WPA3"
         "EAP" in caps -> "Enterprise"
+        "OWE" in caps -> "Enhanced open"
         "RSN" in caps || "WPA2" in caps -> "WPA2"
         "WPA" in caps -> "WPA"
-        "OWE" in caps -> "Enhanced open"
         else -> "Open"
     }
 
@@ -55,11 +55,13 @@ object Radio {
         if (!wm.isWifiEnabled && !wm.isScanAlwaysAvailable) throw Cant("Turn on Wi-Fi first")
         if (!c.getSystemService(LocationManager::class.java).isLocationEnabled) throw Cant("Android only lists networks while Location is on")
         val done = CountDownLatch(1)
-        val r = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = done.countDown() }
+        var fresh = false
+        val r = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { fresh = i.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false); done.countDown() } }
         c.registerReceiver(r, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
         @Suppress("DEPRECATION") val started = wm.startScan()
-        if (started) done.await(12, TimeUnit.SECONDS)
+        if (started) for (i in 1..48) { job.say(mapOf("part" to i / 48.0)); if (done.await(250, TimeUnit.MILLISECONDS) || job.stopped) break }
         c.unregisterReceiver(r)
+        if (job.stopped) throw Cant("Stopped before it finished")
         @Suppress("DEPRECATION") val using = wm.connectionInfo?.bssid?.takeIf { it != "02:00:00:00:00:00" }
         val now = System.currentTimeMillis()
         val at = Tools.where(c)
@@ -67,12 +69,15 @@ object Radio {
             mapOf("ssid" to (it.SSID ?: ""), "bssid" to it.BSSID, "level" to it.level, "channel" to channel(it.frequency), "band" to if (it.frequency < 3000) "2.4 GHz" else if (it.frequency < 5925) "5 GHz" else "6 GHz", "security" to security(it.capabilities ?: ""), "using" to (it.BSSID == using))
         }
         val open = setOf("Open", "WEP")
+        // Enhanced open often sits next to a plain open twin of the same network. That pair is normal.
+        val locked = { s: Any? -> s !in open && s != "Enhanced open" }
         val copies = HashMap<String, String>()
         nets.groupBy { it["ssid"] as String }.filter { it.key.isNotEmpty() }.forEach { (name, l) ->
             val weak = l.filter { it["security"] in open }
-            if (weak.isNotEmpty() && weak.size < l.size) weak.forEach { copies[it["bssid"] as String] = "Another $name here uses ${l.first { x -> x["security"] !in open }["security"]}" }
+            val strong = l.firstOrNull { locked(it["security"]) }
+            if (weak.isNotEmpty() && strong != null) weak.forEach { copies[it["bssid"] as String] = "Another $name here uses ${strong["security"]}" }
             // The same name was locked on an earlier day.
-            else if (weak.isNotEmpty()) store.all("SELECT data FROM seen WHERE kind = 'wifi' AND json_extract(data, '$.ssid') = ?", name).map { org.json.JSONObject(it["data"] as String).optString("security") }.firstOrNull { it.isNotEmpty() && it !in open }
+            else if (weak.isNotEmpty()) store.all("SELECT data FROM seen WHERE kind = 'wifi' AND json_extract(data, '$.ssid') = ?", name).map { org.json.JSONObject(it["data"] as String).optString("security") }.firstOrNull { it.isNotEmpty() && locked(it) }
                 ?.let { s -> weak.forEach { copies[it["bssid"] as String] = "$name used $s before" } }
         }
         store.transact { nets.forEach { Tools.saw(store, "wifi", it["bssid"] as String, now, at, it["level"] as Int, mapOf("ssid" to it["ssid"], "channel" to it["channel"], "security" to it["security"])) } }
@@ -84,7 +89,7 @@ object Radio {
         val n = nets.size
         return Outcome(
             if (copies.isNotEmpty()) "stop" else if (found.isNotEmpty()) "wait" else "ok", if (copies.isNotEmpty()) (if (copies.size == 1) "1 copycat network" else "${copies.size} copycat networks") else if (n == 1) "1 network, no copycats" else "$n networks, no copycats",
-            mapOf("nets" to nets.map { it + ("copy" to copies[it["bssid"]]) }, "old" to !started), found,
+            mapOf("nets" to nets.map { it + ("copy" to copies[it["bssid"]]) }, "old" to !fresh), found,
         )
     }
 
@@ -92,10 +97,14 @@ object Radio {
 
     private val APPLE = mapOf(0x02 to "iBeacon", 0x07 to "AirPods", 0x09 to "Apple TV or speaker", 0x0c to "Apple device", 0x10 to "Apple device", 0x0f to "Apple device", 0x12 to "Find My tag")
 
+    /** The short number of a standard service. A maker's own long one has none. */
+    private fun short(u: java.util.UUID) = u.toString().let { if (it.startsWith("0000") && it.endsWith("-0000-1000-8000-00805f9b34fb")) it.substring(4, 8) else "" }
+    private fun metres(level: Int) = (10.0.pow((-59 - level) / 25.0) * 10).roundToInt() / 10.0
+
     private fun kind(r: ScanResult): Pair<String, Boolean> {
         val rec = r.scanRecord ?: return "Unknown device" to false
-        val data = rec.serviceData.orEmpty().mapKeys { it.key.uuid.toString().substring(4, 8) }
-        val ids = rec.serviceUuids.orEmpty().map { it.uuid.toString().substring(4, 8) } + data.keys
+        val data = rec.serviceData.orEmpty().mapKeys { short(it.key.uuid) }
+        val ids = rec.serviceUuids.orEmpty().map { short(it.uuid) } + data.keys
         rec.getManufacturerSpecificData(0x004c)?.let { a ->
             // A long Find My message means the tag is away from its owner.
             if (a.isNotEmpty()) { val t = a[0].toInt() and 255; return (APPLE[t] ?: "Apple device") to (t == 0x12 && a.size >= 25) }
@@ -125,7 +134,7 @@ object Radio {
         }
         val s = a.bluetoothLeScanner ?: throw Cant("Turn on Bluetooth first")
         s.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
-        for (i in 1..24) { if (!job.rest(500) || failed != 0) break; job.say(mapOf("part" to i / 24.0, "n" to heard.size)) }
+        for (i in 1..24) { if (!job.rest(500) || failed != 0) break; job.say(mapOf("part" to i / 24.0, "n" to heard.size, "devices" to heard.values.sortedByDescending { it.rssi }.take(30).map { r -> kind(r).let { (k, tag) -> mapOf("key" to r.device.address, "kind" to k, "name" to r.scanRecord?.deviceName, "tag" to tag, "level" to r.rssi, "metres" to metres(r.rssi)) } })) }
         runCatching { s.stopScan(cb) }
         if (failed != 0) throw Cant("Android didn’t start the Bluetooth search")
         val now = System.currentTimeMillis()
@@ -141,7 +150,7 @@ object Radio {
                 val been = if (tag) store.all("SELECT at, lat, lon FROM place WHERE kind = 'ble' AND key = ? ORDER BY at", key) else emptyList()
                 val places = spots(been)
                 val follows = places.size >= 2 && (been.last()["at"] as Long) - (been.first()["at"] as Long) > 20 * 60_000
-                out += mapOf("key" to key, "kind" to kind, "name" to name, "tag" to tag, "level" to r.rssi, "metres" to (10.0.pow((-59 - r.rssi) / 25.0) * 10).roundToInt() / 10.0, "follows" to follows, "places" to places.size, "since" to been.firstOrNull()?.get("at"))
+                out += mapOf("key" to key, "kind" to kind, "name" to name, "tag" to tag, "level" to r.rssi, "metres" to metres(r.rssi), "follows" to follows, "places" to places.size, "since" to been.firstOrNull()?.get("at"))
                 if (follows) found += Finding("ble:$key", "stop", "A tag was near you in ${places.size} places", "$kind, first noticed ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(been.first()["at"])}.", "Look in your bag, coat and car. If it isn’t yours, take out its battery, and ask the police if you feel unsafe.")
             }
         }
@@ -176,13 +185,15 @@ object Radio {
         })
         done.await(10, TimeUnit.SECONDS)
         fun n(v: Int) = v.takeIf { it != CellInfo.UNAVAILABLE }
+        // -140 stands for no strength given.
+        fun dbm(v: Int) = if (v in -140..-20) v else -140
         return (got ?: tm.allCellInfo.orEmpty()).mapNotNull { i ->
             val own = i.isRegistered
             when (i) {
-                is CellInfoLte -> i.cellIdentity.let { mapOf("gen" to "4G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to n(it.ci)?.toLong(), "code" to n(it.pci), "channel" to n(it.earfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to i.cellSignalStrength.dbm) }
-                is CellInfoNr -> (i.cellIdentity as CellIdentityNr).let { mapOf("gen" to "5G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to it.nci.takeIf { x -> x != CellInfo.UNAVAILABLE_LONG }, "code" to n(it.pci), "channel" to n(it.nrarfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to (i.cellSignalStrength as CellSignalStrengthNr).dbm) }
-                is CellInfoWcdma -> i.cellIdentity.let { mapOf("gen" to "3G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.psc), "channel" to n(it.uarfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to i.cellSignalStrength.dbm) }
-                is CellInfoGsm -> i.cellIdentity.let { mapOf("gen" to "2G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.bsic), "channel" to n(it.arfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to i.cellSignalStrength.dbm) }
+                is CellInfoLte -> i.cellIdentity.let { mapOf("gen" to "4G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to n(it.ci)?.toLong(), "code" to n(it.pci), "channel" to n(it.earfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm)) }
+                is CellInfoNr -> (i.cellIdentity as CellIdentityNr).let { mapOf("gen" to "5G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to it.nci.takeIf { x -> x != CellInfo.UNAVAILABLE_LONG }, "code" to n(it.pci), "channel" to n(it.nrarfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm((i.cellSignalStrength as CellSignalStrengthNr).dbm)) }
+                is CellInfoWcdma -> i.cellIdentity.let { mapOf("gen" to "3G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.psc), "channel" to n(it.uarfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm)) }
+                is CellInfoGsm -> i.cellIdentity.let { mapOf("gen" to "2G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.bsic), "channel" to n(it.arfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm)) }
                 else -> null
             }
         }
@@ -267,7 +278,7 @@ object Radio {
         val bad = signs.size >= 2 || signs.any { it.startsWith("An app") }
         return Outcome(
             if (bad) "stop" else if (signs.isNotEmpty()) "wait" else if (p == null) "none" else "ok",
-            if (bad) "Position may be faked" else if (p == null) "${heard.size} heard, no position" else if (signs.isNotEmpty()) "1 odd sign" else "No spoofing",
+            if (bad) "Position may be faked" else if (p == null) "${heard.size} heard, no position" else if (signs.isNotEmpty()) "1 odd sign" else "No sign of faking",
             mapOf("sats" to sats, "signs" to signs, "lat" to p?.latitude, "lon" to p?.longitude, "accuracy" to p?.accuracy),
             if (bad) listOf(Finding("sat:spoof", "stop", "Your position may be faked", signs.joinToString(". ") + ".", "Don’t rely on maps here. Check for apps that may set a mock location in Developer options.")) else emptyList(),
         )
