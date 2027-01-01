@@ -40,7 +40,7 @@ Some apps can't be blocked, because it could lock you out of your phone: parts o
 
 ## Traffic
 
-Traffic lists connections as they happen. Each one has its app, server, port, size and duration. Filter by trackers, missing encryption, open connections or no answer. Tap **Hold the list still** to read while new ones keep arriving.
+Traffic lists connections as they happen. Each one has its app, server, port, size and duration. Filter by trackers, missing encryption, open connections or no answer. Scroll down to read while new ones keep arriving: the list stays where it is and shows how many wait at the top.
 
 Server names come from the start of the encrypted handshake, from plain HTTP requests, or from an earlier DNS answer. When none of these gives a name, you see the address.
 

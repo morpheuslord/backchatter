@@ -251,9 +251,9 @@ def main() -> int:
     time.sleep(12)
     shot("1-welcome")
     w = words()
-    check("The first screen shows", "See what your apps say" in w, w)
+    check("The first screen shows", "See which apps use the internet" in w, w)
     check("Nothing watches before the owner turns it on", not watching())
-    tap("Allow")
+    tap("Turn on")  # Usage access and background use are granted above, so this is the step that is open
     if not wait(watching, 6):
         tap("OK", 3)  # Android's own question about the VPN slot
     good = wait(watching)
@@ -262,7 +262,7 @@ def main() -> int:
         shot("2-not-on")
         why()
     shot("2-allowed")
-    tap("Start")
+    tap("Start", 3) or tap("Skip all", 2)
 
     if not good:
         tap("Turn on", 3)
