@@ -191,7 +191,7 @@ object TestCopy {
                             return
                         }
                         runCatching { app.unregisterReceiver(this) }
-                        if (status != PackageInstaller.STATUS_SUCCESS) android.util.Log.w("Backchatter", "Install status $status")
+                        if (status != PackageInstaller.STATUS_SUCCESS) android.util.Log.w("Backchatter", "Install status $status") // nosemgrep: kotlin-log-with-values (only a number)
                         Live.tell("copy", mapOf("pkg" to pkg, "done" to true, "ok" to (status == PackageInstaller.STATUS_SUCCESS), "why" to why(status, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), original)))
                     }
                 }
