@@ -4,6 +4,7 @@ import 'apps.dart';
 import 'captures.dart';
 import 'home.dart';
 import 'intercept.dart';
+import 'licences.dart';
 import 'nfc.dart';
 import 'phone.dart';
 import 'tool_screens.dart';
@@ -21,6 +22,7 @@ void main() {
     final dark = pref == 'dark' || (pref != 'light' && WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);
     return FailPage(d, dark ? Tones.night : Tones.day);
   };
+  registerLicences();
   Phone.it.start();
   runApp(const Backchatter());
 }
