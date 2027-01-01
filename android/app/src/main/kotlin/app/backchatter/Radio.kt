@@ -251,7 +251,7 @@ object Radio {
         "type" to h.kind, "own" to h.own, "tag" to (if (h.tag) h.kind else null),
         "raw" to h.raw, "fields" to h.fields?.let { runCatching { org.json.JSONObject(it) }.getOrNull() },
         "unknown" to h.unknown?.let { runCatching { org.json.JSONArray(it) }.getOrNull() },
-        "place" to place?.let { mapOf("lat" to it.latitude, "lon" to it.longitude) }, "at" to at,
+        "place" to place?.let { mapOf("lat" to it.latitude, "lon" to it.longitude, "accuracy" to it.accuracy.toDouble()) }, "at" to at,
     )
 
     /** Writes a ble_seen row and sends the record, both kept one day. [c] null skips sending (tests). */
@@ -260,7 +260,7 @@ object Radio {
         store.put(
             "ble_seen", "address" to h.key, "name" to h.name, "dbm" to h.rssi, "tx" to h.tx, "company" to h.company,
             "type" to h.kind, "own" to (if (h.own) 1 else 0), "tag" to (if (h.tag) h.kind else null), "raw" to h.raw,
-            "fields" to h.fields, "unknown" to h.unknown, "place" to place?.let { org.json.JSONObject(mapOf("lat" to it.latitude, "lon" to it.longitude)).toString() }, "at" to at,
+            "fields" to h.fields, "unknown" to h.unknown, "place" to place?.let { org.json.JSONObject(mapOf("lat" to it.latitude, "lon" to it.longitude, "accuracy" to it.accuracy.toDouble())).toString() }, "at" to at,
         )
         if (c != null) runCatching {
             val id = java.util.UUID.nameUUIDFromBytes("ble:${h.key}:${h.fp()}".toByteArray()).toString()
@@ -327,7 +327,7 @@ object Radio {
             // A place found a moment later is worth the wait.
             val l = heard.values.filter { h -> (!h.kept && (all || spot.at != null || now - h.first > 10_000)) || h.tag && h.kept && now - h.marked > 30_000 && now - h.last < 30_000 }
             if (l.isNotEmpty()) store.transact { for (h in l) {
-                if (!h.kept) { h.kept = true; Tools.saw(store, "ble", h.key, now, spot.at, h.level.roundToInt(), mapOf("kind" to h.kind, "name" to h.name, "tag" to h.tag)) } else Tools.place(store, "ble", h.key, now, spot.at, h.level.roundToInt())
+                if (!h.kept) { h.kept = true; Tools.saw(store, "ble", h.key, now, spot.at, h.level.roundToInt(), mapOf("kind" to h.kind, "name" to h.name, "tag" to h.tag, "tx" to h.tx)) } else Tools.place(store, "ble", h.key, now, spot.at, h.level.roundToInt())
                 if (!h.tag) continue
                 h.marked = now
                 val been = store.all("SELECT at, lat, lon FROM place WHERE kind = 'ble' AND key = ? ORDER BY at", h.key)

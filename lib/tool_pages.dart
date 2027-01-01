@@ -195,6 +195,7 @@ class _BleBodyState extends State<BleBody> with _Rows {
       ],
       if (bad.isNotEmpty) Note('${bad.length == 1 ? 'A tag was' : '${bad.length} tags were'} with you in several places.', state: 'stop'),
       if (!live && widget.d['located'] == false) const Note('Turn on Location and allow it, so that Backchatter can notice a tag that goes where you go.'),
+      if (all.isNotEmpty) Line(icon: LucideIcons.map, title: 'Devices on a map', sub: 'Where you heard them, and our guess at where they stand', onTap: () => context.go(MapPage('ble', now: all))),
       for (final r in most) _row(r),
       if (rows.length > most.length) say(context, 'And ${rows.length - most.length} more that are further away.'),
       if (tab == 1 && tags.isEmpty) const Empty(LucideIcons.tag, 'No tags', 'Tracking tags that are away from their owner show up here. Backchatter warns when one turns up with you in several places.')

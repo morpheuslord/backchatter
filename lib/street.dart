@@ -53,6 +53,11 @@ double rssiMetres(int level, {String? band, int? channel, double n = 3, double a
   return pow(10, (a - level) / (10 * n)).toDouble().clamp(0.5, 5000);
 }
 
+/// The one-metre reference for a Bluetooth device on 2.4 GHz: the same figure Wi-Fi uses, shifted by the advertised
+/// transmit power when the advertisement carries one. A device that shouts from farther still reads as close, so a
+/// stronger transmitter means a longer guessed distance for the same strength. Bounded, because the field is hostile.
+double bleAt1m(num? tx) => -40 + (tx == null ? 0 : tx.toDouble().clamp(-60.0, 20.0));
+
 /// A rough distance in metres to the serving tower from its timing advance, the round-trip delay the tower measures.
 /// One 4G step is about 78 m, one 2G step about 554 m. Null for a tower that gives none, or a kind without it.
 double? taMetres(int? ta, String? gen) => ta == null || ta < 0 ? null : switch (gen) { '4G' => ta * 78.125, '2G' => ta * 553.5, _ => null };
@@ -147,9 +152,11 @@ class Ground {
     return g;
   }
 
-  /// Turns each heard spot of a network into a spot with its rough distance, from that network's band and channel.
+  /// Turns each heard spot of a network or device into a spot with its rough distance. Wi-Fi goes by band and channel;
+  /// Bluetooth is a 2.4 GHz signal, so it uses the same log-distance model with the advertised transmit power when given.
   Iterable<Range> _ranges(String key, List<Heard> heard) {
     final s = seen[key];
+    if (kind == 'ble') { final a = bleAt1m(s?['tx'] as num?); return [for (final h in heard) (lat: h.lat, lon: h.lon, dist: rssiMetres(h.level, at1m: a), level: h.level)]; }
     final band = s?['band'] as String?, ch = (s?['channel'] as num?)?.toInt();
     return [for (final h in heard) (lat: h.lat, lon: h.lon, dist: rssiMetres(h.level, band: band, channel: ch), level: h.level)];
   }
@@ -476,7 +483,9 @@ class _PlacesMapState extends State<PlacesMap> {
   String? only, trouble;
   bool asking = false, walking = false;
   bool get cell => widget.kind == 'cell';
-  String key(Rec r) => cell ? towerKey(r) : '${r['bssid']}';
+  bool get ble => widget.kind == 'ble';
+  IconData get _icon => cell ? LucideIcons.radioTower : ble ? LucideIcons.bluetooth : LucideIcons.wifi;
+  String key(Rec r) => cell ? towerKey(r) : ble ? '${r['key']}' : '${r['bssid']}';
   bool _shows(String k) => only == null || only == k;
 
   @override
@@ -526,7 +535,7 @@ class _PlacesMapState extends State<PlacesMap> {
     bool odd(Rec r, String k) => r['odd'] == true || r['copy'] != null || alarms.contains('${widget.kind}:$k');
     Spot spot(String k, Near at, {required bool ours}) {
       final r = heard[k] ?? g.seen[k] ?? const {};
-      return Spot(k, _name(r), at, cell ? LucideIcons.radioTower : LucideIcons.wifi, ours: ours, strong: only == k || (cell ? r['own'] == true : r['using'] == true), odd: odd(r, k));
+      return Spot(k, _name(r), at, _icon, ours: ours, strong: only == k || (cell ? r['own'] == true : ble ? r['follows'] == true || r['tag'] == true : r['using'] == true), odd: odd(r, k));
     }
     final spots = [
       for (final e in g.guesses.entries) if (_shows(e.key)) spot(e.key, e.value, ours: true),
@@ -534,18 +543,19 @@ class _PlacesMapState extends State<PlacesMap> {
     ];
     // Transmitters heard right now whose place isn't known, to draw as rings around the phone.
     final rings = <Reach>[];
-    // Wi-Fi heard from where you stand, sorted by how far off it probably is.
+    // Wi-Fi or Bluetooth heard from where you stand, sorted by how far off it probably is.
     final reach = <({Rec r, String key, double dist, bool measured})>[];
     if (!cell) {
       for (final r in widget.now) {
-        final rtt = (r['rtt'] as num?)?.toDouble();
-        final dist = rtt ?? rssiMetres(((r['level'] as num?) ?? -100).toInt().clamp(-140, -1), band: r['band'] as String?, channel: (r['channel'] as num?)?.toInt());
-        reach.add((r: r, key: '${r['bssid']}', dist: dist, measured: rtt != null));
+        final rtt = ble ? null : (r['rtt'] as num?)?.toDouble();
+        final lvl = ((r['level'] as num?) ?? -100).toInt().clamp(-140, -1);
+        final dist = rtt ?? (ble ? rssiMetres(lvl, at1m: bleAt1m(g.seen[key(r)]?['tx'] as num?)) : rssiMetres(lvl, band: r['band'] as String?, channel: (r['channel'] as num?)?.toInt()));
+        reach.add((r: r, key: key(r), dist: dist, measured: rtt != null));
       }
       reach.sort((a, b) => a.dist.compareTo(b.dist));
       for (final x in reach) {
-        if (!_shows(x.key) || g.guesses.containsKey(x.key)) continue; // a placed network is a marker, not a ring
-        rings.add((id: x.key, name: _name(x.r), metres: x.dist, measured: x.measured, hot: x.r['using'] == true || only == x.key, odd: odd(x.r, x.key)));
+        if (!_shows(x.key) || g.guesses.containsKey(x.key)) continue; // a placed network or device is a marker, not a ring
+        rings.add((id: x.key, name: _name(x.r), metres: x.dist, measured: x.measured, hot: (ble ? x.r['follows'] == true || x.r['tag'] == true : x.r['using'] == true) || only == x.key, odd: odd(x.r, x.key)));
       }
     } else {
       // The serving tower's timing advance is a measured distance from the phone, drawn as a ring around it.
@@ -558,17 +568,17 @@ class _PlacesMapState extends State<PlacesMap> {
     if (cell || only != null) { for (final e in g.heard.entries) { if (_shows(e.key)) { for (final h in e.value) { if (h.level > -140) { final c = ((h.lat * 3000).round(), (h.lon * 3000).round()); if (h.level > (best[c]?.level ?? -999)) best[c] = h; } } } } }
     final map = StreetMap(
       spots: spots, tracks: best.values.toList(), rings: rings, here: here, name: '${widget.kind}${widget.only ?? ''}', height: widget.full ? null : 420, menu: menu,
-      label: 'Map with ${many(spots.length, cell ? 'tower' : 'network')}, ${many(rings.length, 'distance ring')} and ${many(best.length, 'place')} where they were heard',
+      label: 'Map with ${many(spots.length, cell ? 'tower' : ble ? 'device' : 'network')}, ${many(rings.length, 'distance ring')} and ${many(best.length, 'place')} where they were heard',
       pick: (s) => show(g, s.id), many: (l) => choose(g, l),
       grow: widget.full ? null : () => context.go(MapPage(widget.kind, now: widget.now, here: here, only: only)),
     );
     final notes = [
       if (Phone.it.prefs['mapTiles'] == null) Note('The streets come from OpenStreetMap, piece by piece. Its server sees your internet address and roughly which area you look at. Nothing is loaded until you allow it.', icon: LucideIcons.map, action: 'Load the streets', onAction: () => mapSwitch('mapTiles', true)),
-      if (only != null) Line(icon: cell ? LucideIcons.radioTower : LucideIcons.wifi, title: 'Only ${_name(heard[only] ?? g.seen[only] ?? const {})}', sub: '${many(best.length, 'place')} where you heard it', end: widget.only != null ? null : Btn('Show all', () => setState(() => only = null), kind: Kind.outline)),
+      if (only != null) Line(icon: _icon, title: 'Only ${_name(heard[only] ?? g.seen[only] ?? const {})}', sub: '${many(best.length, 'place')} where you heard it', end: widget.only != null ? null : Btn('Show all', () => setState(() => only = null), kind: Kind.outline)),
       _legend(context, spots, rings, best.isNotEmpty),
       if (trouble != null) Note('$trouble. The other towers haven’t been looked up.', state: 'wait', action: 'Try again', onAction: () { trouble = null; ask(); }),
     ];
-    final tail = cell ? _cellTail(context, g, here) : _wifiTail(context, g, here, reach);
+    final tail = cell ? _cellTail(context, g, here) : ble ? _bleTail(context, g, here, reach) : _wifiTail(context, g, here, reach);
     if (widget.full) return Column(children: [Expanded(child: map), ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .42), child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...notes, ...tail, const SizedBox(height: 8)])))]);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [map, ...notes, ...tail]);
   }
@@ -618,19 +628,58 @@ class _PlacesMapState extends State<PlacesMap> {
     ];
   }
 
+  List<Widget> _bleTail(BuildContext context, Ground g, Near? here, List<({Rec r, String key, double dist, bool measured})> reach) {
+    final l = [for (final x in reach) if (_shows(x.key)) x], placed = g.guesses.length, total = max(g.seen.length, placed);
+    return [
+      if (here == null) const Note('Turn on Location and allow it, so the map can show how far each device is.', state: 'wait'),
+      Line(
+        icon: LucideIcons.footprints, lines: 4, onTap: () => setState(() => walking = !walking),
+        title: 'Walk around to place them', end: Icon(walking ? LucideIcons.chevronUp : LucideIcons.chevronDown, size: 18, color: context.t.faint),
+        sub: '${many(_spotsGathered(g), 'spot')} so far, $placed of $total devices placed. From one spot only the distance is known, so walk a little and the rest settle onto the map.',
+      ),
+      if (walking) ...[
+        for (final x in l) if (!g.guesses.containsKey(x.key)) Line(
+          icon: LucideIcons.circleDashed, title: _name(x.r), lines: 2,
+          sub: () { final n = _distinct(g.heard[x.key]); return n < 2 ? 'Heard from 1 spot. Walk on to place it.' : 'Heard from ${many(n, 'spot')}, needs 3 apart.'; }(),
+          end: figure(context, roughly(x.dist).replaceFirst('about ', '~')),
+        ),
+        if (l.every((x) => g.guesses.containsKey(x.key))) say(context, 'Every device heard now has a place. Keep walking to place the ones heard earlier.', top: 0),
+      ],
+      if (l.isNotEmpty) ...[
+        const Head('By distance', top: 12),
+        for (final x in l) Line(
+          lead: Icon(g.guesses.containsKey(x.key) ? LucideIcons.mapPin : LucideIcons.circleDashed, size: 20, color: context.t.ink),
+          title: _name(x.r), lines: 2, onTap: () => show(g, x.key),
+          sub: '${roughly(x.dist)} away, guessed${g.guesses.containsKey(x.key) ? ', placed on the map' : ''}',
+          end: figure(context, '${x.r['level']} dBm'),
+        ),
+        say(context, 'Distances are rough, guessed from the strength. Bluetooth tags can’t be measured, so from one spot the direction isn’t known and each device is a ring, not a point.'),
+      ] else if (g.guesses.isEmpty) say(context, 'Devices appear here once you scan with Location on.'),
+    ];
+  }
+
   int _distinct(List<Heard>? l) => l == null ? 0 : {for (final h in l) ((h.lat * 111320 / 25).floor(), (h.lon * 111320 * cos(h.lat * pi / 180) / 25).floor())}.length;
 
   /// When a tap catches several transmitters at one point, the owner picks which to open.
   void choose(Ground g, List<Spot> l) => sheet(context, 'Several here', (c) => [
-    for (final s in l) Line(icon: cell ? LucideIcons.radioTower : LucideIcons.wifi, title: s.name, sub: s.id, lines: 2, onTap: () { Navigator.pop(c); show(g, s.id); }),
+    for (final s in l) Line(icon: _icon, title: s.name, sub: s.id, lines: 2, onTap: () { Navigator.pop(c); show(g, s.id); }),
   ]);
 
-  String _name(Rec r) => cell ? towerName(r) : '${r['ssid'] ?? ''}'.isEmpty ? 'Hidden network' : '${r['ssid']}';
+  String _name(Rec r) => cell ? towerName(r) : ble ? ('${r['name'] ?? ''}'.trim().isEmpty ? '${r['kind'] ?? 'Bluetooth device'}' : '${r['name']}') : '${r['ssid'] ?? ''}'.isEmpty ? 'Hidden network' : '${r['ssid']}';
 
   void show(Ground g, String k) {
     setState(() => only = k);
     final r = {...?g.seen[k], ...?widget.now.where((r) => key(r) == k).firstOrNull};
     if (cell) { showTower(context, r); return; }
+    if (ble) {
+      final at = g.guesses[k], lvl = (r['level'] as num?)?.toInt();
+      final dist = lvl == null ? null : rssiMetres(lvl.clamp(-140, -1), at1m: bleAt1m(r['tx'] as num?));
+      sheet(context, _name(r), (c) => [
+        Facts([('Kind', r['kind'] as String?), ('Distance', dist == null ? null : '${roughly(dist)} away, guessed from strength'), ('Strength', lvl == null ? null : '$lvl dBm'), ('Address', k), ('First seen', r['first'] is int ? when(r['first'] as int) : null), ('Times seen', r['n'] == null ? null : '${r['n']}')]),
+        if (at != null) _openLine(c, 'Our guess', at, _name(r)) else if (dist != null) say(c, 'Heard from where you stand. The distance is rough; the direction isn’t known from one spot. Walk around and Backchatter can place it on the map.'),
+      ]);
+      return;
+    }
     final at = g.guesses[k], rtt = (r['rtt'] as num?)?.toDouble(), lvl = (r['level'] as num?)?.toInt();
     final dist = rtt ?? (lvl == null ? null : rssiMetres(lvl.clamp(-140, -1), band: r['band'] as String?, channel: (r['channel'] as num?)?.toInt()));
     sheet(context, _name(r), (c) => [
@@ -647,11 +696,11 @@ class _PlacesMapState extends State<PlacesMap> {
     Widget circ(bool solid) => SizedBox(width: 14, height: 14, child: CustomPaint(painter: _RingMark(t, solid)));
     return Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2), child: Wrap(spacing: 16, runSpacing: 5, children: [
       if (track) ...[k(dot('ok', 11), 'Strong here'), k(dot('wait', 9), 'Fair'), k(dot('stop', 7), 'Weak')],
-      if (l.any((s) => s.ours)) k(ring(true), cell ? 'Tower, our guess' : 'Network'),
+      if (l.any((s) => s.ours)) k(ring(true), cell ? 'Tower, our guess' : ble ? 'Device, our guess' : 'Network'),
       if (l.any((s) => !s.ours)) k(ring(false), 'Tower, from BeaconDB'),
       if (rings.any((x) => !x.measured)) k(circ(false), 'Distance only'),
       if (rings.any((x) => x.measured)) k(circ(true), cell ? 'Measured, timing advance' : 'Measured, Wi-Fi RTT'),
-      if (l.any((s) => s.strong && only == null)) k(Container(width: 13, height: 13, decoration: BoxDecoration(color: t.ink, shape: BoxShape.circle)), 'In use'),
+      if (l.any((s) => s.strong && only == null)) k(Container(width: 13, height: 13, decoration: BoxDecoration(color: t.ink, shape: BoxShape.circle)), ble ? 'Tag' : 'In use'),
       if (l.any((s) => s.odd)) k(Icon(LucideIcons.circleAlert, size: 14, color: t.stop), 'Looks odd'),
       if (widget.here != null || here != null) k(dot('read', 11), 'You'),
     ]));
@@ -687,7 +736,7 @@ class MapPage extends StatelessWidget {
   final String? only;
   @override
   Widget build(BuildContext context) => Scaffold(body: SafeArea(child: Column(children: [
-    SizedBox(height: 52, child: Row(children: [Tap(LucideIcons.arrowLeft, 'Back', () => Navigator.maybePop(context)), const SizedBox(width: 2), Expanded(child: Semantics(header: true, child: Text(kind == 'cell' ? 'Towers on the map' : 'Networks on the map', maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(18.5, w: 600, c: context.t.ink))))])),
+    SizedBox(height: 52, child: Row(children: [Tap(LucideIcons.arrowLeft, 'Back', () => Navigator.maybePop(context)), const SizedBox(width: 2), Expanded(child: Semantics(header: true, child: Text(kind == 'cell' ? 'Towers on the map' : kind == 'ble' ? 'Devices on the map' : 'Networks on the map', maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(18.5, w: 600, c: context.t.ink))))])),
     Expanded(child: PlacesMap(kind, now: now, here: here, full: true, only: only)),
   ])));
 }
