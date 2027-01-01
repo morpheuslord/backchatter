@@ -22,6 +22,7 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import android.util.Log
 import app.backchatter.engine.Forwarder
+import app.backchatter.engine.Resolvers
 import org.json.JSONArray
 import java.nio.channels.DatagramChannel
 import java.nio.channels.SocketChannel
@@ -42,6 +43,7 @@ class CaptureService : VpnService() {
     private var forwarder: Forwarder? = null
     private var monitor: Monitor? = null
     private var watch: ConnectivityManager.NetworkCallback? = null
+    private var route: ConnectivityManager.NetworkCallback? = null
     private var lostAt = 0L
     private var ticks = 0
     private var capture: Map<String, Any?>? = null
@@ -134,7 +136,7 @@ class CaptureService : VpnService() {
             .setBlocking(false).setMetered(false)
             .setConfigureIntent(open())
             .addDisallowedApplication(packageName)
-        dns().forEach { b.addDnsServer(it) }
+        val names = dns().also { l -> l.forEach { b.addDnsServer(it) } }.let(::Resolvers)
         val fd = try { b.establish() } catch (e: RuntimeException) { Log.e(TAG, "No tunnel", e); null }
         if (fd == null) { shut("no permission"); return false }
         tunnel = fd
@@ -146,6 +148,7 @@ class CaptureService : VpnService() {
             sink = m, policy = rules, mtu = MTU,
             // After the connection exists, or its first packet would belong to none and be left out.
             sent = { p -> grabber?.packet(p, p.size, true) },
+            reach = names::reach,
         ).also { forwarder = it }
         // A fresh spell: whole-packet capture for the server and the raw view, tied to this forwarder's flows.
         val run = java.util.UUID.randomUUID().toString()
@@ -155,7 +158,7 @@ class CaptureService : VpnService() {
         WifiLink.start(this, store)
         thread(name = "forward") { try { f.run() } catch (e: Exception) { Log.e(TAG, "Forwarder ended", e); worker.post { shut("error") } } }
         thread(name = "tunnel") { try { read(fd, f) } finally { fd.close() } }
-        follow()
+        follow(names)
         on = true
         wanted(this, true)
         worker.post(tick)
@@ -181,7 +184,7 @@ class CaptureService : VpnService() {
     }.flatMap { cm.getLinkProperties(it)?.dnsServers.orEmpty() }.filterNot { it.isLinkLocalAddress }.distinct()
         .ifEmpty { listOf(java.net.InetAddress.getByName("9.9.9.9")) }
 
-    private fun follow() {
+    private fun follow(names: Resolvers) {
         val networks = HashSet<Network>()
         val request = android.net.NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
         val c = object : ConnectivityManager.NetworkCallback() {
@@ -195,6 +198,12 @@ class CaptureService : VpnService() {
         }
         cm.registerNetworkCallback(request, c, worker)
         watch = c
+        // Backchatter itself is outside the tunnel, so its default network is the real one.
+        val d = object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(n: Network, p: android.net.LinkProperties) = names.use(p.dnsServers)
+        }
+        cm.registerDefaultNetworkCallback(d, worker)
+        route = d
     }
 
     private val tick = object : Runnable {
@@ -261,6 +270,7 @@ class CaptureService : VpnService() {
     private fun shut(how: String) {
         if (capture != null || how != "stopped") finish(how)
         watch?.let(cm::unregisterNetworkCallback); watch = null
+        route?.let(cm::unregisterNetworkCallback); route = null
         worker.removeCallbacks(tick)
         WifiLink.stop()
         grabber?.stop(); grabber = null

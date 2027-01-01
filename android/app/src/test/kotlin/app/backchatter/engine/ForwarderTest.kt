@@ -29,6 +29,7 @@ class ForwarderTest {
     private val closed = LinkedBlockingQueue<Flow>()
     private val sent = CopyOnWriteArrayList<Pair<Packet, Long?>>()
     private var lose: (Packet) -> Boolean = { false }
+    private var reach: (InetSocketAddress) -> InetSocketAddress = { it }
     private lateinit var forwarder: Forwarder
     private lateinit var loop: Thread
 
@@ -49,6 +50,7 @@ class ForwarderTest {
             sent = { b -> Packet.parse(b, b.size)!!.let { p ->
                 sent += p to forwarder.tapped(p.protocol, InetSocketAddress(p.src, p.srcPort), InetSocketAddress(p.dst, p.dstPort))?.id
             } },
+            reach = { reach(it) },
         )
         loop = thread { forwarder.run() }
     }
@@ -232,5 +234,33 @@ class ForwarderTest {
             assertEquals(listOf<Long?>(opened.single().id), sent.map { it.second })
             assertArrayEquals(ask, sent.single().first.data)
         }
+    }
+
+    /** Watching starts on the Wi-Fi at home, then the phone goes out. Until 1.0.0 no app found any name from there on. */
+    @Test fun `names are still found after the phone changed its network`() {
+        val home = InetAddress.getByName("192.168.1.1")
+        DatagramSocket(0, here).use { s ->
+            val r = Resolvers(listOf(home)).also { it.use(listOf(here)) }
+            reach = { to -> r.reach(to).let { if (it == to) it else InetSocketAddress(it.address, s.localPort) } }
+            give(Packet.udp(phone, 50002, home, 53, "ask".toByteArray()))
+            val d = DatagramPacket(ByteArray(100), 100); s.soTimeout = 5000; s.receive(d)
+            s.send(DatagramPacket("told".toByteArray(), 4, d.socketAddress))
+            val p = next()
+            assertEquals("told", String(p.data, p.payload, p.payloadLength))
+            assertEquals("the app hears from the server it asked", home, p.src); assertEquals(53, p.srcPort)
+        }
+    }
+
+    @Test fun `only the tunnel's own name servers move`() {
+        fun at(a: String, port: Int = 53) = InetSocketAddress(InetAddress.getByName(a), port)
+        val r = Resolvers(listOf(at("192.168.1.1").address, at("192.168.1.2").address))
+        assertEquals("nothing known yet", at("192.168.1.1"), r.reach(at("192.168.1.1")))
+        r.use(listOf(at("fe80::1").address, at("10.4.0.1").address))
+        assertEquals("one the whole network can reach first", at("10.4.0.1"), r.reach(at("192.168.1.1")))
+        assertEquals(at("10.4.0.1", 853), r.reach(at("192.168.1.1", 853)))
+        assertEquals("a page on the router stays", at("192.168.1.1", 80), r.reach(at("192.168.1.1", 80)))
+        assertEquals("a name server the app chose itself stays", at("1.1.1.1"), r.reach(at("1.1.1.1")))
+        r.use(listOf(at("192.168.1.2").address))
+        assertEquals(at("192.168.1.2"), r.reach(at("192.168.1.2"))); assertEquals(at("192.168.1.2"), r.reach(at("192.168.1.1")))
     }
 }
