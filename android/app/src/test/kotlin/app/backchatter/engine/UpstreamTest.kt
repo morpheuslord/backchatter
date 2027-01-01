@@ -38,6 +38,28 @@ class UpstreamTest {
         assertTrue(String(Upstream.connect("", 443), Charsets.ISO_8859_1).startsWith("CONNECT 0.0.0.0:443 "))
     }
 
+    @Test fun ipv6LiteralIsBracketed() {
+        // An IPv6 address keeps its colons and is wrapped, so the proxy reads the address and port right.
+        assertEquals(
+            "CONNECT [2001:db8::1]:443 HTTP/1.1\r\nHost: [2001:db8::1]:443\r\n\r\n",
+            String(Upstream.connect("2001:db8::1", 443), Charsets.ISO_8859_1),
+        )
+    }
+
+    @Test fun hostnameAndIpv4AreUnchanged() {
+        // A name or IPv4 has no colons, so it is passed through bare, never bracketed.
+        assertEquals("CONNECT shop.example:80 HTTP/1.1\r\nHost: shop.example:80\r\n\r\n", String(Upstream.connect("shop.example", 80), Charsets.ISO_8859_1))
+        assertEquals("CONNECT 192.0.2.7:443 HTTP/1.1\r\nHost: 192.0.2.7:443\r\n\r\n", String(Upstream.connect("192.0.2.7", 443), Charsets.ISO_8859_1))
+    }
+
+    // ---- what the proxy can carry ----
+
+    @Test fun burpCarriesOnlyTcp() {
+        // TCP is tunnelled; UDP (QUIC on 443 and everything else) can't go through Burp, so the target's is dropped.
+        assertTrue(Upstream.carries(TCP))
+        assertFalse(Upstream.carries(UDP))
+    }
+
     // ---- fail-closed decision ----
 
     @Test fun onlyTwoHundredsOpenTheTunnel() {

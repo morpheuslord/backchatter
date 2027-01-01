@@ -91,6 +91,12 @@ class Upstream(
         /** Whether the proxy took the tunnel. Only a 2xx answer counts, so anything else fails closed. */
         fun accepts(status: Int) = status in 200..299
 
+        /** Burp is an HTTP proxy, so it can tunnel TCP and nothing else. Its UDP is dropped, not let around it. */
+        fun carries(protocol: Int) = protocol == TCP
+
+        /** A bare IPv6 literal: hex groups and colons, maybe an embedded IPv4. Used to decide whether to bracket it. */
+        private val IPV6 = Regex("[0-9A-Fa-f:.]{2,45}")
+
         /** A plain-word reason the tunnel didn't open, for the screen. */
         fun why(status: Int) = when {
             status == 0 -> "Burp didn’t answer the request"
@@ -99,9 +105,15 @@ class Upstream(
             else -> "Burp couldn’t reach the server ($status)"
         }
 
-        /** The CONNECT request that opens a tunnel. The host comes from the network, so it's stripped to a safe line. */
+        /**
+         * The CONNECT request that opens a tunnel. The host comes from the network, so CR, LF and spaces are
+         * dropped to keep it to one safe line. An IPv6 literal keeps its colons and is wrapped in [brackets]
+         * (RFC 7230); a name or IPv4 has any stray colon stripped, since there a colon belongs only before the port.
+         */
         fun connect(host: String, port: Int): ByteArray {
-            val h = host.filter { it.code in 0x21..0x7e && it != ':' }.take(253).ifEmpty { "0.0.0.0" }
+            val clean = host.filter { it.code in 0x21..0x7e }.take(253)
+            val h = if (clean.contains(':') && IPV6.matches(clean)) "[$clean]"
+                    else clean.filter { it != ':' }.ifEmpty { "0.0.0.0" }
             val p = port.coerceIn(1, 65535)
             return "CONNECT $h:$p HTTP/1.1\r\nHost: $h:$p\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
         }
