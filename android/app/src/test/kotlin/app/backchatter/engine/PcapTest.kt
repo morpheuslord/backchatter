@@ -32,4 +32,13 @@ class PcapTest {
         assertEquals(24L + 232, f.length()); assertEquals(2, p.count)
         assertFalse(p.packet(ByteArray(1), 1, 0))
     }
+
+    @Test fun `joins the parts of an interrupted capture`() {
+        val a = temp(); val b = temp(); val out = java.io.ByteArrayOutputStream()
+        Pcap().use { it.open(a); it.packet(ByteArray(50), 50, 1); it.packet(ByteArray(60), 60, 2) }
+        Pcap().use { it.open(b); it.packet(ByteArray(70), 70, 3) }
+        a.writeBytes(a.readBytes().copyOf(24 + 66 + 40)) // Android stopped the app in the middle of the second packet
+        Pcap.join(listOf(a, b), out)
+        assertEquals(24 + 66 + 86, out.size())
+    }
 }

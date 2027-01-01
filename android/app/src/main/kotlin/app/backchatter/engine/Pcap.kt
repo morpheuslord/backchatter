@@ -46,6 +46,26 @@ class Pcap(private val link: Int = IP, private val most: Long = 64L shl 20) : Cl
     private fun ByteBuffer.putShort(v: Int) = putShort(v.toShort())
 
     companion object {
+        /** Up to [n] bytes, fewer only at the end. (readNBytes came with Android 13.) */
+        private fun java.io.InputStream.some(n: Int): ByteArray { val b = ByteArray(n); var at = 0; while (at < n) { val got = read(b, at, n - at); if (got < 0) break; at += got }; return b.copyOf(at) }
+        /** Writes the whole packets of [parts] as one file. All of them come from this class with the same link type. */
+        fun join(parts: List<File>, out: OutputStream) = parts.forEachIndexed { i, f ->
+            f.inputStream().buffered().use { s ->
+                val head = s.some(24)
+                if (head.size < 24) return@forEachIndexed
+                if (i == 0) out.write(head)
+                while (true) {
+                    val h = s.some(16)
+                    if (h.size < 16) break
+                    val n = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN).getInt(8)
+                    if (n !in 0..SNAP) break
+                    val b = s.some(n)
+                    if (b.size < n) break
+                    out.write(h); out.write(b)
+                }
+            }
+        }
+
         const val IP = 101
         const val WIFI = 105
         const val ZIGBEE = 230

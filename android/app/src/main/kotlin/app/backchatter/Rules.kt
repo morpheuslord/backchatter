@@ -21,6 +21,10 @@ object Readable {
     private val WORDS = Regex("bank|upi|wallet|paytm|phonepe|gpay|nbu\\.paisa|paisa|bhim|payment|paypal|stripe|revolut|wise|venmo|cashapp|razorpay|cred\\.club|dreamplug|authenticator|authy|otp|passw|keepass|bitwarden|1password|onepassword|lastpass|dashlane|enpass|proton\\.android\\.pass|health|medic|doctor|hospital|clinic|pharm|fitbit|period|pregnan|diabet|insulin|therapy|aadhaar|uidai|digilocker|trading|broker|zerodha|groww|crypto|coinbase|binance")
 
     private val answers = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
+    /** Android can give the number of a removed app to another one. */
+    fun forget() = answers.clear()
+    /** A bank stays closed in a browser too. */
+    fun closed(host: String) = WORDS.containsMatchIn(host.lowercase())
     /** Apps can share one number. All of them have to be allowed. */
     fun may(c: Context, uid: Int): Boolean = answers.getOrPut(uid) { c.packageManager.getPackagesForUid(uid).orEmpty().let { l -> l.isNotEmpty() && l.none { of(c, it).first == "never" } } }
 

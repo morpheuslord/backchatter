@@ -20,7 +20,7 @@ import javax.crypto.spec.GCMParameterSpec
  * Everything Backchatter remembers, encrypted with a key that never leaves the phone's secure hardware.
  * App records stay until the owner deletes them. Connections clear after [KEEP_DAYS].
  */
-class Store private constructor(context: Context) :
+class Store private constructor(private val context: Context) :
     SQLiteOpenHelper(context, "backchatter.db", DbKey.of(context), null, VERSION, 1, null, null, false) {
 
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
@@ -74,12 +74,16 @@ class Store private constructor(context: Context) :
         run("DELETE FROM place WHERE at < ?", now - 90 * 86_400_000L)
         run("DELETE FROM place WHERE kind = 'ble' AND at < ?", now - 86_400_000L)
         for (t in listOf("run", "visit", "notice")) run("DELETE FROM $t WHERE at < ?", now - 90 * 86_400_000L)
+        // A Bluetooth run holds the devices it saw, so it goes with them.
+        run("DELETE FROM run WHERE tool = 'ble' AND at < ?", now - 86_400_000L)
+        run("DELETE FROM finding WHERE tool = 'ble' AND last < ?", now - 86_400_000L)
         for (c in all("SELECT id FROM capture WHERE ended > 0 AND ended < ?", old)) forget(c["id"] as Long)
     }
 
     fun forget(capture: Long) {
         for (t in listOf("mark", "gap", "usage")) run("DELETE FROM $t WHERE capture = ?", capture)
         run("DELETE FROM capture WHERE id = ?", capture)
+        Tape.drop(context, capture)
     }
 
     /** Deletes connections and finished captures. App records stay. */
@@ -88,6 +92,9 @@ class Store private constructor(context: Context) :
         for (t in listOf("http", "personal")) run("DELETE FROM $t")
         for (c in all("SELECT id FROM capture WHERE ended > 0")) forget(c["id"] as Long)
     }
+
+    /** Deletes what the tools found and where. The tag library stays. */
+    fun wipeTools() = transact { for (t in listOf("run", "finding", "seen", "place", "visit", "notice")) run("DELETE FROM $t") }
 
     /** The capture that is running, or was when Android stopped the app. */
     fun running() = one("SELECT * FROM capture WHERE ended = 0 ORDER BY id DESC LIMIT 1")
@@ -105,7 +112,7 @@ class Store private constructor(context: Context) :
     companion object {
         const val KEEP_DAYS = 7
         /** Goes up whenever [TABLES] changes. */
-        private const val VERSION = 3
+        private const val VERSION = 4
         internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
         CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
@@ -114,7 +121,7 @@ class Store private constructor(context: Context) :
         CREATE TABLE flow(id INTEGER PRIMARY KEY, at INTEGER, ended INTEGER, pkg TEXT, proto INTEGER, ip TEXT, port INTEGER, host TEXT, up INTEGER, down INTEGER, failed INTEGER, blocked INTEGER);
         CREATE INDEX flow_at ON flow(at);
         CREATE INDEX flow_pkg ON flow(pkg, at);
-        CREATE TABLE capture(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER, pkgs TEXT, minutes INTEGER, steps TEXT, step INTEGER, step_at INTEGER, alive INTEGER, how TEXT);
+        CREATE TABLE capture(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER, pkgs TEXT, minutes INTEGER, steps TEXT, step INTEGER, step_at INTEGER, alive INTEGER, how TEXT, packets INTEGER);
         CREATE TABLE mark(capture INTEGER, at INTEGER, label TEXT);
         CREATE TABLE gap(capture INTEGER, at INTEGER, until INTEGER, why TEXT);
         CREATE TABLE http(id INTEGER PRIMARY KEY, at INTEGER, pkg TEXT, host TEXT, port INTEGER, secure INTEGER, method TEXT, path TEXT, status INTEGER, type TEXT, up INTEGER, down INTEGER, ms INTEGER, note TEXT, qh TEXT, qb BLOB, rh TEXT, rb BLOB);

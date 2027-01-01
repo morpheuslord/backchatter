@@ -68,7 +68,11 @@ class Preview extends CustomPainter {
         final n = recs(d['notes']);
         for (var i = 0; i < 7; i++) { final s = i < n.length ? n[i]['state'] as String : null, y = 10.0 + i * 11.5; c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(26, y, (w - 50) * const [.8, .6, .7, .9, .5, .65, .4][i], 6), const Radius.circular(1)), Paint()..color = s == null ? t.p3 : t.state(s)); if (s != null) c.drawCircle(Offset(14, y + 3), 3, Paint()..color = t.state(s)); }
       case 'quarantine': dashBox(c, Rect.fromCenter(center: Offset(w / 2, h / 2), width: 64, height: 64), t.faint); icon(c, LucideIcons.box, Offset(w / 2, h / 2), 26, t.dim);
-      case 'nfc': for (var i = 0; i < 96; i++) { final cw = (w - 20) / 16, rh = (h - 16) / 6; c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10 + i % 16 * cw + 1, 8 + i ~/ 16 * rh + 1, cw - 2, rh - 2), const Radius.circular(1.5)), Paint()..color = i < 16 ? t.faint : i < 44 ? t.ink : t.p3); }
+      case 'nfc':
+        final m = d['mark'] as String? ?? '';
+        if (m.isEmpty) { icon(c, LucideIcons.nfc, Offset(w / 2, h / 2), 32, t.ink); return; }
+        final cw = (w - 20) / 16, rh = (h - 16) / 6;
+        for (var i = 0; i < min(96, m.length); i++) { c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10 + i % 16 * cw + 1, 8 + i ~/ 16 * rh + 1, cw - 2, rh - 2), const Radius.circular(1.5)), Paint()..color = switch (m[i]) { '2' => t.ink, '0' || '1' || '3' => t.faint, _ => t.p3 }); }
       case 'aux': board(c, Rect.fromCenter(center: Offset(w / 2, h / 2), width: 124, height: 62), t, on);
       case 'usb': icon(c, LucideIcons.usb, Offset(w / 2, h / 2), 34, t.ink);
       case 'shell': for (final (i, s) in [r'$ ls', 'notes.txt', r'$ '].indexed) { text(c, s, Offset(12, 14.0 + i * 22), mono(13, w: i == 1 ? 400 : 600, c: i == 1 ? t.dim : t.ink)); } c.drawRect(Rect.fromLTWH(28, 61, 7, 14), Paint()..color = t.ink);
