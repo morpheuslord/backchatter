@@ -70,6 +70,7 @@ nav:
       - First capture: app/captures.md
       - Apps and traffic: app/apps.md
       - Decryption: app/decryption.md
+      - Tools: app/tools.md
       - Phone checkup: app/checkup.md
       - Data on the phone: app/data.md
   - Server:

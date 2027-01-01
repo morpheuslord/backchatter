@@ -11,11 +11,16 @@ What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released
 | App records: servers, permissions, signer and version history | <span class="is-wait">Written, being tested</span> |
 | Tracker names and unencrypted connections | <span class="is-wait">Written, being tested</span> |
 | Phone checkup, 11 settings | <span class="is-wait">Written, being tested</span> |
-| Decryption | <span class="is-wait">Engine and tests only, no screens</span> |
-| Towers, satellites, Wi-Fi, Bluetooth and the other tools | <span class="is-no">Not yet</span> |
-| Sending to a server | <span class="is-no">Not yet</span> |
-| NFC | <span class="is-no">Not yet.</span> Will ship untested on a real phone |
-| Link to the add-on board | <span class="is-no">Not yet.</span> Will ship untested on a real board |
+| Decryption, holding, resending | <span class="is-wait">Written, being tested</span> |
+| Blocking rules per app | <span class="is-wait">Written, being tested</span> |
+| Fingerprint lock | <span class="is-wait">Written, being tested</span> |
+| Wi-Fi, Bluetooth, towers, satellites, sound beacons, magnets | <span class="is-wait">Written, being tested.</span> Detail pages are still missing |
+| Home network, honeypot, device proof, calls and SIM | <span class="is-wait">Written, being tested.</span> Detail pages are still missing |
+| Links, console, notifications, planted files, package, quarantine | <span class="is-no">Tiles only, not usable yet</span> |
+| Sending to a server | <span class="is-no">Empty page</span> |
+| NFC | <span class="is-no">Empty page.</span> Will ship untested on a real phone |
+| USB-C and Shell | <span class="is-no">Empty pages</span> |
+| Link to the add-on board | <span class="is-no">Empty page.</span> Will ship untested on a real board |
 
 ## Server
 

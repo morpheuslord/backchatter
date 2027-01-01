@@ -6,6 +6,8 @@ Backchatter sees every connection on your phone, which makes it worth attacking.
 
 - The database is encrypted with a key held in the phone's secure hardware, and excluded from backups.
 - Unencrypted traffic from the app itself is switched off.
+- The app locks with your fingerprint or PIN, and blocks screenshots.
+- The key of the decryption certificate can't leave the secure hardware. Reading ends after 15 minutes or when the screen locks.
 - No other app can start its recording service or give it orders.
 - Its own traffic is kept out of the VPN slot.
 
@@ -20,6 +22,14 @@ Backchatter sees every connection on your phone, which makes it worth attacking.
 - Passkeys only. Recovery codes work on the home network only.
 - Radio recordings come from strangers, so a separate short-lived process reads them, without access to secrets.
 - Server code can reach only a [short list of addresses](server/install.md#what-it-contacts).
+
+## What GitHub checks
+
+Every push runs the [Security workflow](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml): code scans for every language here, a search for passwords and keys in the whole history, and known vulnerabilities in the packages. On Mondays it also covers the finished server containers.
+
+CodeQL can't read Dart, so the app's screens are checked with Semgrep rules written for this project. Those match patterns and can miss a problem that spans several files. [SECURITY.md](https://github.com/morpheuslord/backchatter/blob/main/SECURITY.md) lists each check and what none of them covers.
+
+To run the same scans on your computer, see [Build from source](develop.md#security-scans).
 
 ## Report a problem
 
