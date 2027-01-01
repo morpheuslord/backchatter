@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 from starlette.requests import HTTPConnection
 
 from . import config, crypto, db, records
-from .net import route_of
+from .net import address_of, route_of
 
 app = FastAPI(title="Backchatter ingest", lifespan=db.lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -56,7 +56,7 @@ async def body_of(request: Request, most: int) -> bytes:
 @app.post("/ingest/v1/pair")
 async def pair(request: Request):
     """Trade the one-time code from the QR for a paired device. The owner still has to confirm the digits."""
-    await limit(f"pair:{request.client.host if request.client else ''}", 20, 300)
+    await limit(f"pair:{address_of(request)}", 20, 300)
     try:
         b = json.loads(await body_of(request, 20_000))
         code, sign_key, seal_key = str(b["code"]), crypto.unb64(b["sign_key"]), crypto.unb64(b["seal_key"])

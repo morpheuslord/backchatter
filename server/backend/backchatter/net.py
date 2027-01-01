@@ -11,13 +11,13 @@ from . import config
 
 
 def _ours(c: HTTPConnection) -> bool:
-    return not config.PROXY_SECRET or hmac.compare_digest(
+    return bool(config.PROXY_SECRET) and hmac.compare_digest(
         c.headers.get("x-proxy-secret", "").encode(), config.PROXY_SECRET.encode())
 
 
 def route_of(c: HTTPConnection) -> str:
     """`lab` or `tunnel`. Anything that can't prove it came through Caddy counts as the tunnel."""
-    return "lab" if _ours(c) and c.headers.get("x-bc-route", "lab") == "lab" else "tunnel"
+    return "lab" if _ours(c) and c.headers.get("x-bc-route") == "lab" else "tunnel"
 
 
 def address_of(c: HTTPConnection) -> str:

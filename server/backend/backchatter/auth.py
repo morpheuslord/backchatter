@@ -82,24 +82,37 @@ async def browser_of(request: Request, response: Response | None = None) -> dict
     if now - b["seen"] > age:
         await db.run("UPDATE browsers SET ended=now() WHERE id=%s", b["id"])
         return None
-    given = sha(secret)
-    if not hmac.compare_digest(given, bytes(b["secret"])):
-        if b["previous"] and hmac.compare_digest(given, bytes(b["previous"])):
-            if now - b["rotated"] < GRACE:
-                return b  # two requests crossed while the secret changed
+    given, age = sha(secret), now - b["rotated"]
+    if hmac.compare_digest(given, bytes(b["secret"])):
+        due = age > ROTATE
+        if not b["confirmed"]:
+            await db.run("UPDATE browsers SET confirmed=now() WHERE id=%s AND secret=%s", b["id"], given)
+    elif b["previous"] and hmac.compare_digest(given, bytes(b["previous"])):
+        # Two requests may cross while the secret changes, and the answer with the new one can get lost on the way.
+        if b["confirmed"] and now - b["confirmed"] > GRACE:
             await db.run("UPDATE browsers SET ended=now() WHERE id=%s", b["id"])
             await db.audit(b["name"], "Signed out: an old session was used again", address=address_of(request))
+            return None
+        due = not b["confirmed"] and age > GRACE
+    else:
         return None
-    if response is not None and now - b["rotated"] > ROTATE:
+    if response is not None and due:
         new = secrets.token_urlsafe(32)
-        done = await db.run("UPDATE browsers SET previous=secret, secret=%s, rotated=now() WHERE id=%s AND secret=%s",
-                            sha(new), b["id"], given)
-        if done:
-            set_cookie(response, b["id"], new, b["trusted_days"])
+        if await db.run("UPDATE browsers SET previous=%s, secret=%s, rotated=now(), confirmed=NULL WHERE id=%s AND secret=%s",
+                        given, sha(new), b["id"], bytes(b["secret"])):
+            request.state.cookie = (b["id"], new, b["trusted_days"])  # the middleware puts it on whatever answer follows
     if now - b["seen"] > timedelta(seconds=30):
         await db.run("UPDATE browsers SET seen=now(), route=%s, address=%s WHERE id=%s", route_of(request),
                      address_of(request), b["id"])
     return b
+
+
+async def keep_cookie(request: Request, call_next):
+    """A new session secret goes out with every kind of answer: files and refusals too."""
+    response = await call_next(request)
+    if fresh := getattr(request.state, "cookie", None):
+        set_cookie(response, *fresh)
+    return response
 
 
 async def signed_in(request: Request, response: Response) -> dict:
@@ -221,6 +234,12 @@ async def start(request: Request, response: Response, passkey: bytes | None, day
 
 
 # Routes ----------------------------------------------------------------------------
+
+
+@router.get("/ok")
+async def ok(_=Depends(signed_in)):
+    """Caddy asks this before it hands out the street map, which shows the area you live in."""
+    return {}
 
 
 @router.get("/state", dependencies=[Depends(gate)])
