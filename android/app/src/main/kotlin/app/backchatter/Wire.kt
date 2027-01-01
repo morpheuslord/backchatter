@@ -92,17 +92,36 @@ class Peer(
 
     /** Opens the live copy. */
     fun live(): Live {
+        val (s, i) = upgrade("/ingest/v1/live", "live")
+        return Live(s, i)
+    }
+
+    /** Opens the packets channel, framed like the live copy but with the purpose "packets". */
+    fun openPackets(): PacketLink {
+        val (s, i) = upgrade("/ingest/v1/packets", "packets")
+        return PacketLink(Live(s, i))
+    }
+
+    /** What the server already keeps on disk for a run, or 0 when it has none or is too old to answer. */
+    fun packetsHave(run: String): Int {
+        require(Regex("[0-9a-fA-F-]{1,64}").matches(run)) { "Odd run" }
+        val id = UUID.randomUUID().toString(); val t = now()
+        return try { org.json.JSONObject(String(call(at, dial, "GET", "/ingest/v1/packets/$run", signed("packets:$run", id, t, ByteArray(0)), null, 50_000))).optInt("have", 0) }
+        catch (_: Turned) { 0 }
+    }
+
+    private fun upgrade(path: String, purpose: String): Pair<Socket, DataInputStream> {
         val s = dial(at)
         try {
             s.soTimeout = 30_000
             val key = Base64.getEncoder().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
-            s.getOutputStream().write(head("GET", "/ingest/v1/live", at, signed("live", UUID.randomUUID().toString(), now(), ByteArray(0)) + listOf("Upgrade" to "websocket", "Connection" to "Upgrade", "Sec-WebSocket-Version" to "13", "Sec-WebSocket-Key" to key)))
+            s.getOutputStream().write(head("GET", path, at, signed(purpose, UUID.randomUUID().toString(), now(), ByteArray(0)) + listOf("Upgrade" to "websocket", "Connection" to "Upgrade", "Sec-WebSocket-Version" to "13", "Sec-WebSocket-Key" to key)))
             val i = s.getInputStream().buffered()
             val h = Http.head(i) ?: throw IOException("The server hung up")
-            if (h.status != 101) throw Turned(h.status, "No live copy")
+            if (h.status != 101) throw Turned(h.status, "No channel")
             val want = Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
             if (h["Sec-WebSocket-Accept"] != want || h["Sec-WebSocket-Extensions"] != null) throw IOException("The server answered with something else")
-            return Live(s, DataInputStream(i))
+            return s to DataInputStream(i)
         } catch (e: Exception) { runCatching { s.close() }; throw e }
     }
 
@@ -119,6 +138,18 @@ class Peer(
             frame(2, byteArrayOf((head.size shr 8).toByte(), head.size.toByte()) + head + body)
             return text().also { if (id !in it && "\"error\"" !in it) throw IOException("The server sent something unreadable") } to body.size
         }
+
+        /** Sends one already-built message under [purpose] and does not wait. For a channel that answers out of order. */
+        fun post(purpose: String, raw: ByteArray) {
+            val id = UUID.randomUUID().toString(); val t = now()
+            val body = Envelope.seal(Envelope.gzip(raw), server, Envelope.info(purpose, device, id, t))
+            if (body.size > MOST) throw Turned(413, "Too large")
+            val head = "{\"id\":\"$id\",\"time\":$t,\"sig\":\"${Envelope.b64(sign(Envelope.signedText(purpose, device, id, t, body)))}\"}".toByteArray()
+            frame(2, byteArrayOf((head.size shr 8).toByte(), head.size.toByte()) + head + body)
+        }
+
+        /** Reads the next message as text, blocking. Throws when the socket closes. */
+        fun read(): String = text()
 
         private fun frame(op: Int, b: ByteArray) {
             val o = ByteArrayOutputStream(b.size + 14)
@@ -153,6 +184,13 @@ class Peer(
         }
 
         override fun close() { runCatching { frame(8, byteArrayOf(3, 0xe8.toByte())) }; runCatching { s.close() } }
+    }
+
+    /** The packets channel over one [Live] socket: messages out under the purpose "packets", answers read as they come. */
+    inner class PacketLink(private val ws: Live) : PacketWire, Closeable by ws {
+        override fun have(run: String) = packetsHave(run)
+        override fun send(raw: ByteArray) = ws.post("packets", raw)
+        override fun answer() = org.json.JSONObject(ws.read())
     }
 
     companion object {
