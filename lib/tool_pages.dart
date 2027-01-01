@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'board.dart';
 import 'console.dart';
+import 'globe.dart';
 import 'nfc.dart';
 import 'phone.dart';
 import 'previews.dart';
@@ -34,7 +35,7 @@ List<Widget> bodyOf(BuildContext context, String id, Rec d) {
     'wifi' => live ? const [] : [WifiBody(d)],
     'ble' => bleBody(context, d, live),
     'cell' => live ? const [] : cellBody(context, d),
-    'sat' => d['sats'] == null ? const [] : [SkyBody(d, live)],
+    'sat' => d['sats'] == null ? const [] : [SkyTabs(d, live, sky: SkyBody(d, live))],
     'sound' => soundBody(context, d, live),
     'magnet' => magnetBody(context, d, live),
     'home' => live ? const [] : homeBody(context, d),
@@ -196,7 +197,7 @@ class _SkyBodyState extends State<SkyBody> {
   Widget build(BuildContext context) {
     final d = widget.d, all = recs(d['sats']).where((s) => (s['db'] as num) > 0).toList(), names = {for (final s in all) s['sys'] as String};
     final l = all.where((s) => sys == 'all' || s['sys'] == sys).toList()..sort((a, b) => (b['db'] as num).compareTo(a['db'] as num));
-    final top = l.take(12).toList(), signs = [...?(d['signs'] as List?)?.cast<String>()], acc = d['accuracy'] as num?;
+    final signs = [...?(d['signs'] as List?)?.cast<String>()], acc = d['accuracy'] as num?;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Fig(320, '${l.length} satellites in the sky above you', (c, s, t) => sky(c, s.center(Offset.zero), min(s.width, s.height) / 2 - 22, l, t, names: true)),
       Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Wrap(spacing: 14, runSpacing: 4, alignment: WrapAlignment.center, children: [
@@ -207,16 +208,6 @@ class _SkyBodyState extends State<SkyBody> {
       say(context, 'The centre is straight up, the edge is the horizon. Filled ones are in use.', top: 0),
       Totals([('In use', '${all.where((s) => s['used'] == true).length}'), ('Heard', '${all.length}'), ('Accuracy', acc == null ? 'No position' : '${acc.round()} m')]),
       if (names.length > 1) Chips({'all': 'All', for (final n in names) n: n}, sys, (v) => setState(() => sys = v)),
-      if (top.isNotEmpty) Fig(130, 'Signal strength of ${top.length} satellites', (c, s, t) {
-        final b = s.width / max(8, top.length);
-        for (final (i, x) in top.indexed) {
-          final h = ((x['db'] as num) / 55).clamp(.03, 1) * (s.height - 40), mid = b * (i + .5), used = x['used'] == true;
-          final r = RRect.fromRectAndRadius(Rect.fromLTWH(mid - b * .34, s.height - 20 - h, b * .68, h), const Radius.circular(2));
-          c.drawRRect(r, used ? (Paint()..color = t.ink) : (Paint()..color = t.dim..style = PaintingStyle.stroke..strokeWidth = 1.2));
-          text(c, '${(x['db'] as num).round()}', Offset(mid, s.height - 38 - h), sans(11.5, c: t.dim), center: true); text(c, '${x['id']}', Offset(mid, s.height - 17), sans(11.5, c: t.dim), center: true);
-        }
-      }),
-      if (top.isNotEmpty) say(context, 'Strength of each signal in dB, by satellite number.', top: 0),
       if (!widget.live) ...[
         const Head('Is the position real?'),
         for (final s in signs) sign(context, signs.length > 1 || s.startsWith('An app') ? 'stop' : 'wait', s),

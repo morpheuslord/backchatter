@@ -312,7 +312,7 @@ class _RunPageState extends State<RunPage> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: Kit.it, builder: (context, _) {
     final k = Kit.it, tool = widget.tool, t = context.t, r = old ?? k.last[tool.id], busy = k.busy[tool.id], on = k.guards.contains(tool.id);
-    final data = Rec.from(r?['data'] as Map? ?? const {});
+    final data = {...Rec.from(r?['data'] as Map? ?? const {}), 'at': r?['at']};
     return Page(
       title: tool.name,
       bottom: [

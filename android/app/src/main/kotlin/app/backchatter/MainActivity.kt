@@ -47,6 +47,7 @@ class MainActivity : FlutterActivity() {
                 in Regex("usb\\..+") -> own(result) { Usb.answer(this, store, call) }
                 in Regex("shell\\..+") -> own(result) { Shell.answer(this, store, call) }
                 in Regex("link\\..+") -> own(result) { Link.answer(this, store, call) }
+                in Regex("map\\..+") -> own(result) { Street.answer(this, store, call) }
                 "lab" -> if (lab > 0 && call.arguments != "close") result.success(lab) else if (call.arguments == "open") {
                     if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) result.error("cant", "Set a screen lock in Android first", null)
                     else prove("Open the Lab for 15 minutes") { ok -> if (ok) labUntil = android.os.SystemClock.elapsedRealtime() + 15 * 60_000; result.success(lab) }
