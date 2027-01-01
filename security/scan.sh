@@ -57,7 +57,7 @@ secrets() { gitleaks git . -c .gitleaks.toml --no-banner --redact; }
 
 deps() {
   # Dart, Python and npm packages from their lock files. Java and Kotlin ones are in app.yml, which has Gradle.
-  trivy fs --quiet --scanners vuln --ignore-unfixed --exit-code 1 --skip-dirs firmware/deps . &&
+  trivy fs --quiet --scanners vuln --exit-code 1 --skip-dirs firmware/deps . &&
     trivy config --quiet --severity HIGH,CRITICAL --ignorefile security/trivyignore.yaml --exit-code 1 --skip-dirs firmware/deps .
 }
 
