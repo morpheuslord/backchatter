@@ -11,9 +11,11 @@ import android.nfc.tech.Ndef
 import android.nfc.tech.NdefFormatable
 import android.nfc.tech.NfcA
 import android.nfc.tech.NfcB
+import android.nfc.tech.NfcBarcode
 import android.nfc.tech.NfcF
 import android.nfc.tech.NfcV
 import android.nfc.tech.TagTechnology
+import android.os.SystemClock
 import app.backchatter.NdefCode.hex
 import app.backchatter.NdefCode.unhex
 import java.io.IOException
@@ -21,34 +23,44 @@ import java.io.IOException
 /** Talks to one tag held to the phone. An IOException means it moved away. */
 object TagReader {
     /** What was read of a tag's memory. [mark] has one letter for each byte: 0 length and end, 1 what kind it is, 2 contents, 3 the tag's own, 4 unused, x not readable. */
-    private class Memory(val chip: String, val map: ByteArray, val mark: CharArray, val ndef: ByteArray?, val room: Int?, val locked: Boolean?)
+    private class Memory(val chip: String, val map: ByteArray, val mark: CharArray, val ndef: ByteArray?, val room: Int?, val locked: Boolean?, val facts: List<Pair<String, String>> = emptyList())
 
-    fun uid(t: Tag): String = t.id?.joinToString(":") { "%02x".format(it) }.orEmpty()
+    /** ISO 15693 tags send their ID last byte first. It's written the other way round, as on their labels. */
+    private fun id(t: Tag): ByteArray = (t.id ?: ByteArray(0)).let { it.copyOf(minOf(it.size, 32)) }.let { if (NfcV.get(t) != null) it.reversedArray() else it }
+    fun uid(t: Tag): String = id(t).joinToString(":") { "%02x".format(it) }
 
     private inline fun <T : TagTechnology, R> T.held(work: (T) -> R): R { connect(); try { return work(this) } finally { runCatching { close() } } }
     private fun bytes(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
     private fun ByteArray.at(i: Int) = this[i].toInt() and 255
 
     fun read(t: Tag): Map<String, Any?> {
-        val n = Ndef.get(t)
+        val n = Ndef.get(t); val a = NfcA.get(t)
         val card = IsoDep.get(t)?.let(::card)
-        val m = if (card != null) null else MifareClassic.get(t)?.let(::classic) ?: NfcA.get(t)?.takeIf { it.sak.toInt() == 0 && !it.atqa.contentEquals(bytes(0, 0x0C)) }?.let { pages(t, it) }
-        val ndef = m?.ndef ?: n?.cachedNdefMessage?.toByteArray() ?: ByteArray(0)
-        val private = card?.third == true
-        val message = if (private) ByteArray(0) else ndef
+        // Nothing but its kind leaves this function for a payment card or passport, which also never gets told apart from another.
+        if (card?.private == true) return Cards.closed(card.kind, card.about!!)
+        val code = NfcBarcode.get(t)?.barcode
+        val m = if (card != null) null else MifareClassic.get(t)?.let(::classic) ?: a?.takeIf { it.sak.toInt() == 0 && !it.atqa.contentEquals(bytes(0, 0x0C)) }?.let { pages(t, it) }
+            ?: NfcV.get(t)?.let { vicinity(t, it) } ?: NfcF.get(t)?.let { felica(t, it, n?.cachedNdefMessage?.toByteArray()) }
+        val message = m?.ndef ?: n?.cachedNdefMessage?.toByteArray() ?: code?.let(Cards::barcode)?.let { u -> runCatching { NdefCode.make("link", mapOf("u" to u)) }.getOrNull() } ?: ByteArray(0)
         val (map, mark) = if (m != null) m.map to String(m.mark) else message to NdefCode.marks(message)
         val signs = if (message.isEmpty()) emptyList() else NdefCode.signs(message)
-        val about = card?.second ?: when {
-            m != null && m.mark.all { it == 'x' || it == '3' } && 'x' in m.mark -> "It answers only a reader that has its key. Its contents can’t be read or copied."
-            m == null && n == null && NfcA.get(t)?.sak?.toInt()?.and(0x18) in setOf(0x08, 0x18) -> "A MIFARE Classic card. The NFC chip in this phone can’t read that kind."
-            m == null && n == null && NfcF.get(t) != null -> "A FeliCa card, used for travel and payment in Japan. Its contents need a key."
+        val shut = m != null && 'x' in m.mark && m.mark.all { it == 'x' || it == '3' }
+        val about = card?.about ?: when {
+            shut && MifareClassic.get(t) != null -> "It answers only a reader that has its key. Its contents can’t be read or copied."
+            m == null && n == null && a?.sak?.toInt()?.and(0x18) in setOf(0x08, 0x18) -> "A MIFARE Classic card. The NFC chip in this phone can’t read that kind."
+            n == null && NfcF.get(t) != null && m?.mark?.isEmpty() != false -> "A FeliCa card, used for travel and payment in Japan. Its balance and trips weren’t read."
+            code != null -> "A printed NFC label. It can only be read."
             else -> null
         }
+        val hist = IsoDep.get(t)?.let { it.historicalBytes ?: it.hiLayerResponse }?.takeIf { it.isNotEmpty() }
+        val random = a != null && Cards.random(id(t))
         return mapOf(
-            "kind" to (card?.first ?: if (about != null && n == null) "Key or travel card" else "Tag"), "about" to about, "type" to (n?.let { type(it.type.orEmpty()) } ?: radio(t)), "chip" to m?.chip,
-            // A payment card or passport is never told apart from another of its kind.
-            "uid" to if (private) null else uid(t), "save" to !private, "size" to (n?.maxSize ?: m?.room), "locked" to if (private) null else (if (m?.locked == true) true else n?.let { !it.isWritable } ?: m?.locked),
-            "blank" to (!private && NdefCode.empty(ndef) && (n != null || NdefFormatable.get(t) != null)), "used" to message.size,
+            "kind" to (card?.kind ?: if (about != null && n == null && code == null) "Key or travel card" else "Tag"), "about" to about, "type" to (if (code != null) "NFC Barcode" else n?.let { type(it.type.orEmpty()) } ?: radio(t)), "chip" to (card?.chip ?: m?.chip),
+            "uid" to uid(t), "random" to random, "save" to true, "size" to (n?.maxSize ?: m?.room ?: card?.room), "locked" to (if (m?.locked == true || code != null) true else n?.let { !it.isWritable } ?: m?.locked),
+            "blank" to (NdefCode.empty(message) && (n != null || NdefFormatable.get(t) != null)), "used" to message.size,
+            "techs" to t.techList.map { it.substringAfterLast('.') }, "atqa" to a?.atqa?.reversedArray()?.hex(), "sak" to a?.sak?.toInt()?.and(255)?.let { "%02x".format(it) }, "hist" to hist?.hex(),
+            "says" to hist?.let(Cards::history).orEmpty().map { listOf(it.first, it.second) }, "apps" to card?.apps?.map { mapOf("id" to it.first, "name" to it.second) },
+            "facts" to (listOfNotNull(a?.let { Cards.family(it.sak.toInt() and 255) }?.let { "Family" to it }) + card?.facts.orEmpty() + m?.facts.orEmpty()).map { listOf(it.first, it.second) },
             "ndef" to message.hex(), "records" to NdefCode.read(message), "map" to map.hex(), "mark" to mark, "signs" to signs.map { mapOf("state" to it.first, "text" to it.second) },
         )
     }
@@ -138,28 +150,106 @@ object TagReader {
         Memory("MIFARE Classic " + when (m.size) { MifareClassic.SIZE_MINI -> "Mini"; MifareClassic.SIZE_2K -> "2K"; MifareClassic.SIZE_4K -> "4K"; else -> "1K" }, map, mark, b, null, null)
     }
 
+    // ---- ISO 15693 and FeliCa ----
+
+    private const val MOST_MS = 4000
+
+    private fun vicinity(t: Tag, tech: NfcV): Memory? = tech.held { v ->
+        val end = SystemClock.elapsedRealtime() + MOST_MS
+        fun ask(c: Int, vararg more: Int): ByteArray? = try { v.transceive(bytes(0x22, c) + t.id + bytes(*more)).takeIf { it.size > 1 && it.at(0) and 1 == 0 } } catch (e: IOException) { null }
+        val who = Cards.maker(id(t)); val info = ask(0x2B)?.let(Cards::vicinity)
+        val size = info?.size?.takeIf { it > 0 } ?: ask(0x20, 0)?.let { it.size - 1 }?.takeIf { it in 1..32 } ?: return@held null
+        val blocks = info?.blocks?.takeIf { it > 0 } ?: 256; val n = minOf(blocks, 256) * size
+        val map = ByteArray(n); val mark = CharArray(n) { 'x' }; var many = true; var b = 0; var got = 0
+        while (b < n / size && SystemClock.elapsedRealtime() < end) {
+            val want = if (many) minOf(8, n / size - b) else 1
+            val r = (if (many) ask(0x23, b, want - 1) else ask(0x20, b))?.takeIf { it.size == 1 + want * size }
+            // Some tags take one block at a time, and a tag without a size ends where it stops answering.
+            if (r == null && many) { many = false; continue }
+            if (r == null && info?.blocks == null) break
+            if (r != null) { for (i in 0 until want * size) { map[b * size + i] = r[1 + i]; mark[b * size + i] = '3' }; got = b + want }
+            b += want
+        }
+        if (got == 0 && info == null) return@held null
+        val len = if (info?.blocks == null) got * size else n
+        val m = map.copyOf(len); val k = mark.copyOf(len)
+        val head = if (len >= 8 && k[0] != 'x') when (m.at(0)) { 0xE1 -> 4; 0xE2 -> if (m.at(2) == 0) 8 else 4; else -> 0 } else 0
+        val ndef = if (head == 0) null else place(m, k, IntArray(len - head) { head + it })
+        Memory(who?.let { "$it, ISO 15693" } ?: "ISO 15693 tag", m, k, ndef, blocks.takeIf { info != null }?.let { it * size }, null, listOfNotNull(
+            "Blocks" to if (info == null) "$got read, $size bytes each" else "$blocks of $size bytes" + if (got < blocks) ", $got read" else "", info?.use?.takeIf { it != 0 }?.let { "Used for (AFI)" to "%02x".format(it) }, info?.ref?.let { "Chip version" to "%02x".format(it) },
+        ))
+    }
+
+    private fun felica(t: Tag, tech: NfcF, ndef: ByteArray?): Memory = tech.held { f ->
+        f.timeout = 600
+        val end = SystemClock.elapsedRealtime() + MOST_MS
+        fun ask(c: Int, more: ByteArray = ByteArray(0)): ByteArray? = try { f.transceive(bytes(10 + more.size, c) + t.id + more).takeIf { it.size > 10 && it.at(1) == c + 1 } } catch (e: IOException) { null }
+        val all = ask(0x0C)?.let { r -> (0 until r.at(10)).mapNotNull { i -> (11 + i * 2).takeIf { it + 2 <= r.size }?.let { r.copyOfRange(it, it + 2).hex() } } }.orEmpty().ifEmpty { listOf(f.systemCode.hex()) }.distinct().take(16)
+        // Travel cards also answer with trips and balance. Only the plain memory of a tag is read.
+        val lite = all.any { it == "88b4" || it == "12fc" }
+        val map = ByteArray(if (lite) 14 * 16 else 0); val mark = CharArray(map.size) { 'x' }; var got = 0
+        if (lite) for (b in 0 until 14) {
+            if (SystemClock.elapsedRealtime() > end) break
+            val r = ask(0x06, bytes(1, 0x0B, 0, 1, 0x80, b))?.takeIf { it.size >= 29 && it.at(10) == 0 && it.at(11) == 0 } ?: break
+            for (i in 0 until 16) { map[b * 16 + i] = r[13 + i]; mark[b * 16 + i] = '3' }; got = b + 1
+        }
+        if (ndef != null && ndef.size <= got * 16 - 16) NdefCode.marks(ndef).forEachIndexed { i, c -> mark[16 + i] = c }
+        Memory(if (lite) "FeliCa Lite" else "FeliCa", map.copyOf(got * 16), mark.copyOf(got * 16), ndef, null, null, listOf("Systems" to all.joinToString(", ") { c -> c + (Cards.felica(c)?.let { ": $it" } ?: "") }))
+    }
+
     // ---- cards ----
 
     private val BRANDS = listOf("a000000003" to "Visa", "a000000004" to "Mastercard", "a000000524" to "RuPay", "a000000025" to "American Express", "a000000152" to "Discover", "a000000324" to "Discover", "a000000333" to "UnionPay", "a000000065" to "JCB", "a000000042" to "a French bank card", "a000000277" to "Interac")
+    private val PAY = listOf("a0000000031010", "a0000000041010", "a0000005241010")
+    private class Card(val kind: String, val about: String?, val private: Boolean = false, val chip: String? = null, val room: Int? = null, val apps: List<Pair<String, String?>> = emptyList(), val facts: List<Pair<String, String>> = emptyList())
 
-    /** Asks a card only which kind it is: its name, what to say about it, and whether it's private. Null for a plain tag. */
-    private fun card(tech: IsoDep): Triple<String, String, Boolean>? = tech.held { d ->
+    /** Asks a card which kind it is and what it lists openly. No key is used and nothing is opened. */
+    private fun card(tech: IsoDep): Card = tech.held { d ->
         d.timeout = 1500
         var first = true
         fun ask(hex: String): ByteArray? = try { d.transceive(hex.unhex()).also { first = false } } catch (e: IOException) { if (first || e is TagLostException) throw e; null }
         fun yes(r: ByteArray?) = r != null && r.size >= 2 && r.at(r.size - 2) == 0x90 && r.at(r.size - 1) == 0
+        fun pick(id: String) = yes(ask("00a40400%02x%s00".format(id.length / 2, id)))
+        fun bank(names: Set<String>) = Card("Bank card", (if (names.isEmpty()) "It can pay." else "It can pay with ${names.joinToString(" and ")}.") + " Backchatter asked only what kind of card it is. Its number wasn’t read.", true)
+        fun brand(id: String) = BRANDS.firstOrNull { id.startsWith(it.first) }?.second
+
         val pay = ask("00a404000e325041592e5359532e444446303100")
         if (yes(pay)) {
             val s = pay!!; val names = LinkedHashSet<String>()
-            for (i in 0 until s.size - 7) if (s.at(i) == 0x4F && s.at(i + 1) in 5..16) s.copyOfRange(i + 2, i + 7).hex().let { id -> BRANDS.firstOrNull { it.first == id }?.let { names += it.second } }
-            return Triple("Bank card", (if (names.isEmpty()) "It can pay." else "It can pay with ${names.joinToString(" and ")}.") + " Backchatter asked only what kind of card it is. Its number wasn’t read.", true)
+            for (i in 0 until s.size - 7) if (s.at(i) == 0x4F && s.at(i + 1) in 5..16) brand(s.copyOfRange(i + 2, i + 7).hex())?.let { names += it }
+            return bank(names)
         }
-        if (yes(ask("00a4040c07a0000002471001"))) return Triple("Passport or ID card", "Its chip opens only with the details printed inside, so nothing was read.", true)
-        if (yes(ask("00a4040008a0000006472f000100"))) return Triple("Security key", "It signs you in to accounts. Its secret can’t be read.", false)
-        val v = ask("9060000000")
-        if (v != null && v.size >= 9 && v.at(v.size - 2) == 0x91 && v.at(v.size - 1) == 0xAF && v.at(1) == 1)
-            return Triple("Key or travel card", "A MIFARE DESFire card, used for doors and travel. It answers only a reader that has its key.", false)
-        if (Ndef.get(d.tag) != null) null else Triple("Smart card", "It doesn’t say what it’s for, and its contents need a key.", false)
+        PAY.firstOrNull(::pick)?.let { return bank(setOf(brand(it)!!)) }
+        // Newer passports show only this small file before they are opened.
+        if (yes(ask("00a4040c07a0000002471001")) || yes(ask("00a4020c02011c"))) return Card("Passport or ID card", "Its chip opens only with the details printed inside, so nothing was read.", true)
+
+        // DESFire answers in frames: 91 AF means more follows.
+        fun frame(r: ByteArray?) = r?.takeIf { it.size >= 2 && it.at(it.size - 2) == 0x91 && it.at(it.size - 1) in setOf(0, 0xAF) }?.let { it.copyOf(it.size - 2) to (it.at(it.size - 1) == 0xAF) }
+        val v1 = frame(ask("9060000000"))
+        if (v1 != null) {
+            val v2 = if (v1.second) frame(ask("90af000000")) else null; val v3 = if (v2?.second == true) frame(ask("90af000000")) else null
+            Cards.desfire(v1.first, v3?.first)?.let { v ->
+                ask("905a00000300000000"); val list = frame(ask("906a000000")); val all = list?.first
+                val apps = if (list?.second == true) all!! + (frame(ask("90af000000"))?.first ?: ByteArray(0)) else all
+                val name = v["chip"] as String; val plain = Ndef.get(d.tag) != null; val door = name.startsWith("MIFARE DESFire")
+                return Card(if (plain && !door) "Tag" else "Key or travel card", if (plain && !door) null else "A $name card, used for doors and travel. What’s in it answers only a reader that has its key.", chip = name, room = v["room"] as Int?,
+                    apps = apps?.let(Cards::desfireApps).orEmpty().map { it to null }, facts = listOfNotNull("Chip version" to v["version"] as String, (v["made"] as String?)?.let { "Made" to it }, if (apps == null) "Applications" to "It doesn’t list them without a key" else null))
+            }
+        }
+        val own = if (yes(ask("00a4020c022f00"))) (1..8).asSequence().map { ask("00b2%02x0400".format(it)) }.takeWhile(::yes).flatMap { r -> Cards.dir(r!!.copyOf(r.size - 2)) }.toList() else emptyList()
+        // Its own list can name a payment application too.
+        own.mapNotNull { brand(it.first) }.toSet().let { if (it.isNotEmpty()) return bank(it) }
+        if (own.any { it.first.startsWith("a000000247") }) return Card("Passport or ID card", "Its chip opens only with the details printed inside, so nothing was read.", true)
+        val apps = (own.map { it.first to (it.second ?: Cards.app(it.first)) } + Cards.ASK.filter(::pick).map { it to Cards.app(it) }).distinctBy { it.first }
+        fun has(s: String) = apps.any { it.first.startsWith(s) }
+        when {
+            has("a000000647") -> Card("Security key", "It signs you in to accounts. Its secret can’t be read.", apps = apps)
+            has("315449") -> Card("Travel card", "A Calypso travel card. Its trips and balance weren’t read.", apps = apps)
+            has("a000000440") -> Card("Key card", "An HID Seos card, used for doors. What’s in it answers only a reader that has its key.", apps = apps)
+            has("a000000308") -> Card("Work or government ID", "A PIV card. What it holds about a person wasn’t read.", apps = apps)
+            Ndef.get(d.tag) != null -> Card("Tag", null, apps = apps)
+            else -> Card("Smart card", if (apps.isEmpty()) "It doesn’t say what it’s for, and its contents need a key." else "It lists what it can do. Its contents need a key.", apps = apps)
+        }
     }
 
     // ---- writing ----

@@ -19,7 +19,6 @@ import java.net.URI
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HttpsURLConnection
 
@@ -38,73 +37,124 @@ object Lan {
         return n to a
     }
 
+    private fun kind(ip: String, gate: String?, ports: Collection<Int>, kinds: Collection<String>) = when {
+        ip == gate -> "Router"
+        554 in ports || 8554 in ports || "_rtsp._tcp" in kinds -> "Camera"
+        62078 in ports || "_companion-link._tcp" in kinds -> "Apple device"
+        8009 in ports || "_googlecast._tcp" in kinds -> "TV or speaker"
+        631 in ports || 9100 in ports || "_ipp._tcp" in kinds -> "Printer"
+        445 in ports || 3389 in ports || 22 in ports -> "Computer"
+        1883 in ports || "_hap._tcp" in kinds || "_matter._tcp" in kinds -> "Smart home device"
+        else -> "Device"
+    }
+
+    /**
+     * Asks every address once, and shows a device as soon as it answers. Its doors and name fill in while the rest is asked.
+     * After that it asks again quietly every minute, until stopped, to notice who comes and goes.
+     */
     fun scan(c: Context, store: Store, job: Job): Outcome {
         val (net, me) = wifi(c) ?: throw Cant("Join your home Wi-Fi first")
         val cm = c.getSystemService(ConnectivityManager::class.java)
         val gate = cm.getLinkProperties(net)?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
-        val names = ConcurrentHashMap<String, String>(); val offers = ConcurrentHashMap<String, MutableSet<String>>()
+        val home = "${gate ?: me.hostAddress}"; val self = me.hostAddress!!
+        // Names stand under the home, and so do addresses. What was there before this run decides what counts as new.
+        val was = store.all("SELECT key, data FROM seen WHERE kind = 'lan' AND key LIKE ?", "$home/%").associate { r -> (r["key"] as String).substringAfter('/') to runCatching { org.json.JSONObject(r["data"] as String).let { if (it.isNull("name")) "" else it.optString("name") } }.getOrDefault("") }
+        val names: MutableMap<String, String> = ConcurrentHashMap(); val offers: MutableMap<String, MutableSet<String>> = ConcurrentHashMap()
+        val open = ConcurrentHashMap<String, MutableSet<Int>>()
+        /** When each device last answered. */
+        val up: MutableMap<String, Long> = ConcurrentHashMap()
+        val missed: MutableMap<String, Int> = ConcurrentHashMap()
+        /** Those that answered a knock themselves. The others only announced something. */
+        val talked = ConcurrentHashMap.newKeySet<String>()
+        val events = java.util.Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val quick = listOf(80, 443, 22, 445, 62078, 8009)
+        val pool = Executors.newFixedThreadPool(96); val calm = Executors.newFixedThreadPool(24)
+        val asked = AtomicInteger(); val waiting = AtomicInteger(); val knocks = AtomicInteger()
+        var first = true
+        fun go(on: java.util.concurrent.ExecutorService, count: AtomicInteger, work: () -> Unit) { count.incrementAndGet(); try { on.execute { try { if (job.on) work() } finally { count.decrementAndGet() } } } catch (_: java.util.concurrent.RejectedExecutionException) { count.decrementAndGet() } }
+        /** True when something is there, whether or not it opens. */
+        fun knock(ip: String, port: Int, ms: Int): Boolean = try {
+            Socket().use { s -> net.bindSocket(s); s.connect(InetSocketAddress(ip, port), ms) }
+            open.getOrPut(ip) { ConcurrentHashMap.newKeySet() } += port; true
+        } catch (e: java.net.ConnectException) { e.message?.contains("ECONNREFUSED") == true } catch (_: Exception) { false }
+        fun name(ip: String) = names[ip] ?: was[ip]?.ifEmpty { null }
+        fun called(ip: String) = name(ip) ?: kind(ip, gate, open[ip].orEmpty(), offers[ip].orEmpty()).let { if (it == "Router") it else "$it at .${ip.substringAfterLast('.')}" }
+        fun event(text: String) { if (events.size < 500) events += mapOf("at" to System.currentTimeMillis(), "text" to text) }
+        fun here(ip: String) {
+            val before = up.put(ip, System.currentTimeMillis()); val out = missed.put(ip, 0) ?: 0
+            if (before == null) {
+                if (!first) event("${called(ip)} joined")
+                for (p in PORTS.keys) if (p !in quick) go(pool, knocks) { knock(ip, p, 700) }
+            } else if (out >= 2) event("${called(ip)} is back")
+        }
+        fun ask(ip: String): Boolean {
+            val known = open[ip].orEmpty().toList()
+            val there = if (first) quick.map { knock(ip, it, 500) }.any { it } else (known + quick).distinct().any { job.on && knock(ip, it, 400) }
+            return (there || runCatching { InetAddress.getByName(ip).isReachable(400) }.getOrDefault(false)).also { if (it) talked += ip }
+        }
+        fun fresh(ip: String): Boolean {
+            if (was.isEmpty()) return false
+            // Without hardware addresses, which Android keeps to itself, a device is known by its name or its address. Names come and go between scans.
+            val name = names[ip]; val had = was[ip]
+            return !(name != null && name in was) && (had == null || name != null && had.isNotEmpty() && had != name)
+        }
+        fun devices() = up.keys.sortedBy { it.substringAfterLast('.').toInt() }.map { ip ->
+            val ports = open[ip].orEmpty().sorted(); val kinds = offers[ip].orEmpty()
+            mapOf("ip" to ip, "name" to names[ip], "kind" to kind(ip, gate, ports, kinds), "ports" to ports.map { mapOf("port" to it, "name" to PORTS[it]) }, "offers" to kinds.toList(), "new" to fresh(ip), "seen" to up[ip], "gone" to ((missed[ip] ?: 0) >= 2))
+        } + mapOf("ip" to self, "name" to "This phone", "kind" to "This phone", "ports" to emptyList<Any>(), "offers" to emptyList<Any>(), "new" to false)
+        fun worries(l: List<Map<String, Any?>>) { for (d in l) {
+            val ip = d["ip"] as String; val ports = open[ip].orEmpty(); val called = d["name"] ?: d["kind"]
+            if (23 in ports) job.find(store, Finding("home:$ip:23", "stop", "$called accepts Telnet", "$ip sends passwords in the open. Worms look for exactly this.", "Turn Telnet off in its settings, or unplug it."))
+            if (5555 in ports) job.find(store, Finding("home:$ip:5555", "stop", "$called can be controlled over Wi-Fi", "Android debugging is open at $ip.", "Turn off network debugging in its developer options."))
+            if (!first && d["new"] == true && d["kind"] == "Camera") job.find(store, Finding("home:$ip:cam", "stop", "New camera on your Wi-Fi", "${d["name"] ?: ip} offers live video.", "Unplug it if it isn’t yours."))
+        } }
+        val hosts = self.substringBeforeLast('.').let { p -> (1..254).map { "$p.$it" } } - self
         val nsd = c.getSystemService(NsdManager::class.java)
         val listening = TYPES.mapNotNull { t -> discover(nsd, t, names, offers) }
-        val b = me.address
-        val open = ConcurrentHashMap<String, MutableSet<Int>>(); val up = ConcurrentHashMap.newKeySet<String>()
-        val pool = Executors.newFixedThreadPool(96)
-        val n = AtomicInteger()
-        val quick = listOf(80, 443, 22, 445, 62078, 8009)
-        fun knock(ip: String, port: Int, ms: Int) {
-            if (job.stopped) return
-            try {
-                Socket().use { s -> net.bindSocket(s); s.connect(InetSocketAddress(ip, port), ms) }
-                open.getOrPut(ip) { ConcurrentHashMap.newKeySet() } += port; up += ip
-            } catch (e: java.net.ConnectException) { if (e.message?.contains("ECONNREFUSED") == true) up += ip } catch (_: Exception) {}
-        }
-        val hosts = (1..254).map { "${b[0].toInt() and 255}.${b[1].toInt() and 255}.${b[2].toInt() and 255}.$it" }.filter { it != me.hostAddress }
-        for (h in hosts) pool.execute {
-            quick.forEach { knock(h, it, 500) }
-            if (h !in up && runCatching { InetAddress.getByName(h).isReachable(400) }.getOrDefault(false)) up += h
-            job.say(mapOf("part" to n.incrementAndGet() / 254.0 * .7, "n" to up.size))
-        }
-        pool.shutdown(); pool.awaitTermination(60, TimeUnit.SECONDS); pool.shutdownNow()
-        // Anyone on the network can announce any address. Only ones on this network count.
-        up += offers.keys.filter { it != me.hostAddress && it.substringBeforeLast('.') == me.hostAddress!!.substringBeforeLast('.') }
-        val deep = Executors.newFixedThreadPool(96); val m = AtomicInteger(); val all = (up.size * PORTS.size).coerceAtLeast(1)
-        for (h in up) for (p in PORTS.keys) deep.execute { if (p !in quick) knock(h, p, 700); m.incrementAndGet().let { if (it % 20 == 0) job.say(mapOf("part" to .7 + it * .28 / all, "n" to up.size)) } }
-        deep.shutdown(); deep.awaitTermination(40, TimeUnit.SECONDS); deep.shutdownNow()
-        listening.forEach { runCatching { nsd.stopServiceDiscovery(it) } }
-        if (job.stopped) throw Cant("Stopped before it finished")
         // Null when the router doesn't answer that question.
-        val maps = runCatching { Upnp.mappings(net) }.getOrNull()
-        val now = System.currentTimeMillis()
-        val home = "${gate ?: me.hostAddress}"
-        val known = store.one("SELECT COUNT(*) AS n FROM seen WHERE kind = 'lan' AND key LIKE ?", "$home/%")?.get("n") as Long
-        val found = ArrayList<Finding>()
-        val devices = up.sortedBy { it.substringAfterLast('.').toInt() }.map { ip ->
-            val ports = open[ip].orEmpty().sorted(); val kinds = offers[ip].orEmpty()
-            val kind = when {
-                ip == gate -> "Router"
-                554 in ports || 8554 in ports || "_rtsp._tcp" in kinds -> "Camera"
-                62078 in ports || "_companion-link._tcp" in kinds -> "Apple device"
-                8009 in ports || "_googlecast._tcp" in kinds -> "TV or speaker"
-                631 in ports || 9100 in ports || "_ipp._tcp" in kinds -> "Printer"
-                445 in ports || 3389 in ports || 22 in ports -> "Computer"
-                1883 in ports || "_hap._tcp" in kinds || "_matter._tcp" in kinds -> "Smart home device"
-                else -> "Device"
+        var maps: List<Map<String, Any?>>? = null; var mapped = false
+        for (h in hosts) go(pool, waiting) { if (ask(h)) here(h); asked.incrementAndGet() }
+        var round = 0L; val answered = ConcurrentHashMap.newKeySet<String>()
+        try {
+            while (job.rest(250)) {
+                if (cm.getNetworkCapabilities(net) == null) { job.end("It ended because you left this Wi-Fi"); break }
+                // Anyone on the network can announce any address. Only ones on this network count.
+                offers.keys.filter { it !in up && it != self && it.substringBeforeLast('.') == self.substringBeforeLast('.') }.forEach(::here)
+                if (first && waiting.get() == 0 && knocks.get() == 0) {
+                    if (!mapped) { mapped = true; go(calm, knocks) { maps = runCatching { Upnp.mappings(net) }.getOrNull() }; continue }
+                    first = false; round = System.nanoTime()
+                }
+                if (!first && waiting.get() == 0) {
+                    if (answered.isNotEmpty() || round == 0L) {
+                        // Phones sleep through a question now and then, so one miss says nothing. When nobody answers, it's this phone's own link.
+                        if (answered.size > 1) for (ip in up.keys) if (ip !in answered && ip in talked) { val n = (missed[ip] ?: 0) + 1; missed[ip] = n; if (n == 2) event("${called(ip)} stopped answering") }
+                        answered.clear(); round = System.nanoTime()
+                    }
+                    if (System.nanoTime() - round > 60_000_000_000) { round = 0; answered += self; for (h in hosts) go(calm, waiting) { if (ask(h)) { answered += h; here(h) } } }
+                }
+                val l = devices()
+                worries(l)
+                val now = when { first && waiting.get() > 0 -> "Asked ${asked.get()} of ${hosts.size} addresses"; first -> "Looking for open doors and names"; waiting.get() > 0 -> "Asking everyone again"; else -> "Watching who comes and goes" }
+                job.say(mapOf("devices" to l, "gate" to gate, "n" to l.count { it["gone"] != true }, "now" to now, "events" to synchronized(events) { events.takeLast(50) }, "maps" to maps, "partial" to first, "part" to if (first) minOf(.98, asked.get() / 260.0 * .7 + if (waiting.get() == 0) .2 else 0.0) else null))
             }
+        } finally { pool.shutdownNow(); calm.shutdownNow(); listening.forEach { runCatching { nsd.stopServiceDiscovery(it) } } }
+        val now = System.currentTimeMillis()
+        val devices = devices(); worries(devices)
+        // A first look that was cut short can't tell later what is new, so it isn't remembered.
+        if (!first || was.isNotEmpty()) store.transact { for (d in devices) {
+            val ip = d["ip"] as String; if (ip == self) continue
             val name = names[ip]
-            // Without hardware addresses, which Android keeps to itself, a device is known by its name or its address. Names come and go between scans.
-            val had = store.one("SELECT data FROM seen WHERE kind = 'lan' AND key = ?", "$home/$ip")?.let { org.json.JSONObject(it["data"] as String).let { o -> if (o.isNull("name")) "" else o.optString("name") } }
-            val named = name != null && !Tools.saw(store, "lan", "$home/$name", now, null, null, mapOf("ip" to ip, "kind" to kind, "name" to name))
-            Tools.saw(store, "lan", "$home/$ip", now, null, null, mapOf("ip" to ip, "kind" to kind, "name" to (name ?: had?.ifEmpty { null })))
-            val fresh = known > 0 && !named && (had == null || name != null && had.isNotEmpty() && had != name)
-            if (23 in ports) found += Finding("home:$ip:23", "stop", "${name ?: kind} accepts Telnet", "$ip sends passwords in the open. Worms look for exactly this.", "Turn Telnet off in its settings, or unplug it.")
-            if (5555 in ports) found += Finding("home:$ip:5555", "stop", "${name ?: kind} can be controlled over Wi-Fi", "Android debugging is open at $ip.", "Turn off network debugging in its developer options.")
-            if (fresh && kind == "Camera") found += Finding("home:$ip:cam", "stop", "New camera on your Wi-Fi", "${name ?: ip} offers live video.", "Unplug it if it isn’t yours.")
-            mapOf("ip" to ip, "name" to name, "kind" to kind, "ports" to ports.map { mapOf("port" to it, "name" to PORTS[it]) }, "offers" to kinds.toList(), "new" to fresh)
-        } + mapOf("ip" to me.hostAddress, "name" to "This phone", "kind" to "This phone", "ports" to emptyList<Any>(), "offers" to emptyList<Any>(), "new" to false)
-        if (!maps.isNullOrEmpty()) found += Finding("home:upnp", "wait", "Your router lets the internet in at ${maps.size} place${if (maps.size == 1) "" else "s"}", maps.joinToString(", ") { "port ${it["out"]} to ${it["to"]}" }, "Open your router’s page and turn off UPnP if you don’t know these.")
-        val fresh = devices.count { it["new"] == true }
-        val stop = found.any { it.state == "stop" }
-        return Outcome(if (stop) "stop" else if (found.isNotEmpty() || fresh > 0) "wait" else "ok", if (stop) found.first { it.state == "stop" }.title else if (fresh > 0) "${devices.size} devices, $fresh new" else "${devices.size} devices", mapOf("devices" to devices, "maps" to maps, "gate" to gate), found)
+            if (name != null) Tools.saw(store, "lan", "$home/$name", now, null, null, mapOf("ip" to ip, "kind" to d["kind"], "name" to name))
+            Tools.saw(store, "lan", "$home/$ip", now, null, null, mapOf("ip" to ip, "kind" to d["kind"], "name" to name(ip)))
+        } }
+        maps?.takeIf { it.isNotEmpty() }?.let { m -> job.find(store, Finding("home:upnp", "wait", "Your router lets the internet in at ${m.size} place${if (m.size == 1) "" else "s"}", m.joinToString(", ") { "port ${it["out"]} to ${it["to"]}" }, "Open your router’s page and turn off UPnP if you don’t know these.")) }
+        val found = job.findings.values.toList()
+        val new = devices.count { it["new"] == true }
+        val stop = found.firstOrNull { it.state == "stop" }
+        return Outcome(if (stop != null) "stop" else if (found.isNotEmpty() || new > 0) "wait" else "ok", stop?.title ?: if (new > 0) "${devices.size} devices, $new new" else if (devices.size == 1) "Only this phone" else "${devices.size} devices", mapOf("devices" to devices, "maps" to maps, "gate" to gate, "events" to events.toList(), "partial" to first), found)
     }
+
+    private val LATER by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
     private fun discover(nsd: NsdManager, type: String, names: MutableMap<String, String>, offers: MutableMap<String, MutableSet<String>>): NsdManager.DiscoveryListener? {
         val l = object : NsdManager.DiscoveryListener {
@@ -115,9 +165,14 @@ object Lan {
             override fun onServiceLost(i: NsdServiceInfo) = Unit
             @Suppress("DEPRECATION")
             override fun onServiceFound(i: NsdServiceInfo) {
+                resolve(i, 10)
+            }
+            /** Android looks up one name at a time and turns the others away, so they ask again. */
+            @Suppress("DEPRECATION")
+            fun resolve(i: NsdServiceInfo, tries: Int) {
                 runCatching {
                     nsd.resolveService(i, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(s: NsdServiceInfo, e: Int) = Unit
+                        override fun onResolveFailed(s: NsdServiceInfo, e: Int) { if (e == NsdManager.FAILURE_ALREADY_ACTIVE && tries > 0) LATER.postDelayed({ resolve(i, tries - 1) }, 200L + (0..600).random()) }
                         override fun onServiceResolved(s: NsdServiceInfo) {
                             val ip = (s.host as? Inet4Address)?.hostAddress ?: return
                             names.putIfAbsent(ip, (s.attributes["fn"]?.let { String(it) } ?: s.serviceName.substringAfter('@')).filter { x -> !x.isISOControl() }.take(60).ifBlank { ip })

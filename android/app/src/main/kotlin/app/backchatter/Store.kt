@@ -73,7 +73,8 @@ class Store private constructor(private val context: Context) :
         run("DELETE FROM seen WHERE kind = 'ble' AND last < ?", now - 86_400_000L)
         run("DELETE FROM place WHERE at < ?", now - 90 * 86_400_000L)
         run("DELETE FROM place WHERE kind = 'ble' AND at < ?", now - 86_400_000L)
-        for (t in listOf("run", "visit", "notice")) run("DELETE FROM $t WHERE at < ?", now - 90 * 86_400_000L)
+        for (t in listOf("run", "visit", "notice", "nfcitem")) run("DELETE FROM $t WHERE at < ?", now - 90 * 86_400_000L)
+        run("DELETE FROM nfcrec WHERE ended > 0 AND ended < ? AND id NOT IN (SELECT rec FROM nfcitem)", now - 90 * 86_400_000L)
         // A Bluetooth run holds the devices it saw, so it goes with them.
         run("DELETE FROM run WHERE tool = 'ble' AND at < ?", now - 86_400_000L)
         run("DELETE FROM finding WHERE tool = 'ble' AND last < ?", now - 86_400_000L)
@@ -94,7 +95,7 @@ class Store private constructor(private val context: Context) :
     }
 
     /** Deletes what the tools found and where. The tag library stays. */
-    fun wipeTools() = transact { for (t in listOf("run", "finding", "seen", "place", "visit", "notice")) run("DELETE FROM $t") }
+    fun wipeTools() = transact { for (t in listOf("run", "finding", "seen", "place", "visit", "notice", "nfcitem", "nfcrec")) run("DELETE FROM $t") }
 
     /** The capture that is running, or was when Android stopped the app. */
     fun running() = one("SELECT * FROM capture WHERE ended = 0 ORDER BY id DESC LIMIT 1")
@@ -112,7 +113,7 @@ class Store private constructor(private val context: Context) :
     companion object {
         const val KEEP_DAYS = 7
         /** Goes up whenever [TABLES] changes. */
-        private const val VERSION = 4
+        private const val VERSION = 5
         internal val TABLES = """
         CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
         CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
@@ -136,10 +137,15 @@ class Store private constructor(private val context: Context) :
         CREATE TABLE place(kind TEXT, key TEXT, at INTEGER, lat REAL, lon REAL, level INTEGER);
         CREATE INDEX place_key ON place(kind, key, at);
         CREATE TABLE tag(id TEXT PRIMARY KEY, name TEXT, type TEXT, ndef BLOB, uid TEXT, made INTEGER, changed INTEGER, rev INTEGER, lock INTEGER, written INTEGER);
+        CREATE TABLE nfcrec(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER);
+        CREATE TABLE nfcitem(id INTEGER PRIMARY KEY, rec INTEGER, key TEXT, first INTEGER, at INTEGER, n INTEGER, how TEXT, title TEXT, sub TEXT, run INTEGER, data TEXT);
+        CREATE INDEX nfcitem_key ON nfcitem(rec, key);
         CREATE TABLE outbox(id TEXT PRIMARY KEY, kind TEXT, at INTEGER, json TEXT, state INTEGER);
         CREATE TABLE visit(at INTEGER, tool TEXT, who TEXT, what TEXT, said TEXT);
         CREATE TABLE notice(at INTEGER, pkg TEXT, loud INTEGER);
         CREATE INDEX notice_at ON notice(at);
+        CREATE TABLE cert(host TEXT PRIMARY KEY, port INTEGER, first INTEGER, at INTEGER, sent INTEGER, chain TEXT, trusted INTEGER, why TEXT, was TEXT, changed INTEGER);
+        CREATE TABLE testcopy(pkg TEXT PRIMARY KEY, label TEXT, at INTEGER, version TEXT, signer TEXT, used INTEGER);
         CREATE TABLE usage(capture INTEGER, at INTEGER, pkg TEXT, what TEXT);
         """.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         @Volatile private var it: Store? = null

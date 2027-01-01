@@ -47,6 +47,9 @@ class MainActivity : FlutterActivity() {
                 in Regex("usb\\..+") -> own(result) { Usb.answer(this, store, call) }
                 in Regex("shell\\..+") -> own(result) { Shell.answer(this, store, call) }
                 in Regex("link\\..+") -> own(result) { Link.answer(this, store, call) }
+                in Regex("certs\\..+") -> own(result) { Certs.answer(this, store, call) }
+                in Regex("copy\\..+") -> own(result) { TestCopy.answer(this, store, call) }
+                in Regex("map\\..+") -> own(result) { Street.answer(this, store, call) }
                 "lab" -> if (lab > 0 && call.arguments != "close") result.success(lab) else if (call.arguments == "open") {
                     if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) result.error("cant", "Set a screen lock in Android first", null)
                     else prove("Open the Lab for 15 minutes") { ok -> if (ok) labUntil = android.os.SystemClock.elapsedRealtime() + 15 * 60_000; result.success(lab) }
@@ -186,13 +189,15 @@ class MainActivity : FlutterActivity() {
                 val changed = store.all("SELECT pkg, kind, MAX(at) AS at FROM change WHERE kind IN ('signer','installer') GROUP BY pkg").associateBy { it["pkg"] }
                 store.all("SELECT * FROM app").map { a ->
                     val p = a["pkg"]
-                    a + mapOf("n" to (n[p]?.get("n") ?: 0L), "up" to (n[p]?.get("up") ?: 0L), "down" to (n[p]?.get("down") ?: 0L), "hosts" to n[p]?.get("hosts"), "hours" to hours[p], "used" to last[p], "changed" to changed[p]?.get("kind"))
+                    a + mapOf("n" to (n[p]?.get("n") ?: 0L), "up" to (n[p]?.get("up") ?: 0L), "down" to (n[p]?.get("down") ?: 0L), "hosts" to n[p]?.get("hosts"), "hours" to hours[p], "used" to last[p], "changed" to changed[p]?.get("kind"), "copy" to (a["signer"] != null && a["signer"] == TestCopy.signer()))
                 } + listOf(Apps.ANDROID, Apps.UNKNOWN).mapNotNull { p -> n[p]?.let { it + mapOf("label" to if (p == "") "Unknown app" else "Android itself", "system" to 1L, "hours" to hours[p], "removed" to 0L) } }
             }
             "icon" -> apps.icon(call.arguments as String)
             "app" -> (call.arguments as String).let { p ->
                 mapOf(
                     "servers" to store.all("SELECT * FROM server WHERE pkg = ? ORDER BY last DESC LIMIT 300", p),
+                    "before" to store.one("SELECT COUNT(*) AS n FROM flow WHERE pkg = ? AND at <= ?", p, day)?.get("n"),
+                    "days" to store.one("SELECT MIN(at) AS at FROM flow")?.get("at")?.let { ((day - it as Long) / 86_400_000).coerceAtLeast(0) },
                     "changes" to store.all("SELECT * FROM change WHERE pkg = ? ORDER BY at DESC LIMIT 200", p),
                     "permissions" to apps.permissions(p),
                 )
@@ -209,6 +214,12 @@ class MainActivity : FlutterActivity() {
                 call.argument<Number>("before")?.let { add("id < ?", it.toLong()) }
                 a += (call.argument<Int>("limit") ?: 200)
                 store.all("SELECT flow.*, (SELECT label FROM app WHERE app.pkg = flow.pkg) AS label FROM flow ${if (w.isEmpty()) "" else "WHERE " + w.joinToString(" AND ")} ORDER BY id DESC LIMIT ?", *a.toTypedArray())
+            }
+            "talks" -> store.all("SELECT pkg, COALESCE(host, ip) AS host, COUNT(*) AS n, SUM(up + down) AS bytes, MAX(at) AS at FROM flow WHERE at > ? GROUP BY pkg, COALESCE(host, ip) ORDER BY bytes DESC LIMIT 400", now - (call.arguments as Number).toLong())
+            "captureBars" -> store.one("SELECT * FROM capture WHERE id = ?", call.arguments)?.let { c ->
+                val from = c["start"] as Long
+                val long = (((c["ended"] as Long).takeIf { it > 0 } ?: now) - from).coerceAtLeast(1)
+                flows(c, "SELECT (at - $from) * 72 / ${long + 1} AS b, host, COUNT(*) AS n FROM flow", "GROUP BY b, host")
             }
             "record" -> {
                 store.running()?.let { return it }
@@ -253,11 +264,11 @@ class MainActivity : FlutterActivity() {
             "editable" -> Decrypt.editable(store, (call.arguments as Number).toLong())
             "resend" -> Decrypt.resend(this, store, call.argument<Number>("id")!!.toLong(), call.argument<String>("text")!!)
             "personal" -> store.all("SELECT kind, value, pkg, host, place, COUNT(*) AS n, MAX(at) AS at, MAX(http) AS http FROM personal GROUP BY kind, value, pkg, host ORDER BY at DESC LIMIT 500")
-            "endpoints" -> store.all("SELECT host, method, CASE WHEN INSTR(path, '?') > 0 THEN SUBSTR(path, 1, INSTR(path, '?') - 1) ELSE path END AS p, COUNT(*) AS n, MAX(at) AS at, GROUP_CONCAT(DISTINCT status) AS status, GROUP_CONCAT(DISTINCT type) AS type FROM http WHERE method != '' GROUP BY host, method, p ORDER BY host, p LIMIT 2000")
+            "endpoints" -> store.all("SELECT host, method, CASE WHEN INSTR(path, '?') > 0 THEN SUBSTR(path, 1, INSTR(path, '?') - 1) ELSE path END AS p, MAX(path) AS q, COUNT(*) AS n, MAX(at) AS at, GROUP_CONCAT(DISTINCT status) AS status, GROUP_CONCAT(DISTINCT type) AS type FROM http WHERE method != '' GROUP BY host, method, p ORDER BY host, p LIMIT 2000")
             "held" -> Decrypt.waiting()
             "release" -> { Decrypt.release(call.argument<Number>("id")!!.toLong(), call.argument("text"), call.argument<Boolean>("drop") == true); null }
             "hold" -> { Decrypt.session?.proxy?.let { it.hold = call.argument("host"); it.holdAnswers = call.argument<Boolean>("answers") == true; if (it.hold == null) it.held.keys.toList().forEach { h -> Decrypt.release(h, null, false) } }; null }
-            "rules" -> store.all("SELECT * FROM rule ORDER BY at DESC")
+            "rules" -> store.all("SELECT rule.*, CASE pkg WHEN '*' THEN (SELECT COUNT(*) FROM flow WHERE flow.at > ? AND blocked = 1) ELSE (SELECT COUNT(*) FROM flow WHERE flow.pkg = rule.pkg AND flow.at > ? AND blocked = 1) END AS n FROM rule ORDER BY at DESC", day, day)
             "rule" -> { Rules.set(this, store, call.argument("pkg")!!, call.argument("mode"), now); CaptureService.reload(this); null }
             "ruleKeep" -> { store.run("UPDATE rule SET until = 0 WHERE pkg = ?", call.arguments); CaptureService.reload(this); null }
             "ruleBack" -> { Rules.back(store, call.arguments as String, now); CaptureService.reload(this); null }
@@ -284,7 +295,7 @@ class MainActivity : FlutterActivity() {
             "prefs" -> getSharedPreferences("app", MODE_PRIVATE).all.mapValues { it.value.toString() } + ("version" to packageManager.getPackageInfo(packageName, 0).versionName)
             "pref" -> { runOnUiThread { window.decorView.post { hide() } }; getSharedPreferences("app", MODE_PRIVATE).edit().putString(call.argument("key"), call.argument("value")).apply(); null }
             "wipe" -> { store.wipe(); null }
-            "wipeTools" -> { store.wipeTools(); Live.tell("runs"); null }
+            "wipeTools" -> { store.wipeTools(); Street.forget(this); Live.tell("runs"); null }
             "packets" -> Tape.size(this, (call.arguments as Number).toLong())
             "packetsSave" -> Tape.save(this, call.argument<Number>("id")!!.toLong(), call.argument<String>("name") ?: "")
             "forget" -> { store.transact { store.forget((call.arguments as Number).toLong()) }; null }

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'captures.dart';
 import 'phone.dart';
 import 'previews.dart';
+import 'recorder.dart';
 import 'ui.dart';
 import 'words.dart';
 
@@ -78,24 +79,42 @@ mixin _Hears<T extends StatefulWidget> on State<T>, WidgetsBindingObserver {
 // ---------- reading ----------
 
 class NfcPage extends StatefulWidget {
-  const NfcPage({super.key});
+  const NfcPage({super.key, this.tab = 0, this.came});
+  final int tab;
+  /// A tag that Android handed over while the app was closed: its place in the history, or why it couldn't be read.
+  final Object? came;
   @override
   State<NfcPage> createState() => _NfcPageState();
 }
 
 class _NfcPageState extends State<NfcPage> with WidgetsBindingObserver, _Hears {
-  Rec? status, got;
-  bool on = false, found = false;
+  late int tab = widget.tab;
+  Rec? status, got, rec;
+  List<Rec>? recs;
+  bool on = false, found = false, closed = false;
   String? why;
   Timer? look;
 
   @override
-  void initState() { super.initState(); start(); }
+  void initState() {
+    super.initState();
+    Phone.it.about('recs').addListener(load);
+    start(); load();
+    Phone.ask<bool>('nfc.closed').then((v) { if (mounted) setState(() => closed = v == true); }).ignore();
+    final c = widget.came;
+    if (c is String) why = c;
+    if (c is int) Phone.row('nfc.ran', c).then((r) { if (mounted && r != null && got == null) setState(() => got = {'run': r['id'], 'at': r['at'], 'data': jsonDecode(r['data'] as String)}); }).ignore();
+  }
   @override
-  void dispose() { look?.cancel(); Phone.ask('nfc.stop').ignore(); super.dispose(); }
+  void dispose() { look?.cancel(); Phone.it.about('recs').removeListener(load); Phone.ask('nfc.stop').ignore(); super.dispose(); }
   bool get here => ModalRoute.of(context)?.isCurrent ?? true;
   @override
   void again() { if (here && (on || status?['on'] != true)) start(); }
+
+  Future<void> load() async {
+    final l = await Phone.rows('nfc.recs'), run = l.where((r) => r['ended'] == 0).firstOrNull, now = run == null ? null : await Phone.row('nfc.rec', {'id': run['id']});
+    if (mounted) setState(() { recs = l; rec = now; });
+  }
 
   /// Only listens. The phone sends nothing that changes a tag.
   Future<void> start() async {
@@ -108,7 +127,7 @@ class _NfcPageState extends State<NfcPage> with WidgetsBindingObserver, _Hears {
       if (s?['has'] == true && s?['on'] != true) { on = false; look = Timer(const Duration(seconds: 2), () { if (mounted && here) start(); }); return; }
       if (s?['has'] != true) return;
       await Phone.ask('nfc.read');
-      if (mounted) setState(() { on = true; why = null; found = false; });
+      if (mounted) setState(() { on = true; found = false; });
     } on PlatformException catch (e) { if (mounted) setState(() { on = false; why = e.message; }); }
   }
   Future<void> stop() async { setState(() { on = false; found = false; }); await Phone.ask('nfc.stop'); }
@@ -116,58 +135,116 @@ class _NfcPageState extends State<NfcPage> with WidgetsBindingObserver, _Hears {
   /// Goes to another page. A tag held to the phone there isn't for this one.
   Future<void> away(Future<void> Function() to) async { final was = on; await stop(); await to(); if (mounted && was) await start(); }
 
+  Future<void> record() async {
+    final n = DateTime.now().millisecondsSinceEpoch;
+    if (await _try(context, () => Phone.ask<int>('nfc.record', {'name': 'Recording, ${day(n, now: n - 3 * 86400000)}, ${hm(n)}'})) == null) return;
+    await load(); await start();
+  }
+  Future<void> end() async { final id = rec?['id'] as int?; await Phone.ask('nfc.end'); await load(); await start(); if (mounted && id != null) await away(() => context.go(TagRecordPage(id))); }
+
   @override
   void heard(Rec m) {
     if (!here) return;
     setState(() {
       found = m['step'] == 'found';
       why = switch (m['step']) { 'lost' => 'The tag moved away too soon. Hold it still for a second.', 'failed' => m['why'] as String?, _ => null };
-      if (m['step'] == 'read') { got = m; HapticFeedback.mediumImpact(); }
+      // A recording gives its own signal, from the phone side.
+      if (m['step'] == 'read') { got = m; if (m['item'] == null) { HapticFeedback.mediumImpact(); tab = 0; } }
     });
   }
 
-  Future<void> pick() => sheet(context, 'What should the phone do?', (c) => [
-    Line(icon: LucideIcons.scan, title: 'Read a tag', sub: 'See what it holds before you trust it', end: Icon(LucideIcons.check, size: 18, color: c.t.ink), onTap: () => Navigator.pop(c)),
-    Line(icon: LucideIcons.smartphoneNfc, title: 'Show a tag from the phone', sub: 'Another phone reads it, without a real tag', rule: false, onTap: () { Navigator.pop(c); away(() => context.go(const TagsPage(show: true))); }),
-  ]);
-
   @override
   Widget build(BuildContext context) {
-    final t = context.t, s = status, got = this.got, ready = s?['on'] == true;
+    final s = status, ready = s?['on'] == true;
     return Page(
       title: 'NFC',
       actions: [Tap(LucideIcons.library, 'Tag library', () => away(() => context.go(const TagsPage()))), Tap(LucideIcons.history, 'Reads and writes', () => away(() => context.go(const TagHistoryPage())))],
-      bottom: !ready ? null : [
-        Expanded(child: Semantics(button: true, child: InkWell(onTap: pick, borderRadius: BorderRadius.circular(8), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3), child: Row(children: [
-          const Icon(LucideIcons.scan, size: 20), const SizedBox(width: 10),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Read a tag', maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14.5, w: 600, c: t.ink)), Text(on ? 'Listening' : 'Off', style: sans(12.5, c: t.dim))])),
-          Icon(LucideIcons.chevronsUpDown, size: 18, color: t.dim),
-        ]))))),
-        Btn(on ? 'Stop' : 'Read', on ? stop : start, icon: on ? LucideIcons.square : LucideIcons.play, kind: on ? Kind.stop : Kind.solid),
-      ],
+      tabs: Tabs([('Read', null), ('Record', rec == null ? null : (rec!['items'] as List).length), ('Make', null)], tab, (i) { setState(() => tab = i); if (i == 1 && rec != null && !on) start(); }),
+      bottom: tab == 2 || !ready ? null : tab == 1
+          ? [rec == null ? Btn('Start recording', record, icon: LucideIcons.circleDot, wide: true) : Btn('Stop recording', end, icon: LucideIcons.square, kind: Kind.stop, wide: true)]
+          : [on ? Btn('Stop reading', stop, icon: LucideIcons.square, kind: Kind.outline, wide: true) : Btn('Read', start, icon: LucideIcons.play, wide: true)],
       children: [
-        if (s == null && why == null) const SizedBox(height: 200)
+        if (tab == 2) ...make()
+        else if (s == null && why == null) const SizedBox(height: 200)
         else if (s != null && s['has'] != true) const Empty(LucideIcons.nfc, 'This phone has no NFC', 'Reading and writing need it. Your tag library still works, and so does making tags on it.')
         else if (s != null && !ready) Empty(LucideIcons.nfc, 'NFC is off', 'Turn it on in Android’s settings. This page notices by itself.', action: 'Open settings', onAction: () => Phone.ask('settings', 'android.settings.NFC_SETTINGS'))
-        else if (got == null) ...[
-          ExcludeSemantics(child: SizedBox(height: 210, width: double.infinity, child: CustomPaint(painter: _Held(t, on)))),
-          Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 14), child: Semantics(liveRegion: true, child: Text(found ? 'Reading. Keep it still' : on ? 'Hold a tag to the back of the phone' : 'Press Read, then hold a tag to the back of the phone', textAlign: TextAlign.center, style: sans(14.5, c: found ? t.ink : t.dim)))),
+        else ...[
+          if (why != null) Note(why!, state: 'wait', icon: LucideIcons.triangleAlert),
+          if (found) Padding(padding: const EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 3, color: context.t.ink, backgroundColor: context.t.p3)),
+          ...tab == 0 ? read() : recording(),
         ],
-        if (why != null) Note(why!, state: 'wait', icon: LucideIcons.triangleAlert),
-        if (got != null && ready) ...[
-          if (found) LinearProgressIndicator(minHeight: 3, color: t.ink, backgroundColor: t.p3),
-          ...tagRead(context, Rec.from(got['data'] as Map), got['run'] as int, got['at'] as int, key: ValueKey(got['run']), go: away),
-          Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 8), child: Text(on ? 'Hold another tag to the phone to read it.' : 'Press Read for another tag.', style: sans(13.5, c: t.dim))),
-        ],
-        if (got == null) ...[
-          Line(icon: LucideIcons.library, title: 'Tag library', sub: 'Tags you saved or made', onTap: () => away(() => context.go(const TagsPage()))),
-          Line(icon: LucideIcons.plus, title: 'Make a tag', sub: 'A link, Wi-Fi login, contact and more', onTap: () => away(() => context.go(const MakeTagPage()))),
-          const Note('NFC hasn’t been tried with a real phone and tag yet. Check a tag that matters with a second phone.'),
-        ],
+        if (tab == 1 && !ready) ...kept(),
       ],
     );
   }
+
+  Widget hold(String title, String sub) => Padding(padding: const EdgeInsets.fromLTRB(24, 0, 24, 16), child: Column(children: [
+    ExcludeSemantics(child: SizedBox(height: 210, width: double.infinity, child: CustomPaint(painter: _Held(context.t, on)))),
+    Semantics(liveRegion: true, child: Column(children: [
+      Text(title, textAlign: TextAlign.center, style: sans(21, w: 600, c: context.t.ink)), const SizedBox(height: 6),
+      Text(sub, textAlign: TextAlign.center, style: sans(14.5, c: context.t.dim)),
+    ])),
+  ]));
+
+  List<Widget> read() {
+    final t = context.t, got = this.got;
+    return [
+      if (got == null) ...[
+        hold(found ? 'Reading. Keep it still' : on ? 'Hold a tag or card to the back of the phone' : 'Reading is off', on ? 'Reading is on. Keep it still for a second.' : 'Press Read, then hold a tag or card to the back of the phone.'),
+        Line(icon: LucideIcons.circleDot, title: 'Record tags and cards', sub: 'Keeps every one you hold here, until you stop', onTap: () => setState(() => tab = 1)),
+        Line(icon: LucideIcons.library, title: 'Tag library', sub: 'Tags you saved or made', onTap: () => away(() => context.go(const TagsPage()))),
+        Line(title: 'Read tags while Backchatter is closed', lines: 2, sub: closed ? 'On. Other apps may no longer get tags, or Android asks which app you want' : 'Off. Tags go to your other apps, as usual', icon: LucideIcons.doorClosed,
+          end: Toggle(closed, (v) async { final now = await _try(context, () => Phone.ask<bool>('nfc.closed', {'on': v})); if (mounted && now != null) setState(() => closed = now); }, name: 'Read tags while Backchatter is closed')),
+        const Note('NFC hasn’t been tried with a real phone and tag yet. Check a tag that matters with a second phone.'),
+      ] else ...[
+        ...tagRead(context, Rec.from(got['data'] as Map), got['run'] as int, got['at'] as int, key: ValueKey(got['run']), go: away),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 8), child: Text(on ? 'Hold another tag or card to the phone to read it.' : 'Press Read for another one.', style: sans(13.5, c: t.dim))),
+      ],
+    ];
+  }
+
+  List<Widget> recording() {
+    final t = context.t, r = rec;
+    if (r == null) {
+      return [
+        Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Record tags and cards', style: sans(21, w: 600, c: t.ink)), const SizedBox(height: 4),
+          Text('Press Start, then hold tags, key cards and travel cards to the back of the phone. Each one gets a row with its time, chip, ID, size and everything it shows without a key.', style: sans(14.5, c: t.ink)),
+        ])),
+        const Note('Of bank cards only the kind and brand are kept, of passports only the kind. Backchatter doesn’t read their numbers or names.', icon: LucideIcons.shieldCheck),
+        ...kept(),
+      ];
+    }
+    final l = items(r);
+    return [
+      Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 8), child: Row(children: [
+        Icon(LucideIcons.circleDot, size: 20, color: t.stop), const SizedBox(width: 10),
+        Expanded(child: Text(on ? 'Recording' : 'Recording waits', style: sans(21, w: 600, c: t.ink))),
+        Ticking(builder: (_, now) => Text(clock(now - (r['start'] as int)), style: mono(16, c: t.ink))),
+      ])),
+      if (l.isEmpty) hold(found ? 'Reading. Keep it still' : 'Hold a tag or card to the back of the phone', 'You hear a short sound when it’s kept.'),
+      for (final i in l) RecordedLine(i, key: ValueKey(i['id']), () => away(() => context.go(RecordedPage(i['id'] as int)))),
+      const Note('Stay on this page. Android stops handing over tags when you leave it, and the recording goes on when you’re back.'),
+    ];
+  }
+
+  List<Widget> kept() => [
+    for (final (i, r) in (recs ?? const <Rec>[]).where((r) => r['ended'] != 0).indexed) ...[
+      if (i == 0) const Head('Recordings', note: 'Kept for 3 months'),
+      Line(icon: switch (r['name']) { 'USB reader' => LucideIcons.keyboard, 'Readers that asked this phone' => LucideIcons.smartphoneNfc, _ => LucideIcons.nfc }, title: r['name'] as String, sub: '${when(r['start'] as int)}, ${many(r['items'] as int, 'item')}', onTap: () => away(() => context.go(TagRecordPage(r['id'] as int)))),
+    ],
+  ];
+
+  List<Widget> make() => [
+    const Head('What should the tag do?', top: 12),
+    for (final e in tagKinds.entries) Line(icon: e.value.$1, title: e.value.$2, sub: _does[e.key], onTap: () => away(() => context.go(MakeTagPage(kind: e.key)))),
+    const Head('Without a real tag'),
+    Line(icon: LucideIcons.smartphoneNfc, title: 'Show a tag from this phone', sub: 'Another phone reads it, and you see what it asked for', lines: 2, onTap: () => away(() => context.go(const TagsPage(show: true)))),
+    Line(icon: LucideIcons.library, title: 'Tag library', sub: 'Tags you saved or made', onTap: () => away(() => context.go(const TagsPage()))),
+  ];
 }
+
+const _does = {'link': 'Opens a page', 'text': 'Shows a note', 'wifi': 'Joins your network', 'card': 'Offers your details', 'tel': 'Starts a call', 'mail': 'Starts an e-mail', 'app': 'Starts one app'};
 
 /// A phone just above a tag, which is how to hold them.
 class _Held extends CustomPainter {
@@ -204,8 +281,9 @@ class _Held extends CustomPainter {
 }
 
 /// Everything that was read from a tag, for the page that reads and for its history.
-List<Widget> tagRead(BuildContext context, Rec d, int run, int at, {Key? key, required Future<void> Function(Future<void> Function()) go}) {
-  final t = context.t, signs = recs(d['signs']), wrote = d['wrote'] == true, records = recs(d['records']), used = d['used'] as int? ?? 0, about = d['about'] as String?;
+/// [item] is its row in a recording, if it comes from there.
+List<Widget> tagRead(BuildContext context, Rec d, int? run, int at, {Key? key, int? item, required Future<void> Function(Future<void> Function()) go}) {
+  final t = context.t, pairs = [for (final k in ['says', 'facts']) for (final p in d[k] as List? ?? const []) ('${(p as List)[0]}', '${p[1]}')], apps = recs(d['apps']), signs = recs(d['signs']), wrote = d['wrote'] == true, records = recs(d['records']), used = d['used'] as int? ?? 0, about = d['about'] as String?;
   return [
     Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 6), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(wrote ? 'Written' : '${d['kind']}', style: sans(21, w: 600, c: t.ink)),
@@ -213,22 +291,28 @@ List<Widget> tagRead(BuildContext context, Rec d, int run, int at, {Key? key, re
       if (about != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(about, style: sans(14.5, c: t.ink))),
     ])),
     for (final s in signs) Note('${s['text']}.', state: s['state'] as String, icon: LucideIcons.triangleAlert),
+    if (d['changed'] == true) const Note('What it holds changed during this recording. This is the last reading.', state: 'wait', icon: LucideIcons.triangleAlert),
+    if (d['random'] == true) const Note('It makes up a new ID for every reading, so this one won’t come back.'),
     if (d['blank'] == true && !wrote) Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 6), child: Text('This tag is empty. You can write to it.', style: sans(14.5, c: t.ink))),
     for (final (i, r) in records.indexed) RecordView(r, key: ValueKey((key, i))),
     if (d['map'] is String && (d['map'] as String).isNotEmpty) HexMap(d['map'] as String, d['mark'] as String, key: ValueKey((key, 'map')), secret: _secret(records)),
-    const Head('The tag itself'),
-    Facts([
-      ('Name', d['name'] as String?), ('Type', d['type'] as String?), ('Chip', d['chip'] as String?), ('Room', d['size'] == null ? null : '${d['size']} bytes'), ('Used', d['size'] == null && !wrote ? null : '$used bytes'),
-      ('Can be changed', d['locked'] == null ? null : d['locked'] == true ? 'No, it’s locked' : 'Yes'), ('ID', d['uid'] as String?),
-    ]),
+    if (d['private'] != true) ...[
+      if (apps.isNotEmpty) Head('Applications it lists', note: '${apps.length}'),
+      for (final a in apps) Line(icon: LucideIcons.box, title: a['name'] as String? ?? 'Unnamed', sub: a['id'] as String),
+      Head(d['kind'] == 'Tag' || wrote ? 'The tag itself' : 'The card itself'),
+      Facts([
+        ('Name', d['name'] as String?), ('Type', d['type'] as String?), ('Chip', d['chip'] as String?), ('Room', d['size'] == null ? null : '${d['size']} bytes'), ('Used', d['size'] == null && !wrote ? null : '$used bytes'),
+        ('Can be changed', d['locked'] == null ? null : d['locked'] == true ? 'No, it’s locked' : 'Yes'), ('ID', d['uid'] as String?), ('ATQA', d['atqa'] as String?), ('SAK', d['sak'] as String?), ('Historical bytes', d['hist'] as String?), ...pairs, ('Radio', (d['techs'] as List?)?.join(', ')),
+      ]),
+    ],
     if (d['save'] == true || used > 0) Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 0), child: Wrap(spacing: 8, runSpacing: 8, children: [
       if (d['save'] == true) Btn('Save to library', () => go(() async {
         final name = await askText(context, 'Name this tag', 'Where it is, or what it does', 'Save');
         if (name == null || !context.mounted) return;
-        final id = await _try(context, () => Phone.ask<String>('nfc.keep', {'run': run, 'name': name}));
+        final id = await _try(context, () => Phone.ask<String>('nfc.keep', {'run': run, 'item': item, 'name': name}));
         if (id != null && context.mounted) await context.go(TagPage(id));
       }), icon: LucideIcons.library),
-      if (used > 0) Btn('Copy to another tag', () => go(() => writeTag(context, run: run, copy: true)), icon: LucideIcons.copy, kind: Kind.outline),
+      if (used > 0 && run != null) Btn('Copy to another tag', () => go(() => writeTag(context, run: run, copy: true)), icon: LucideIcons.copy, kind: Kind.outline),
     ])),
   ];
 }
@@ -483,7 +567,8 @@ List<String> _fits(int n) => [for (final e in _chips.entries) if (n <= e.value) 
 // ---------- making ----------
 
 class MakeTagPage extends StatefulWidget {
-  const MakeTagPage({super.key, this.tag});
+  const MakeTagPage({super.key, this.tag, this.kind = 'link'});
+  final String kind;
   /// Changes one the owner made, or starts from one that was read.
   final Rec? tag;
   @override
@@ -493,7 +578,7 @@ class MakeTagPage extends StatefulWidget {
 class _MakeTagPageState extends State<MakeTagPage> {
   late final Rec? from = widget.tag;
   late final bool mine = from != null && from!['uid'] == null;
-  late String kind = from?['kind'] as String? ?? 'link';
+  late String kind = from?['kind'] as String? ?? widget.kind;
   late final name = TextEditingController(text: from == null ? '' : mine ? from!['name'] as String : '${from!['name']}, copy');
   final text = <String, TextEditingController>{};
   Rec made = const {};
@@ -701,6 +786,7 @@ class _ShowTagPageState extends State<ShowTagPage> with WidgetsBindingObserver, 
             if (times > 0) Padding(padding: const EdgeInsets.only(top: 12), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(LucideIcons.check, size: 16, color: t.ok), const SizedBox(width: 6), Flexible(child: Text(times == 1 ? 'Read once' : 'Read $times times', style: sans(14, w: 500, c: t.ok)))])),
           ]))),
           Line(icon: _icon(r['kind']), title: r['name'] as String, sub: r['say'] as String),
+          const Note('Backchatter lists every reader that asks, with how much it read. Android passes on only the one name all readers ask a tag for (D2760000850101), so a payment or door reader that asks for something else isn’t seen.'),
           const Note('Only while this page is open. Anyone who holds a reader to your phone in that time can read it. Your bank cards aren’t part of this.'),
         ],
       ],

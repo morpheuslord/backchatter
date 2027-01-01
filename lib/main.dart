@@ -1,12 +1,17 @@
+import 'package:flutter/services.dart';
+
 import 'apps.dart';
 import 'captures.dart';
 import 'home.dart';
+import 'intercept.dart';
+import 'nfc.dart';
 import 'phone.dart';
 import 'tool_screens.dart';
 import 'tools.dart';
 import 'traffic.dart';
 import 'ui.dart';
 import 'welcome.dart';
+import 'words.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,13 +26,48 @@ class Backchatter extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Phone.it,
     builder: (_, _) => MaterialApp(
-      title: 'Backchatter', debugShowCheckedModeBanner: false,
+      navigatorKey: _nav, title: 'Backchatter', debugShowCheckedModeBanner: false,
       theme: look(Tones.day), darkTheme: look(Tones.night),
       themeMode: switch (Phone.it.prefs['theme']) { 'light' => ThemeMode.light, 'dark' => ThemeMode.dark, _ => ThemeMode.system },
-      builder: (_, child) => Stack(children: [child!, if (Phone.it.locked) const Positioned.fill(child: LockPage())]),
+      builder: (_, child) => Stack(children: [Running(child: child!), if (Phone.it.locked) const Positioned.fill(child: LockPage())]),
       home: Phone.it.broken != null && !Phone.it.ready ? const Scaffold(body: BrokenPage()) : !Phone.it.ready ? const Scaffold() : Phone.it.prefs['welcomed'] == null ? const Welcome() : const Shell(),
     ),
   );
+}
+
+final _nav = GlobalKey<NavigatorState>();
+
+/// Above every page while a capture or a decryption runs, so neither is forgotten. The page that shows the same thing in full leaves it out.
+class Running extends StatelessWidget {
+  const Running({super.key, required this.child});
+  final Widget child;
+  static final shown = ValueNotifier<Set<Type>>(const {});
+  static void page(Type t, bool on) => WidgetsBinding.instance.addPostFrameCallback((_) => shown.value = on ? {...shown.value, t} : {...shown.value}..removeWhere((x) => !on && x == t));
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(listenable: shown, builder: (context, _) {
+    final p = Phone.it, t = context.t, c = shown.value.contains(RecordingPage) ? null : p.running, r = shown.value.contains(DecryptPage) ? null : p.reading;
+    final on = p.prefs['welcomed'] != null && (c != null || r != null);
+    Widget row(IconData icon, Color fill, Color mark, String name, Widget page, String Function(int) time, {double Function(int)? part}) => Semantics(button: true, child: InkWell(
+      onTap: () => _nav.currentState?.push(MaterialPageRoute(builder: (_) => page)),
+      child: Ticking(builder: (_, now) => Container(height: 44, color: fill, child: Stack(children: [
+        Positioned.fill(left: 16, right: 16, child: Row(children: [
+          Icon(icon, size: 18, color: mark), const SizedBox(width: 10), Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14, w: 600, c: t.bg))), const SizedBox(width: 8), Text(time(now), style: mono(14, w: 600, c: t.bg)),
+        ])),
+        if (part != null) Positioned(left: 0, right: 0, bottom: 0, child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: part(now).clamp(0, 1).toDouble(), child: Container(height: 3, color: t.bg.withValues(alpha: .55)))),
+      ]))),
+    ));
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: t.dark ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light,
+      child: Column(children: [
+        if (on) Material(color: r != null ? t.read : t.ink, child: Padding(padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top), child: Column(children: [
+          if (r != null) row(LucideIcons.lockOpen, t.read, t.bg, 'Decrypting ${p.name(r.pkg)}', const DecryptPage(), (now) => clock(r.until - now), part: (now) => (r.until - now) / 900000),
+          if (c != null) row(LucideIcons.circleDot, t.ink, t.dark ? Tones.day.wait : Tones.night.wait, 'Recording ${c.name}', const RecordingPage(), (now) => clock(now - c.start)),
+        ]))),
+        Expanded(key: const ValueKey('pages'), child: MediaQuery.removePadding(context: context, removeTop: on, child: child)),
+      ]),
+    );
+  });
 }
 
 /// Covers everything until the owner proves it's them. Recording goes on behind it.
@@ -75,13 +115,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void pick(int i) => setState(() { on = i; seen.add(i); });
 
   @override
-  void initState() { super.initState(); now = this; WidgetsBinding.instance.addObserver(this); Phone.it.about('shared').addListener(shared); Phone.it.addListener(opened); shared(); }
-  /// A link shared from another app opens the link page, once the owner has unlocked Backchatter.
-  void shared() async { final s = Phone.it.locked ? null : await Phone.ask<String>('shared'); if (s != null && mounted) context.go(LinkPage(text: s)); }
+  void initState() { super.initState(); now = this; WidgetsBinding.instance.addObserver(this); Phone.it.about('shared').addListener(shared); Phone.it.about('came').addListener(shared); Phone.it.addListener(opened); shared(); Kit.it.load(); }
+  /// A link shared from another app opens the link page, once the owner has unlocked Backchatter. So does a tag that was read while the app was closed.
+  void shared() async {
+    if (Phone.it.locked) return;
+    final s = await Phone.ask<String>('shared'); if (s != null && mounted) context.go(LinkPage(text: s));
+    final tag = await Phone.ask<Object>('nfc.came'); if (tag != null && mounted) context.go(NfcPage(came: tag));
+  }
   bool locked = Phone.it.locked;
-  void opened() { if (locked && !Phone.it.locked) shared(); locked = Phone.it.locked; }
+  void opened() { if (locked && !Phone.it.locked) { shared(); Kit.it.load(); } locked = Phone.it.locked; }
   @override
-  void dispose() { now = null; Phone.it.about('shared').removeListener(shared); Phone.it.removeListener(opened); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  void dispose() { now = null; Phone.it.about('shared').removeListener(shared); Phone.it.about('came').removeListener(shared); Phone.it.removeListener(opened); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.wake(); }
 
@@ -96,7 +140,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       child: Scaffold(
         body: IndexedStack(index: on, children: [for (final (i, p) in pages.indexed) seen.contains(i) ? p : const SizedBox()]),
         bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListenableBuilder(listenable: Phone.it, builder: (c, _) => Phone.it.running == null ? const SizedBox() : RecordingStrip(Phone.it.running!)),
           Container(
             decoration: BoxDecoration(color: t.bg, border: Border(top: BorderSide(color: t.line))),
             child: SafeArea(
@@ -108,7 +151,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     child: InkWell(
                       onTap: () => pick(i),
                       child: Container(
-                        height: 62, decoration: BoxDecoration(border: Border(top: BorderSide(color: i == on ? t.ink : Colors.transparent, width: 2))),
+                        height: 64, decoration: BoxDecoration(border: Border(top: BorderSide(color: i == on ? t.ink : Colors.transparent, width: 2))),
                         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                           Icon(icon, size: 21, color: i == on ? t.ink : t.dim), const SizedBox(height: 4),
                           Text(name, style: sans(12, w: i == on ? 600 : 500, c: i == on ? t.ink : t.dim)),
