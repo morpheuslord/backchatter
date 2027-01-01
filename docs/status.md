@@ -23,7 +23,9 @@ What is on the `main` branch, as of 1 January 2027. Version 1.0.0 isn't released
 |---|---|
 | Receiving, cleaning, search, sign-in, AI analysis, backups | <span class="is-wait">Written.</span> Tested against real Postgres and Redis |
 | Web interface | <span class="is-wait">Written, being tested</span> |
-| Containers, install on a lab machine, Cloudflare Tunnel | <span class="is-no">Not yet</span> |
+| Containers with Docker Compose | <span class="is-wait">Start and run, being tested</span> |
+| Backup and restore, Cloudflare Tunnel | <span class="is-wait">Written, not tried on a running server</span> |
+| USB NFC reader | <span class="is-wait">Tested with a simulated tag only</span> |
 | A real phone paired with it | <span class="is-no">Not tried</span> |
 
 ## Board

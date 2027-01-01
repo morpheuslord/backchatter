@@ -21,27 +21,21 @@ import javax.crypto.spec.GCMParameterSpec
  * App records stay until the owner deletes them. Connections clear after [KEEP_DAYS].
  */
 class Store private constructor(context: Context) :
-    SQLiteOpenHelper(context, "backchatter.db", DbKey.of(context), null, 1, 1, null, null, false) {
+    SQLiteOpenHelper(context, "backchatter.db", DbKey.of(context), null, VERSION, 1, null, null, false) {
 
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
 
-    override fun onCreate(db: SQLiteDatabase) {
-        """
-        CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
-        CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
-        CREATE INDEX change_pkg ON change(pkg, at);
-        CREATE TABLE server(pkg TEXT, host TEXT, first INTEGER, last INTEGER, n INTEGER, up INTEGER, down INTEGER, PRIMARY KEY(pkg, host));
-        CREATE TABLE flow(id INTEGER PRIMARY KEY, at INTEGER, ended INTEGER, pkg TEXT, proto INTEGER, ip TEXT, port INTEGER, host TEXT, up INTEGER, down INTEGER, failed INTEGER);
-        CREATE INDEX flow_at ON flow(at);
-        CREATE INDEX flow_pkg ON flow(pkg, at);
-        CREATE TABLE capture(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER, pkgs TEXT, minutes INTEGER, steps TEXT, step INTEGER, step_at INTEGER, alive INTEGER, how TEXT);
-        CREATE TABLE mark(capture INTEGER, at INTEGER, label TEXT);
-        CREATE TABLE gap(capture INTEGER, at INTEGER, until INTEGER, why TEXT);
-        CREATE TABLE usage(capture INTEGER, at INTEGER, pkg TEXT, what TEXT);
-        """.split(';').map { it.trim() }.filter { it.isNotEmpty() }.forEach(db::execSQL)
-    }
+    override fun onCreate(db: SQLiteDatabase) = TABLES.forEach(db::execSQL)
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = Unit
+    /** Adds the tables and columns that are new in this version. Nothing recorded is touched. */
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        for (sql in TABLES) {
+            db.execSQL(sql.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ").replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS "))
+            val (table, columns) = Regex("CREATE TABLE (\\w+)\\((.+)\\)").matchEntire(sql)?.destructured ?: continue
+            val have = db.rawQuery("PRAGMA table_info($table)").use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
+            columns.substringBefore(", PRIMARY KEY(").split(", ").filter { it.substringBefore(' ') !in have }.forEach { db.execSQL("ALTER TABLE $table ADD COLUMN $it") }
+        }
+    }
 
     fun all(sql: String, vararg args: Any?): List<Map<String, Any?>> =
         readableDatabase.rawQuery(sql, *args).use { c -> buildList { while (c.moveToNext()) add(c.row()) } }
@@ -56,6 +50,8 @@ class Store private constructor(context: Context) :
                 null -> putNull(k)
                 is Long -> put(k, v)
                 is Int -> put(k, v)
+                is Double -> put(k, v)
+                is ByteArray -> put(k, v)
                 is Boolean -> put(k, if (v) 1 else 0)
                 else -> put(k, v.toString())
             }
@@ -71,7 +67,13 @@ class Store private constructor(context: Context) :
 
     fun clean(now: Long) = transact {
         val old = now - KEEP_DAYS * 86_400_000L
-        run("DELETE FROM flow WHERE at < ?", old)
+        for (t in listOf("flow", "http", "personal", "rulelog")) run("DELETE FROM $t WHERE at < ?", old)
+        // Radio readings stay about three months. Bluetooth is mostly other people's devices, so one day.
+        run("DELETE FROM seen WHERE last < ?", now - 90 * 86_400_000L)
+        run("DELETE FROM seen WHERE kind = 'ble' AND last < ?", now - 86_400_000L)
+        run("DELETE FROM place WHERE at < ?", now - 90 * 86_400_000L)
+        run("DELETE FROM place WHERE kind = 'ble' AND at < ?", now - 86_400_000L)
+        for (t in listOf("run", "visit", "notice")) run("DELETE FROM $t WHERE at < ?", now - 90 * 86_400_000L)
         for (c in all("SELECT id FROM capture WHERE ended > 0 AND ended < ?", old)) forget(c["id"] as Long)
     }
 
@@ -83,6 +85,7 @@ class Store private constructor(context: Context) :
     /** Deletes connections and finished captures. App records stay. */
     fun wipe() = transact {
         run("DELETE FROM flow WHERE ended > 0")
+        for (t in listOf("http", "personal")) run("DELETE FROM $t")
         for (c in all("SELECT id FROM capture WHERE ended > 0")) forget(c["id"] as Long)
     }
 
@@ -94,12 +97,44 @@ class Store private constructor(context: Context) :
             Cursor.FIELD_TYPE_NULL -> null
             Cursor.FIELD_TYPE_INTEGER -> getLong(i)
             Cursor.FIELD_TYPE_FLOAT -> getDouble(i)
+            Cursor.FIELD_TYPE_BLOB -> getBlob(i)
             else -> getString(i)
         }
     }
 
     companion object {
         const val KEEP_DAYS = 7
+        /** Goes up whenever [TABLES] changes. */
+        private const val VERSION = 3
+        private val TABLES = """
+        CREATE TABLE app(pkg TEXT PRIMARY KEY, label TEXT, version TEXT, code INTEGER, signer TEXT, installer TEXT, sdk INTEGER, system INTEGER, seen INTEGER, removed INTEGER);
+        CREATE TABLE change(pkg TEXT, at INTEGER, kind TEXT, was TEXT, now TEXT);
+        CREATE INDEX change_pkg ON change(pkg, at);
+        CREATE TABLE server(pkg TEXT, host TEXT, first INTEGER, last INTEGER, n INTEGER, up INTEGER, down INTEGER, PRIMARY KEY(pkg, host));
+        CREATE TABLE flow(id INTEGER PRIMARY KEY, at INTEGER, ended INTEGER, pkg TEXT, proto INTEGER, ip TEXT, port INTEGER, host TEXT, up INTEGER, down INTEGER, failed INTEGER, blocked INTEGER);
+        CREATE INDEX flow_at ON flow(at);
+        CREATE INDEX flow_pkg ON flow(pkg, at);
+        CREATE TABLE capture(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER, pkgs TEXT, minutes INTEGER, steps TEXT, step INTEGER, step_at INTEGER, alive INTEGER, how TEXT);
+        CREATE TABLE mark(capture INTEGER, at INTEGER, label TEXT);
+        CREATE TABLE gap(capture INTEGER, at INTEGER, until INTEGER, why TEXT);
+        CREATE TABLE http(id INTEGER PRIMARY KEY, at INTEGER, pkg TEXT, host TEXT, port INTEGER, secure INTEGER, method TEXT, path TEXT, status INTEGER, type TEXT, up INTEGER, down INTEGER, ms INTEGER, note TEXT, qh TEXT, qb BLOB, rh TEXT, rb BLOB);
+        CREATE INDEX http_at ON http(at);
+        CREATE TABLE personal(http INTEGER, at INTEGER, pkg TEXT, host TEXT, kind TEXT, value TEXT, place TEXT);
+        CREATE TABLE rule(pkg TEXT PRIMARY KEY, mode TEXT, at INTEGER, until INTEGER);
+        CREATE TABLE rulelog(at INTEGER, pkg TEXT, was TEXT, now TEXT);
+        CREATE TABLE run(id INTEGER PRIMARY KEY, tool TEXT, at INTEGER, state TEXT, result TEXT, data TEXT);
+        CREATE INDEX run_tool ON run(tool, at);
+        CREATE TABLE finding(key TEXT PRIMARY KEY, tool TEXT, first INTEGER, last INTEGER, state TEXT, title TEXT, detail TEXT, advice TEXT, settled TEXT);
+        CREATE TABLE seen(kind TEXT, key TEXT, first INTEGER, last INTEGER, n INTEGER, lat REAL, lon REAL, data TEXT, PRIMARY KEY(kind, key));
+        CREATE TABLE place(kind TEXT, key TEXT, at INTEGER, lat REAL, lon REAL, level INTEGER);
+        CREATE INDEX place_key ON place(kind, key, at);
+        CREATE TABLE tag(id TEXT PRIMARY KEY, name TEXT, type TEXT, ndef BLOB, uid TEXT, made INTEGER, changed INTEGER, rev INTEGER, lock INTEGER, written INTEGER);
+        CREATE TABLE outbox(id TEXT PRIMARY KEY, kind TEXT, at INTEGER, json TEXT, state INTEGER);
+        CREATE TABLE visit(at INTEGER, tool TEXT, who TEXT, what TEXT, said TEXT);
+        CREATE TABLE notice(at INTEGER, pkg TEXT, loud INTEGER);
+        CREATE INDEX notice_at ON notice(at);
+        CREATE TABLE usage(capture INTEGER, at INTEGER, pkg TEXT, what TEXT);
+        """.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         @Volatile private var it: Store? = null
 
         fun of(c: Context): Store = it ?: synchronized(this) {

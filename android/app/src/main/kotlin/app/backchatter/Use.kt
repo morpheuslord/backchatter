@@ -25,6 +25,14 @@ object Use {
         }
     }
 
+    private var since = 0L
+    /** The app that came to the front since the last look, or null when nothing changed. */
+    fun front(c: Context, now: Long): String? {
+        val from = if (since == 0L) now - 3_600_000 else since
+        since = now
+        return between(c, from, now).lastOrNull { it.third == "open" }?.second
+    }
+
     fun last(c: Context): Map<String, Long> = if (!allowed(c)) emptyMap() else {
         val now = System.currentTimeMillis()
         c.getSystemService(UsageStatsManager::class.java).queryAndAggregateUsageStats(now - 30L * 86_400_000, now).mapValues { it.value.lastTimeUsed }.filterValues { it > 0 }

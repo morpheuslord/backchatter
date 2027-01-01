@@ -22,6 +22,9 @@ class MainActivity : FlutterActivity() {
     private val worker = Executors.newFixedThreadPool(3)
     private val store by lazy { Store.of(this) }
     private val apps by lazy { Apps(applicationContext, store) }
+    private val tools = Executors.newCachedThreadPool()
+    private var allowed: MethodChannel.Result? = null
+    private var allowing = ""
     private var asked: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -29,7 +32,25 @@ class MainActivity : FlutterActivity() {
         val m = engine.dartExecutor.binaryMessenger
         EventChannel(m, "backchatter/live").setStreamHandler(Live)
         MethodChannel(m, "backchatter/api").setMethodCallHandler { call, result ->
+            if (locked() && call.method !in OPEN) return@setMethodCallHandler result.error("locked", "Backchatter is locked", null)
             when (call.method) {
+                "locked" -> result.success(locked())
+                "unlock" -> unlock(result)
+                "allow" -> {
+                    val need = Tools.missing(this, call.arguments as String)
+                    if (need.isEmpty()) result.success(true) else { allowed?.success(false); allowed = result; allowing = call.arguments as String; requestPermissions(need.toTypedArray(), 3) }
+                }
+                // Each of these may take a while and must not hold up the other screens.
+                "tool" -> own(result) { Tools.run(this, store, call.argument("tool")!!, call.argument<Map<*, *>>("args").orEmpty()) }
+                in Regex("nfc\\..+") -> own(result) { Nfc.answer(this, store, call) }
+                in Regex("board\\..+") -> own(result) { Board.answer(this, store, call) }
+                in Regex("usb\\..+") -> own(result) { Usb.answer(this, store, call) }
+                in Regex("shell\\..+") -> own(result) { Shell.answer(this, store, call) }
+                in Regex("link\\..+") -> own(result) { Link.answer(this, store, call) }
+                "lab" -> if (lab > 0 && call.arguments != "close") result.success(lab) else if (call.arguments == "open") {
+                    if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) result.error("cant", "Set a screen lock in Android first", null)
+                    else prove("Open the Lab for 15 minutes") { ok -> if (ok) labUntil = android.os.SystemClock.elapsedRealtime() + 15 * 60_000; result.success(lab) }
+                } else { labUntil = 0; result.success(0L) }
                 "allowVpn" -> allowVpn(result)
                 "minute" -> result.success(Live.minute())
                 "settings" -> result.success(settings(call.arguments as String))
@@ -48,7 +69,53 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    override fun onDestroy() { worker.shutdown(); super.onDestroy() }
+    private operator fun Regex.contains(s: String) = matches(s)
+
+    /** A [Cant] is a reason the owner can act on. Anything else is a fault and goes to the log. */
+    private fun own(result: MethodChannel.Result, work: () -> Any?) = tools.execute {
+        val answer = runCatching(work)
+        answer.exceptionOrNull()?.let { if (it !is Cant) android.util.Log.e("Backchatter", "Tool failed", it) }
+        runOnUiThread { answer.fold({ result.success(if (it === Unit) null else it) }, { result.error(if (it is Cant) "cant" else "failed", it.message, null) }) }
+    }
+
+    /** Parts that need the activity's events, such as a tag held to the phone. */
+    val onIntent = ArrayList<(Intent) -> Unit>()
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); onIntent.toList().forEach { it(i) } }
+    override fun onPause() { super.onPause(); paused.toList().forEach { it() } }
+    val paused = ArrayList<() -> Unit>()
+
+    /** Opens the Lab for 15 minutes, after a fingerprint. It closes with the screen. */
+    private var labUntil = 0L
+    val lab get() = (labUntil - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)
+    fun needLab() { if (lab == 0L) throw Cant("Open the Lab with your fingerprint first") }
+
+    /** The log is private: it opens with a fingerprint or the phone's own lock, and closes with the screen. */
+    private var unlocked = false
+    private var left = 0L
+    private val dark = object : android.content.BroadcastReceiver() { override fun onReceive(c: android.content.Context, i: Intent) { unlocked = false; labUntil = 0 } }
+    private val wantsLock get() = getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure && getSharedPreferences("app", MODE_PRIVATE).getString("lock", null) != "off"
+    private fun locked() = !unlocked && wantsLock
+    private fun hide() = window.run { if (wantsLock) addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+
+    override fun onCreate(saved: android.os.Bundle?) { super.onCreate(saved); registerReceiver(dark, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF)); hide(); CaptureService.restore(this); GuardService.restore(this) }
+    override fun onStop() { super.onStop(); left = android.os.SystemClock.elapsedRealtime() }
+    override fun onStart() { super.onStart(); if (left > 0 && android.os.SystemClock.elapsedRealtime() - left > 5 * 60_000) unlocked = false }
+
+    private fun unlock(result: MethodChannel.Result) {
+        if (!locked()) return result.success(true)
+        prove("Open Backchatter") { ok -> unlocked = ok; result.success(ok) }
+    }
+
+    private fun prove(title: String, then: (Boolean) -> Unit) {
+        android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(title)
+            .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .build().authenticate(android.os.CancellationSignal(), mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(r: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) = then(true)
+                override fun onAuthenticationError(code: Int, why: CharSequence) = then(false)
+            })
+    }
+
+    override fun onDestroy() { unregisterReceiver(dark); worker.shutdown(); tools.shutdown(); super.onDestroy() }
 
     private fun allowVpn(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
@@ -56,6 +123,11 @@ class MainActivity : FlutterActivity() {
         asked?.success(false)
         asked = result
         @Suppress("DEPRECATION") startActivityForResult(ask, 1)
+    }
+
+    override fun onRequestPermissionsResult(request: Int, names: Array<out String>, grants: IntArray) {
+        super.onRequestPermissionsResult(request, names, grants)
+        if (request == 3) { allowed?.success(Tools.missing(this, allowing).isEmpty()); allowed = null }
     }
 
     @Deprecated("Deprecated in Java")
@@ -81,9 +153,10 @@ class MainActivity : FlutterActivity() {
         val day = now - 86_400_000
         return when (call.method) {
             "status" -> mapOf(
-                "on" to CaptureService.on, "vpn" to (VpnService.prepare(this) == null), "usage" to Use.allowed(this),
+                "lock" to wantsLock, "secure" to getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure, "on" to CaptureService.on, "vpn" to (VpnService.prepare(this) == null), "usage" to Use.allowed(this),
                 "battery" to getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
-                "running" to store.running(),
+                "running" to store.running(), "reading" to Decrypt.session?.let { mapOf("pkg" to it.pkg, "until" to it.until, "hold" to it.proxy.hold, "holdAnswers" to it.proxy.holdAnswers, "held" to it.proxy.held.size) },
+                "ca" to Certificate.status(this), "ended" to getSharedPreferences("app", MODE_PRIVATE).getString("decryptEnd", null), "requests" to store.one("SELECT COUNT(*) AS n FROM http")?.get("n"),
             )
             "apps" -> {
                 apps.refresh()
@@ -141,9 +214,57 @@ class MainActivity : FlutterActivity() {
                     "usage" to if (live) Use.between(this, c["start"] as Long, now).map { mapOf("at" to it.first, "pkg" to it.second, "what" to it.third) } else store.all("SELECT at, pkg, what FROM usage WHERE capture = ? ORDER BY at", id),
                 )
             }
+            "targets" -> {
+                apps.refresh()
+                store.all("SELECT pkg, label, system FROM app WHERE removed = 0").map { a -> Readable.of(this, a["pkg"] as String).let { (k, why) -> a + mapOf("can" to k, "why" to why) } }
+            }
+            "readable" -> Readable.of(this, call.arguments as String).let { (k, why) -> mapOf("can" to k, "why" to why, "fixed" to Readable.untouchable(this, call.arguments as String)) }
+            "caSave" -> Certificate.save(this)
+            "caDelete" -> { Certificate.destroy(this); null }
+            "certificates" -> Certificate.others().map { c -> mapOf("name" to c.subjectX500Principal.name, "from" to c.notBefore.time, "to" to c.notAfter.time, "sha" to java.security.MessageDigest.getInstance("SHA-256").digest(c.encoded).joinToString(":") { "%02X".format(it) }, "own" to (c == Certificate.current(this))) }
+            "http" -> {
+                val w = ArrayList<String>(); val a = ArrayList<Any?>()
+                call.argument<String>("pkg")?.let { w += "pkg = ?"; a += it }
+                call.argument<String>("host")?.let { w += "host = ?"; a += it }
+                call.argument<String>("path")?.let { w += "(path = ? OR path LIKE ?)"; a += it; a += "$it?%" }
+                call.argument<String>("find")?.let { q -> w += "(host LIKE ? OR path LIKE ? OR qh LIKE ? OR CAST(qb AS TEXT) LIKE ? OR CAST(rb AS TEXT) LIKE ?)"; repeat(5) { a += "%$q%" } }
+                call.argument<Number>("before")?.let { w += "id < ?"; a += it.toLong() }
+                a += (call.argument<Int>("limit") ?: 200)
+                store.all("SELECT id, at, pkg, host, port, secure, method, path, status, type, up, down, ms, note, (SELECT COUNT(*) FROM personal WHERE http = http.id) AS personal FROM http ${if (w.isEmpty()) "" else "WHERE " + w.joinToString(" AND ")} ORDER BY at DESC, id DESC LIMIT ?", *a.toTypedArray())
+            }
+            "request" -> Decrypt.show(store, (call.arguments as Number).toLong())
+            "editable" -> Decrypt.editable(store, (call.arguments as Number).toLong())
+            "resend" -> Decrypt.resend(this, store, call.argument<Number>("id")!!.toLong(), call.argument<String>("text")!!)
+            "personal" -> store.all("SELECT kind, value, pkg, host, place, COUNT(*) AS n, MAX(at) AS at, MAX(http) AS http FROM personal GROUP BY kind, value, pkg, host ORDER BY at DESC LIMIT 500")
+            "endpoints" -> store.all("SELECT host, method, CASE WHEN INSTR(path, '?') > 0 THEN SUBSTR(path, 1, INSTR(path, '?') - 1) ELSE path END AS p, COUNT(*) AS n, MAX(at) AS at, GROUP_CONCAT(DISTINCT status) AS status, GROUP_CONCAT(DISTINCT type) AS type FROM http WHERE method != '' GROUP BY host, method, p ORDER BY host, p LIMIT 2000")
+            "held" -> Decrypt.waiting()
+            "release" -> { Decrypt.release(call.argument<Number>("id")!!.toLong(), call.argument("text"), call.argument<Boolean>("drop") == true); null }
+            "hold" -> { Decrypt.session?.proxy?.let { it.hold = call.argument("host"); it.holdAnswers = call.argument<Boolean>("answers") == true; if (it.hold == null) it.held.keys.toList().forEach { h -> Decrypt.release(h, null, false) } }; null }
+            "rules" -> store.all("SELECT * FROM rule ORDER BY at DESC")
+            "rule" -> { Rules.set(this, store, call.argument("pkg")!!, call.argument("mode"), now); CaptureService.reload(this); null }
+            "ruleKeep" -> { store.run("UPDATE rule SET until = 0 WHERE pkg = ?", call.arguments); CaptureService.reload(this); null }
+            "ruleBack" -> { Rules.back(store, call.arguments as String, now); CaptureService.reload(this); null }
+            "rulesOff" -> { store.all("SELECT pkg FROM rule").forEach { Rules.set(this, store, it["pkg"] as String, null, now) }; CaptureService.reload(this); null }
+            "trackers" -> { java.io.File(filesDir, "trackers").writeText((call.arguments as List<*>).joinToString("\n")); null }
+            "stop" -> { Tools.stop(call.arguments as String); null }
+            "runs" -> store.all("SELECT id, tool, at, state, result FROM run ORDER BY at DESC LIMIT 400")
+            "last" -> store.all("SELECT * FROM run WHERE id IN (SELECT MAX(id) FROM run GROUP BY tool)")
+            "ran" -> store.one("SELECT * FROM run WHERE id = ?", call.arguments)
+            "findings" -> store.all("SELECT * FROM finding ORDER BY last DESC")
+            "settle" -> { store.run("UPDATE finding SET settled = ? WHERE key = ?", call.argument<String>("as"), call.argument<String>("key")); null }
+            "guards" -> GuardService.on(this).toList()
+            "guard" -> { GuardService.set(this, call.argument("tool")!!, call.argument<Boolean>("on") == true); null }
+            "visits" -> store.all("SELECT * FROM visit WHERE tool = ? ORDER BY at DESC LIMIT 300", call.arguments)
+            "planted" -> GuardService.planted(store)
+            "plant" -> GuardService.plant(this, store, call.arguments as String)
+            "unplant" -> { GuardService.unplant(this, store, call.arguments as String); null }
+            "notices" -> mapOf("on" to getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(android.content.ComponentName(this, NoticeLog::class.java)),
+                "apps" to store.all("SELECT pkg, COUNT(*) AS n, SUM(loud) AS loud, MAX(at) AS at FROM notice WHERE at > ? GROUP BY pkg ORDER BY n DESC", now - 7 * 86_400_000),
+                "times" to store.all("SELECT at FROM notice WHERE at > ?", now - 7 * 86_400_000).map { it["at"] })
+            "seen" -> store.all("SELECT * FROM seen WHERE kind = ? ORDER BY last DESC LIMIT 1000", call.arguments)
             "server" -> store.all("SELECT * FROM server WHERE host = ? ORDER BY last DESC", call.arguments)
             "prefs" -> getSharedPreferences("app", MODE_PRIVATE).all.mapValues { it.value.toString() } + ("version" to packageManager.getPackageInfo(packageName, 0).versionName)
-            "pref" -> { getSharedPreferences("app", MODE_PRIVATE).edit().putString(call.argument("key"), call.argument("value")).apply(); null }
+            "pref" -> { runOnUiThread { window.decorView.post { hide() } }; getSharedPreferences("app", MODE_PRIVATE).edit().putString(call.argument("key"), call.argument("value")).apply(); null }
             "wipe" -> { store.wipe(); null }
             "forget" -> { store.transact { store.forget((call.arguments as Number).toLong()) }; null }
             "checkup" -> { apps.refresh(); Checkup(this, store).run() }
@@ -159,5 +280,9 @@ class MainActivity : FlutterActivity() {
 
     private fun sum(c: Map<String, Any?>) = flows(c, "SELECT COUNT(*) AS n, COUNT(DISTINCT pkg) AS apps, COALESCE(SUM(up + down), 0) AS bytes FROM flow").first()
 
-    private companion object { val NOTHING = Any() }
+    private companion object {
+        val NOTHING = Any()
+        /** What works before the fingerprint. None of it shows anything recorded. */
+        val OPEN = setOf("locked", "unlock", "prefs", "trackers", "minute")
+    }
 }
