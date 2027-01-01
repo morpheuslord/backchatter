@@ -15,6 +15,12 @@ import 'words.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // A screen that throws while building shows a plain page with a way back, not a blank grey one.
+  ErrorWidget.builder = (d) {
+    final pref = Phone.it.prefs['theme'];
+    final dark = pref == 'dark' || (pref != 'light' && WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);
+    return FailPage(d, dark ? Tones.night : Tones.day);
+  };
   Phone.it.start();
   runApp(const Backchatter());
 }
