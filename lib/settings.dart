@@ -50,7 +50,7 @@ class StoragePage extends StatelessWidget {
     final p = Phone.it;
     return Page(title: 'Storage', children: [
       const Head('Kept on this phone', top: 12),
-      const Facts([('Network logs', '7 days'), ('Captures', '7 days'), ('Towers, satellites, Wi-Fi and tags', '3 months'), ('Bluetooth', '1 day'), ('App records', 'Until you delete them')]),
+      const Facts([('Network logs', '7 days'), ('Captures', '7 days'), ('Towers, satellites, Wi-Fi and tags', '3 months'), ('Bluetooth', '1 day'), ('Pieces of the street map', '30 days'), ('App records', 'Until you delete them')]),
       const Note('The database is encrypted with a key in the phone’s secure hardware. Packet files are kept beside it, closed to other apps. None of it is part of a backup.'),
       const Head('Delete'),
       Line(icon: LucideIcons.trash2, title: 'Network logs and captures', sub: 'App records stay', onTap: () async {

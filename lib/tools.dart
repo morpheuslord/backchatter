@@ -411,7 +411,7 @@ class _RunPageState extends State<RunPage> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: Kit.it, builder: (context, _) {
     final k = Kit.it, tool = widget.tool, t = context.t, r = old ?? k.last[tool.id], busy = k.busy[tool.id], on = k.guards.contains(tool.id), scan = scans.contains(tool.id);
-    final data = Rec.from(r?['data'] as Map? ?? const {}), secs = data['secs'] as int? ?? 0, paused = tool.id == 'home' ? 0 : data['paused'] as int? ?? 0;
+    final data = {...Rec.from(r?['data'] as Map? ?? const {}), 'at': r?['at']}, secs = data['secs'] as int? ?? 0, paused = tool.id == 'home' ? 0 : data['paused'] as int? ?? 0;
     final go = Btn(busy != null ? 'Stop' : scan ? 'Start' : tool.time.isEmpty ? 'Run' : 'Run, ${tool.time}', () async { setState(() => old = null); await k.run(context, tool.id); }, icon: busy == null ? LucideIcons.play : LucideIcons.square, kind: busy == null ? Kind.solid : Kind.stop, wide: !scan);
     return Page(
       title: tool.name, actions: [Tap(LucideIcons.history, 'Earlier runs', () => context.go(RunsPage(tool)))],

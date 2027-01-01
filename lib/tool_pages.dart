@@ -3,10 +3,12 @@ import 'dart:math';
 import 'board.dart';
 import 'console.dart';
 import 'live.dart';
+import 'globe.dart';
 import 'nfc.dart';
 import 'phone.dart';
 import 'previews.dart';
 import 'shell.dart';
+import 'street.dart' hide metres;
 import 'tool_screens.dart';
 import 'tools.dart';
 import 'ui.dart';
@@ -34,8 +36,8 @@ List<Widget> bodyOf(BuildContext context, String id, Rec d) {
   return switch (id) {
     'wifi' => d['nets'] == null ? const [] : [WifiBody(d)],
     'ble' => d['devices'] == null ? const [] : [BleBody(d)],
-    'cell' => d['towers'] == null ? const [] : cellBody(context, d),
-    'sat' => d['sats'] == null ? const [] : [SkyBody(d, live)],
+    'cell' => [CellTabs(d, live, now: d['towers'] == null ? const [] : cellBody(context, d))],
+    'sat' => d['sats'] == null ? const [] : [SkyTabs(d, live, sky: SkyBody(d, live))],
     'sound' => soundBody(context, d, live),
     'magnet' => magnetBody(context, d, live),
     'home' => recs(d['devices']).isEmpty ? const [] : [HomeBody(d)],
@@ -107,6 +109,7 @@ class _WifiBodyState extends State<WifiBody> with _Rows {
         say(context, 'Each hump is a network on its channel. Taller is stronger.', top: 0),
       ],
       if (!live && widget.d['old'] == true) const Note('Android made no fresh scan in this time, so these are from the last one it made.'),
+      if (all.isNotEmpty) Line(icon: LucideIcons.map, title: 'Networks on a map', sub: 'Where you heard them', onTap: () => context.go(MapPage('wifi', now: all))),
       for (final n in rows) _row(n),
       if (tab == 1 && copies == 0) Empty(LucideIcons.copy, 'No copycats', live ? 'A network without protection that takes the name of a protected one shows up here at once.' : 'No network here took the name of a protected one.')
       else if (all.isEmpty) Empty(LucideIcons.wifiOff, live ? 'Nothing yet' : 'No networks heard', live ? 'Networks appear here as soon as the first scan answers.' : 'Nothing near sent Wi-Fi.'),
@@ -225,22 +228,14 @@ class _BleBodyState extends State<BleBody> with _Rows {
 
 List<Widget> cellBody(BuildContext context, Rec d) {
   final t = context.t, l = recs(d['towers'])..sort((a, b) { int r(Rec x) => x['odd'] == true ? 0 : x['own'] == true ? 1 : 2; final k = r(a) - r(b); return k != 0 ? k : (b['level'] as num).compareTo(a['level'] as num); });
-  String name(Rec r) => r['cell'] == null ? '${r['gen']} tower' : '${r['gen']} ${r['cell']}';
-  String level(Rec r) => (r['level'] as num) <= -140 ? 'Not given' : '${r['level']} dBm';
-  void show(Rec r) { final seen = Phone.rows('seen', 'cell'); sheet(context, name(r), (c) => [
-    for (final s in (r['signs'] as List? ?? const []).cast<String>()) sign(c, r['odd'] == true ? 'stop' : 'wait', s),
-    Facts([('Operator', r['operator'] as String?), ('In use', r['own'] == true ? 'Yes' : 'No, only heard'), ('Strength', level(r)), ('Band', r['band'] == null ? null : '${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'), ('Area code', r['area'] == null ? null : '${r['area']}'), ('Cell number', r['cell'] == null ? 'Not given' : '${r['cell']}'), ('Network', r['mcc'] == null ? null : '${r['mcc']} ${r['mnc'] ?? ''}'), ('Radio channel', r['channel'] == null ? null : '${r['channel']}'), ('Radio code', r['code'] == null ? null : '${r['code']}')]),
-    if (r['cell'] != null) _place(seen, '${r['mcc']}-${r['mnc']}-${r['area']}-${r['cell']}'),
-    if (r['cell'] == null) say(c, 'Neighbours often don’t say who they are until the phone uses them.'),
-  ]); }
   return [
     Fig(max(3, min(l.length, 5)) * 38, 'Towers by strength', (c, s, t) => towers(c, Offset.zero & s, l, t)),
     say(context, 'The filled bar is the tower in use. Longer is stronger.', top: 0),
     ...cellTimes(context, d),
     for (final r in l) Line(
-      lead: Icon(LucideIcons.radioTower, size: 20, color: r['odd'] == true ? t.stop : t.ink), title: name(r),
+      lead: Icon(LucideIcons.radioTower, size: 20, color: r['odd'] == true ? t.stop : t.ink), title: towerName(r),
       sub: r['odd'] == true ? 'Looks odd: ${(r['signs'] as List).first}' : [r['gone'] == true ? 'Heard earlier' : r['own'] == true ? 'In use' : 'Heard', if (r['operator'] != null && '${r['operator']}'.isNotEmpty) '${r['operator']}', if (r['band'] != null) 'band ${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'].join(', '),
-      subColor: r['odd'] == true ? t.stop : null, lines: r['odd'] == true ? 2 : 1, end: figure(context, (r['level'] as num) <= -140 ? '' : '${r['level']} dBm'), onTap: () => show(r),
+      subColor: r['odd'] == true ? t.stop : null, lines: r['odd'] == true ? 2 : 1, end: figure(context, (r['level'] as num) <= -140 ? '' : '${r['level']} dBm'), onTap: () => showTower(context, r),
     ),
     const Note('Towers aren’t compared with a public map. Backchatter goes by how a tower behaves, and by the ones you’ve met here before.'),
   ];
@@ -278,7 +273,7 @@ class _SkyBodyState extends State<SkyBody> {
   Widget build(BuildContext context) {
     final d = widget.d, all = recs(d['sats']).where((s) => (s['db'] as num) > 0).toList(), names = {for (final s in all) s['sys'] as String};
     final l = all.where((s) => sys == 'all' || s['sys'] == sys).toList()..sort((a, b) => (b['db'] as num).compareTo(a['db'] as num));
-    final top = l.take(12).toList(), signs = [...?(d['signs'] as List?)?.cast<String>()], acc = d['accuracy'] as num?;
+    final signs = [...?(d['signs'] as List?)?.cast<String>()], acc = d['accuracy'] as num?;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Fig(320, '${l.length} satellites in the sky above you', (c, s, t) => sky(c, s.center(Offset.zero), min(s.width, s.height) / 2 - 22, l, t, names: true)),
       Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Wrap(spacing: 14, runSpacing: 4, alignment: WrapAlignment.center, children: [
@@ -289,16 +284,6 @@ class _SkyBodyState extends State<SkyBody> {
       say(context, 'The centre is straight up, the edge is the horizon. Filled ones are in use.', top: 0),
       Totals([('In use', '${all.where((s) => s['used'] == true).length}'), ('Heard', '${all.length}'), ('Accuracy', acc == null ? 'No position' : '${acc.round()} m')]),
       if (names.length > 1) Chips({'all': 'All', for (final n in names) n: n}, sys, (v) => setState(() => sys = v)),
-      if (top.isNotEmpty) Fig(130, 'Signal strength of ${top.length} satellites', (c, s, t) {
-        final b = s.width / max(8, top.length);
-        for (final (i, x) in top.indexed) {
-          final h = ((x['db'] as num) / 55).clamp(.03, 1) * (s.height - 40), mid = b * (i + .5), used = x['used'] == true;
-          final r = RRect.fromRectAndRadius(Rect.fromLTWH(mid - b * .34, s.height - 20 - h, b * .68, h), const Radius.circular(2));
-          c.drawRRect(r, used ? (Paint()..color = t.ink) : (Paint()..color = t.dim..style = PaintingStyle.stroke..strokeWidth = 1.2));
-          text(c, '${(x['db'] as num).round()}', Offset(mid, s.height - 38 - h), sans(11.5, c: t.dim), center: true); text(c, '${x['id']}', Offset(mid, s.height - 17), sans(11.5, c: t.dim), center: true);
-        }
-      }),
-      if (top.isNotEmpty) say(context, 'Strength of each signal in dB, by satellite number.', top: 0),
       if (d['fix'] != null) Facts([('First position', 'After ${((d['fix'] as num) / 1000).toStringAsFixed(1)} s')]),
       if (!widget.live || d['signs'] != null) ...[
         const Head('Is the position real?'),
