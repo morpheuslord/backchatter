@@ -25,8 +25,8 @@ class PacketLinkLanTest {
     private val lan = Address.of("http://192.168.1.5:3333", plain = true)!!
     private val dom = Address.of("https://backchatter.example")!!
 
-    /** A fake WebSocket end: answers the 101 handshake, then the one sign-of-life frame with [prove]. */
-    private class Ws(val key: ByteArray, val device: String, val prove: Boolean) : Socket() {
+    /** A fake WebSocket end: answers the 101 handshake, then each message, with a proof if [prove]. */
+    private class Ws(val key: ByteArray, val device: String, val prove: Boolean, val purpose: String = "packets") : Socket() {
         private val toServer = PipedOutputStream(); private val fromServer = PipedInputStream(1 shl 16)
         private val serverIn = PipedInputStream(toServer, 1 shl 16); private val serverOut = PipedOutputStream(fromServer)
         init {
@@ -40,16 +40,18 @@ class PacketLinkLanTest {
             val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
             serverOut.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".toByteArray())
             serverOut.flush()
-            // The opening sign-of-life: a masked binary frame whose header names the id and time.
-            val body = frameIn() ?: return
-            val hlen = ((body[0].toInt() and 0xff) shl 8) or (body[1].toInt() and 0xff)
-            val header = String(body, 2, hlen)
-            val id = Regex("\"id\":\"([^\"]+)\"").find(header)!!.groupValues[1]
-            val t = Regex("\"time\":(\\d+)").find(header)!!.groupValues[1].toLong()
-            val json = "{\"id\":\"$id\"}"
-            val answer = if (prove) "${Envelope.hex(Envelope.answerMac(key, "packets", device, id, t, 200, json.toByteArray()))}.$json" else json
-            frameOut(answer)
-            while (serverIn.read() >= 0) { /* drain the close frame, then end */ }
+            while (true) {
+                // A masked binary frame whose header names the id and time.
+                val body = frameIn() ?: return
+                val hlen = ((body[0].toInt() and 0xff) shl 8) or (body[1].toInt() and 0xff)
+                val header = String(body, 2, hlen)
+                val id = Regex("\"id\":\"([^\"]+)\"").find(header)!!.groupValues[1]
+                val t = Regex("\"time\":(\\d+)").find(header)!!.groupValues[1].toLong()
+                val json = "{\"id\":\"$id\"}"
+                // The MAC is base64url, like X-BC-Answer and what the server sends (server/PROTOCOL.md, tests/test_lan.py).
+                val answer = if (prove) "${Envelope.b64(Envelope.answerMac(key, purpose, device, id, t, 200, json.toByteArray()))}.$json" else json
+                frameOut(answer)
+            }
         }
         /** Reads one masked client frame and returns its unmasked payload. */
         private fun frameIn(): ByteArray? {
@@ -73,9 +75,9 @@ class PacketLinkLanTest {
         override fun close() { runCatching { toServer.close() }; runCatching { serverOut.close() } }
     }
 
-    private fun peer(hits: IntArray, home: (() -> Socket)?): Peer =
+    private fun peer(hits: IntArray, purpose: String = "packets", home: (() -> Socket)?): Peer =
         Peer(dom, device, server, seal, { ByteArray(0) }, { at, _ ->
-            if (at.tls) { hits[0]++; Ws(key, device, prove = true) } else home?.invoke() ?: throw java.net.ConnectException("no route")
+            if (at.tls) { hits[0]++; Ws(key, device, prove = true, purpose = purpose) } else home?.invoke() ?: throw java.net.ConnectException("no route")
         }, lan = lan)
 
     @Test fun `a home that won't connect falls back to the domain`() {
@@ -97,5 +99,20 @@ class PacketLinkLanTest {
         val p = peer(hits, home = { Ws(key, device, prove = true) })
         p.openPackets().use { }
         assertEquals("a proved home answer never touches the domain", 0, hits[0])
+    }
+
+    // ---- the live copy, whose answers 1.0.0 could not read ----
+
+    @Test fun `live forwarding stays at home when home answers`() {
+        val hits = intArrayOf(0)
+        peer(hits, "live", home = { Ws(key, device, prove = true, purpose = "live") }).live().use { assertEquals(true, it.home) }
+        assertEquals("the domain was not used", 0, hits[0])
+    }
+
+    @Test fun `each live answer can be read, so nothing is sent twice`() {
+        // Over the domain too: there 1.0.0 took the proof for a part of the JSON, gave up and sent the records again.
+        for (home in listOf<(() -> Socket)?>({ Ws(key, device, prove = true, purpose = "live") }, null)) {
+            peer(intArrayOf(0), "live", home).live().use { ws -> repeat(3) { org.json.JSONObject(ws.send(listOf("{}")).first).getString("id") } }
+        }
     }
 }

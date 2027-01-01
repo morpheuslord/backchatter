@@ -1,0 +1,16 @@
+{
+  "device": "ph_test",
+  "id": "11111111-2222-3333-4444-555555555555",
+  "time": 1798781095646,
+  "server_key": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
+  "answers": {
+    "live": {
+      "json": "{\"id\": \"11111111-2222-3333-4444-555555555555\", \"stored\": 1, \"duplicate\": 0, \"refused\": []}",
+      "answer": "GEslvH1PQjLP5rl71qMk6fj7Ntr2Q49aseW7L2n_7no.{\"id\": \"11111111-2222-3333-4444-555555555555\", \"stored\": 1, \"duplicate\": 0, \"refused\": []}"
+    },
+    "packets": {
+      "json": "{\"id\": \"11111111-2222-3333-4444-555555555555\", \"run\": \"run\", \"have\": 3}",
+      "answer": "2Ik9WtdKeP8tLbV_aWolhmEVMbhlfek6zdDXZ-Pjb_g.{\"id\": \"11111111-2222-3333-4444-555555555555\", \"run\": \"run\", \"have\": 3}"
+    }
+  }
+}

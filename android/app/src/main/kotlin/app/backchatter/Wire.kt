@@ -278,7 +278,8 @@ class Peer(
         override fun answer(): org.json.JSONObject {
             val raw = ws.raw()
             val dot = raw.indexOf('.')
-            val json = if (dot == 64) raw.substring(dot + 1) else raw
+            // A proved answer is {base64url-mac}.{json}; a bare-JSON error begins with `{` (and may hold a dot).
+            val json = if (dot > 0 && !raw.startsWith("{")) raw.substring(dot + 1) else raw
             val o = org.json.JSONObject(json)
             val t = sentAt.remove(o.optString("id"))
             if (ws.home && (t == null || ws.proved("packets", o.optString("id"), t, raw) != json)) throw NotOurs()
