@@ -439,10 +439,12 @@ def _blank(chunks: list[dict]) -> None:
             os.close(fd)
 
 
-async def forget(record: uuid.UUID) -> None:
-    """The owner deleted a connection, so its packets go too. Their place in the file is overwritten and goes with the file."""
+async def forget(records: list[uuid.UUID]) -> None:
+    """The owner deleted connections, so their packets go too. Their place in the file is overwritten and goes with the file."""
+    flows = await db.rows("SELECT f.run,f.n FROM packet_flows f WHERE f.record=ANY(%s)", records)
+    if not flows:
+        return
     await mark_keys()
-    flows = await db.rows("SELECT f.run,f.n FROM packet_flows f WHERE f.record=%s", record)
     for f in flows:
         async with db.pool.connection() as c:
             await c.execute("SELECT 1 FROM packet_runs WHERE id=%s FOR UPDATE", (f["run"],))
@@ -456,10 +458,18 @@ async def forget_device(device: str) -> None:
     for f in await db.rows(f"SELECT p.id FROM packet_files p JOIN packet_runs u ON u.id=p.run WHERE u.device=%s AND {LOOSE}", device):
         await drop(f["id"])
     await prune_keys()
+    await forget_names("u.device=%s", device)
+
+
+async def forget_names(which: str, *args) -> None:
+    """Apps and servers of connections that have neither packets nor a record any more."""
+    await db.run(f"DELETE FROM packet_flows f USING packet_runs u WHERE u.id=f.run AND {which} AND NOT EXISTS (SELECT 1 FROM packet_chunks c WHERE c.run=f.run AND c.flow=f.n) "
+                 "AND NOT EXISTS (SELECT 1 FROM records r WHERE r.id=f.record AND r.device=u.device)", *args)
 
 
 async def sweep() -> None:
-    """Once a night: runs the phone is done with, and files nobody knows, left by a crash or a restored backup."""
+    """Once a night: names and runs the phone is done with, and files nobody knows, left by a crash."""
+    await forget_names("coalesce(f.last_us,0) < extract(epoch FROM now()-interval '1 day')*1000000")
     await db.run("DELETE FROM packet_runs u WHERE seen < now()-interval '30 days' AND NOT EXISTS (SELECT 1 FROM packet_files p WHERE p.run=u.id)")
     known = {f["id"] for f in await db.rows("SELECT id FROM packet_files")}
 

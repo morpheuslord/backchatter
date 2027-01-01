@@ -95,7 +95,7 @@ async def call(run: dict, name: str, a: dict) -> tuple[bool, str]:
             w, v = clause(rid, a)
             cols = ", ".join(f'{GROUPS[b]} AS "{b}"' for b in by)
             return True, fit(await db.rows(
-                f"SELECT {cols}, count(*) AS records, min(at) AS first, max(at) AS last, min(n) AS first_n, sum((line->>'out')::numeric) AS bytes_out "
+                f"SELECT {cols}, count(*) AS records, min(at) AS first, max(at) AS last, min(n) AS first_n, sum(CASE WHEN jsonb_typeof(line->'out')='number' THEN (line->>'out')::numeric END) AS bytes_out "
                 f"FROM ai_pack WHERE {w} GROUP BY {','.join(str(i + 1) for i in range(len(by)))} ORDER BY records DESC LIMIT 100", *v))
         if name == "records":
             w, v = clause(rid, a)
