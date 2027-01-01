@@ -298,31 +298,35 @@ def us(t: datetime) -> int:
     return int((t if t.tzinfo else t.replace(tzinfo=UTC)).timestamp() * 1e6)
 
 
+# The two things a download can hold, each as one fixed text. What someone asks for only ever arrives as a parameter.
+SPAN = "WHERE c.last_us>=%s AND c.first_us<%s AND (%s::text IS NULL OR r.device=%s)"
+WHAT = {"one": f"{OF} {SPAN}", "time": f"JOIN packet_files p ON p.id=c.file AND p.last_us>=%s AND p.first_us<%s {SPAN}"}
+SAVE = {k: f"{PLACE}{v} ORDER BY c.first_us, c.run, c.seq, c.flow" for k, v in WHAT.items()}
+
+
 @router.get("/pcap")
 async def pcap(record: uuid.UUID | None = None, since: datetime | None = None, until: datetime | None = None, device: str | None = None, keys: bool = True, check: bool = False, b=Depends(viewer)):
     """One connection, or everything between two times. `check` only says how much it would be. With `keys`, the secrets
     that open the connections go into the file, which then is a pcapng, and Wireshark shows it decrypted."""
     if record:
         found = await flows_of(record)
-        join, args = OF, [[f["run"] for f in found], [f["n"] for f in found]]
+        what, args = "one", [[f["run"] for f in found], [f["n"] for f in found]]
         low, high, name = 0, 2**63 - 1, str(record)
     elif since and until:
         low, high = us(since), us(until)
-        join, args = "JOIN packet_files p ON p.id=c.file AND p.last_us>=%s AND p.first_us<%s", [low, high]
+        what, args = "time", [low, high]
         name = f"{since:%Y-%m-%d_%H%M}"
     else:
         raise HTTPException(400, "Choose a connection or a time")
-    rest, more = "WHERE c.last_us>=%s AND c.first_us<%s", [low, high]
-    if device:
-        rest, more = rest + " AND r.device=%s", [*more, device]
+    args += [low, high, device, device]
     n = await db.row(f"SELECT coalesce(sum(c.packets),0)::bigint AS packets, coalesce(sum(c.size-{packet_store.OVERHEAD}-c.packets*4),0)::bigint AS bytes "
-                     f"FROM packet_chunks c JOIN packet_runs r ON r.id=c.run {join} {rest}", *args, *more)
+                     f"FROM packet_chunks c JOIN packet_runs r ON r.id=c.run {WHAT[what]}", *args)
     if not n["packets"]:
         raise HTTPException(404, "No packets are stored for this")
     secrets = {}
     if keys:
-        known = await db.rows(f"SELECT DISTINCT t.random FROM packet_chunks c JOIN packet_runs r ON r.id=c.run JOIN packet_tls t ON t.run=c.run AND t.n=c.flow {join} {rest} "
-                              "AND EXISTS (SELECT 1 FROM packet_keys k WHERE k.random=t.random)", *args, *more)
+        known = await db.rows(f"SELECT DISTINCT t.random FROM packet_chunks c JOIN packet_runs r ON r.id=c.run JOIN packet_tls t ON t.run=c.run AND t.n=c.flow {WHAT[what]} "
+                              "AND EXISTS (SELECT 1 FROM packet_keys k WHERE k.random=t.random)", *args)
         secrets = await packet_store.keys_of([bytes(k["random"]) for k in known])
     if check:
         return n | {"keys": len(secrets)}
@@ -334,7 +338,7 @@ async def pcap(record: uuid.UUID | None = None, since: datetime | None = None, u
         yield ng_start(packet_store.write_log(secrets).encode()) if secrets else struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262_144, 101)
         heap, count = [], 0
         async with downloads, db.pool.connection() as c, c.cursor(name="pcap") as cur:
-            await cur.execute(PLACE + f"{join} {rest} ORDER BY c.first_us, c.run, c.seq, c.flow", [*args, *more])
+            await cur.execute(SAVE[what], args)
             while some := await cur.fetchmany(64):
                 for i in range(0, len(some), 8):
                     part = some[i:i + 8]
