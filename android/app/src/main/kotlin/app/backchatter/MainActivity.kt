@@ -274,9 +274,9 @@ class MainActivity : FlutterActivity() {
             "plant" -> GuardService.plant(this, store, call.arguments as String)
             "unplant" -> { GuardService.unplant(this, store, call.arguments as String); null }
             "here" -> mapOf("wifi" to (Lan.wifi(this) != null), "listening" to GuardService.listening, "android" to Build.VERSION.SDK_INT, "release" to Build.VERSION.RELEASE)
-            "notices" -> mapOf("on" to getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(android.content.ComponentName(this, NoticeLog::class.java)),
-                "apps" to store.all("SELECT pkg, COUNT(*) AS n, SUM(loud) AS loud, MAX(at) AS at FROM notice WHERE at > ? GROUP BY pkg ORDER BY n DESC", now - 7 * 86_400_000),
-                "times" to store.all("SELECT at FROM notice WHERE at > ?", now - 7 * 86_400_000).map { it["at"] })
+            "notices" -> Use.notices(this, now - 7 * 86_400_000).let { l ->
+                mapOf("on" to Use.allowed(this), "times" to l.map { it.first }, "apps" to l.groupBy { it.second }.map { (p, n) -> mapOf("pkg" to p, "n" to n.size, "at" to n.maxOf { it.first }) }.sortedByDescending { it["n"] as Int })
+            }
             "seen" -> store.all("SELECT * FROM seen WHERE kind = ? ORDER BY last DESC LIMIT 1000", call.arguments)
             "server" -> store.all("SELECT * FROM server WHERE host = ? ORDER BY last DESC", call.arguments)
             "prefs" -> getSharedPreferences("app", MODE_PRIVATE).all.mapValues { it.value.toString() } + ("version" to packageManager.getPackageInfo(packageName, 0).versionName)

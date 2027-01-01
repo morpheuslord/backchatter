@@ -16,8 +16,6 @@ import android.os.FileObserver
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.MediaStore
-import android.service.notification.NotificationListenerService
-import android.service.notification.StatusBarNotification
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -203,14 +201,5 @@ class GuardService : Service() {
             set(c, "files", planted(store).isNotEmpty())
         }
         private fun word() = List(3) { "bcdfghklmnprstvz".random().toString() + "aeiou".random() }.joinToString("") + (10..99).random()
-    }
-}
-
-/** Counts who notifies, and when. It never keeps what a notification says. */
-class NoticeLog : NotificationListenerService() {
-    override fun onNotificationPosted(s: StatusBarNotification) {
-        if (s.isOngoing || s.packageName == packageName || s.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        val n = Ranking().also { r -> currentRanking.getRanking(s.key, r) }
-        runCatching { Store.of(this).put("notice", "at" to s.postTime, "pkg" to s.packageName, "loud" to (n.importance >= NotificationManager.IMPORTANCE_DEFAULT)) }
     }
 }

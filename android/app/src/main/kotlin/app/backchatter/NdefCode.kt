@@ -236,7 +236,7 @@ object NdefCode {
                 }
                 inside(r).let { i ->
                     val to = i.firstNotNullOfOrNull(::address)?.let { runCatching { Links.site(web(it).host) }.getOrNull() }
-                    val says = i.firstNotNullOfOrNull(::words)?.let { Regex("(?i)(?:https?://)?((?:[a-z0-9-]+\\.)+[a-z]{2,})").find(it)?.groupValues?.get(1)?.lowercase() }
+                    val says = i.firstNotNullOfOrNull(::words)?.let { Regex("(?i)(?:https?://)?((?:[a-z0-9-]{1,63}\\.){1,8}[a-z]{2,63})").find(it.take(300))?.groupValues?.get(1)?.lowercase() }
                     if (to != null && says != null && Links.site(says) != to) add("stop" to "It says $says, but opens $to")
                 }
                 if (r.tnf == 2 && r.type.equals("application/vnd.android.package-archive", true)) add("stop" to "It carries an app to install")

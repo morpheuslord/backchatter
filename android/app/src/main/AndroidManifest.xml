@@ -92,9 +92,7 @@
         <service android:name=".GuardService" android:exported="false" android:foregroundServiceType="location|specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Watches for network scans and for planted files being opened, as switched on by the owner" />
         </service>
-        <service android:name=".NoticeLog" android:exported="false" android:label="Backchatter notification count" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
-        </service>
+        <!-- No notification listener, text message or accessibility entry here: Play Protect refuses to install apps from a file that have one. -->
         <!-- Off until the owner shows a tag from the phone, and off again right after. -->
         <service android:name=".ShowTag" android:exported="true" android:enabled="false" android:permission="android.permission.BIND_NFC_SERVICE">
             <intent-filter><action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" /></intent-filter>

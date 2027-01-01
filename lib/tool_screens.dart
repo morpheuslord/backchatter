@@ -255,7 +255,7 @@ class _NoticesPageState extends State<NoticesPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) load(); }
   Future<void> load() async { final x = await Phone.row('notices'); if (mounted) setState(() => r = x); }
-  void open() => Phone.ask('settings', 'android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS');
+  void open() => Phone.ask('settings', 'usage');
 
   @override
   Widget build(BuildContext context) {
@@ -265,18 +265,18 @@ class _NoticesPageState extends State<NoticesPage> with WidgetsBindingObserver {
     final top = hours.indexed.reduce((a, b) => b.$2 > a.$2 ? b : a);
     return Page(title: 'Notifications', refresh: load, children: [
       if (r != null && !on) ...[
-        Empty(LucideIcons.bellRing, 'Not counting yet', 'Android has to allow it first. Backchatter then counts which app notifies you, and when. It never keeps what a notification says.', action: 'Open the setting', onAction: open),
+        Empty(LucideIcons.bellRing, 'Not counting yet', 'This needs usage access. Android then tells which app notified you, and when. It doesn’t tell what a notification says.', action: 'Open the setting', onAction: open),
         Note('If Android calls it a restricted setting, open Backchatter’s app info, tap the three dots at the top and choose Allow restricted settings. Then try again.', action: 'App info', onAction: () => Phone.ask('settings', 'app:app.backchatter')),
       ],
-      if (on && times.isEmpty) const Empty(LucideIcons.bellRing, 'Counting from now on', 'Notifications show up here by app and by hour as they come.'),
+      if (on && times.isEmpty) const Empty(LucideIcons.bellRing, 'None noted yet', 'Android lists the notifications that interrupted you here, by app and by hour.'),
       if (times.isNotEmpty) ...[
         Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: Semantics(label: 'Notifications by hour, most at ${top.$1}:00', child: LayoutBuilder(builder: (_, b) => HoursFigure(hours, width: b.maxWidth, height: 120)))),
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [for (final h in const ['0:00', '6:00', '12:00', '18:00', '24:00']) Text(h, style: sans(12, c: t.dim))])),
-        say(context, 'The last 7 days by hour of the day. Most come around ${top.$1}:00.', top: 0),
+        say(context, 'The days Android still remembers, 7 at most, by hour. Most come around ${top.$1}:00.', top: 0),
         Totals([('Today', '$today'), ('7 days', '${times.length}'), ('Midnight to 6', '$night')]),
         const Head('By app', top: 8),
-        for (final a in apps) Line(lead: AppIcon(a['pkg'] as String), title: Phone.it.name(a['pkg'] as String), sub: '${(a['loud'] as int? ?? 0) == 0 ? 'All silent' : a['loud'] == a['n'] ? 'All with sound' : '${a['loud']} with sound'}, last ${when(a['at'] as int).toLowerCase()}', end: figure(context, '${a['n']}'), onTap: () => context.go(AppPage(a['pkg'] as String))),
-        say(context, 'Only the app and the time are kept, never the words.'),
+        for (final a in apps) Line(lead: AppIcon(a['pkg'] as String), title: Phone.it.name(a['pkg'] as String), sub: 'Last ${when(a['at'] as int).toLowerCase()}', end: figure(context, '${a['n']}'), onTap: () => context.go(AppPage(a['pkg'] as String))),
+        say(context, 'Android tells only the app and the time, never the words.'),
       ],
     ]);
   }

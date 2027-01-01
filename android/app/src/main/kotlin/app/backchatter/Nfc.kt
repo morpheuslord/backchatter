@@ -144,7 +144,7 @@ object Nfc {
         } catch (e: Cant) { say("failed", mapOf("why" to e.message)) }
         catch (e: IOException) { say("lost", mapOf("begun" to (w?.begun == TagReader.uid(t)))) }
         catch (e: SecurityException) { say("lost") } // Android's word for a tag that was replaced by another
-        catch (e: Exception) { Log.e("Backchatter", "Tag not understood", e); say("failed", mapOf("why" to "The phone couldn’t make sense of this tag")) }
+        catch (e: Throwable) { Log.e("Backchatter", "Tag not understood", e); say("failed", mapOf("why" to "The phone couldn’t make sense of this tag")) }
     }
 
     private fun read(c: Context, store: Store, t: Tag) {
