@@ -255,11 +255,12 @@ class MainActivity : FlutterActivity() {
                 apps.refresh()
                 store.all("SELECT pkg, label, system FROM app WHERE removed = 0").map { a -> Readable.of(this, a["pkg"] as String).let { (k, why) -> a + mapOf("can" to k, "why" to why) } }
             }
-            "readable" -> Readable.of(this, call.arguments as String).let { (k, why) -> mapOf("can" to k, "why" to why, "fixed" to Readable.untouchable(this, call.arguments as String)) }
+            "readable" -> Readable.of(this, call.arguments as String).let { (k, why) -> mapOf("can" to k, "why" to why, "fixed" to Readable.untouchable(this, call.arguments as String), "private" to Readable.isPrivate(this, call.arguments as String)) }
             "steps" -> Steps.list(store, call.argument("flow")!!, call.argument("pkg")!!)
             "stepsSave" -> Steps.save(this, store, call.argument("flow")!!, call.argument("pkg")!!, call.argument("label") ?: call.argument<String>("pkg")!!)
             "stepsClear" -> { Steps.clear(store, call.argument("flow")!!, call.argument("pkg")!!); null }
             "caSave" -> Certificate.save(this)
+            "caRenew" -> Certificate.renew(this)
             "caDelete" -> { Certificate.destroy(this); null }
             "certificates" -> Certificate.others().map { c -> mapOf("name" to c.subjectX500Principal.name, "from" to c.notBefore.time, "to" to c.notAfter.time, "sha" to java.security.MessageDigest.getInstance("SHA-256").digest(c.encoded).joinToString(":") { "%02X".format(it) }, "own" to (c == Certificate.current(this))) }
             "http" -> {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'captures.dart' show StepNumber;
+import 'cert.dart';
 import 'figures.dart';
 import 'intercept.dart';
 import 'phone.dart';
@@ -55,7 +56,7 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
   void dispose() { news?.cancel(); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   // Android's own screens for removing and installing open over this page.
   @override
-  void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) load(); }
+  void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) { Phone.it.glance(); load(); } }
 
   Future<void> load() async {
     try {
@@ -130,7 +131,15 @@ class _TestCopyPageState extends State<TestCopyPage> with WidgetsBindingObserver
           if (at == 2) for (final b in but.where((b) => b.contains('not start'))) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Note('$b Uninstalling the original first would lose its data for nothing.', state: 'stop')),
           step(3, 'Uninstall the original', at > 2 ? 'Done' : 'Android allows only one of the two. The app’s data on this phone is lost.'),
           step(4, 'Install the copy', at > 3 ? 'Done' : allowed || at < 3 ? 'Android asks you before it installs anything' : 'Android first wants you to allow installs from Backchatter'),
-          step(5, 'Decrypt', 'Use the copy while Backchatter reads it'),
+          () { final certOn = Phone.it.ca['installed'] == true; return Opacity(opacity: 1, child: Line(
+            lead: StepNumber(5, done: certOn), lines: 3,
+            title: 'Install the certificate',
+            sub: certOn ? 'The Backchatter certificate is installed' : 'The copy trusts added certificates, but the certificate still needs installing on this phone',
+            subColor: certOn ? null : t.wait,
+            end: certOn ? null : Btn('Certificate', () => context.go(const CertificatePage()), kind: Kind.outline),
+            onTap: certOn ? null : () => context.go(const CertificatePage()),
+          )); }(),
+          step(6, 'Decrypt', 'Use the copy while Backchatter reads it'),
         ],
         if (stage == 'away') _text(context, 'Reinstall ${r['kept'] == true ? 'the original that was kept here, also without internet, or get it from its store' : 'it from its store'}. Its data starts empty.'),
         if (stage == 'on') _text(context, 'Put the original back when you’re done testing. ${r['kept'] == true ? 'It’s kept here, so this also works without internet.' : 'The kept original is gone, so it has to come from its store.'}'),

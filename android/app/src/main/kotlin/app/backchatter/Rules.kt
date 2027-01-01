@@ -23,8 +23,8 @@ object Readable {
     private val answers = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
     /** Android can give the number of a removed app to another one. */
     fun forget() = answers.clear()
-    /** A bank stays closed in a browser too. */
-    fun closed(host: String) = WORDS.containsMatchIn(host.lowercase())
+    /** No host is held shut by its name: every site can be read in a browser, banking and health included. */
+    fun closed(@Suppress("UNUSED_PARAMETER") host: String) = false
     /** Apps can share one number. All of them have to be allowed. */
     fun may(c: Context, uid: Int): Boolean = answers.getOrPut(uid) { c.packageManager.getPackagesForUid(uid).orEmpty().let { l -> l.isNotEmpty() && l.none { of(c, it).first == "never" } } }
 
@@ -33,7 +33,6 @@ object Readable {
         val pm = c.packageManager
         val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return "never" to "This app isn’t installed"
         if (pkg == c.packageName) return "never" to "Backchatter doesn’t read itself"
-        private(c, info)?.let { return "never" to it }
         if (info.uid < 10_000) return "never" to "Part of Android itself"
         if (pkg in browsers(pm)) return "yes" to "Browsers accept your certificate"
         if (info.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 || trustsUser(c, info)) return "yes" to "This app accepts your certificate"
@@ -44,7 +43,7 @@ object Readable {
     /** Also works for an app that is gone, by its name alone. */
     fun isPrivate(c: Context, pkg: String) = WORDS.containsMatchIn(pkg.lowercase()) || runCatching { private(c, c.packageManager.getApplicationInfo(pkg, 0)) }.getOrNull() != null
 
-    /** Money, passwords, codes and health are never read, and there is no switch for it. */
+    /** Whether an app handles money, passwords, codes or health. Used for blocking and for the server, not for reading. */
     private fun private(c: Context, a: ApplicationInfo): String? {
         val pm = c.packageManager
         val name = a.packageName.lowercase() + " " + pm.getApplicationLabel(a).toString().lowercase()
