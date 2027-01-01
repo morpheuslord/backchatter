@@ -1,0 +1,102 @@
+// Examples for security/check-rules.sh. Never part of the app: the name keeps Flutter and the scanners away from it.
+// A "ruleid" line must be reported, an "ok" line must not.
+import 'dart:io';
+import 'dart:math';
+
+void tls(HttpClient c) {
+  // ruleid: dart-tls-check-off
+  c.badCertificateCallback = (cert, host, port) => true;
+  // ruleid: dart-tls-check-off
+  HttpClient()..badCertificateCallback = (a, b, d) => true;
+  // ok: dart-tls-check-off
+  c.connectionTimeout = const Duration(seconds: 5);
+}
+
+// ruleid: dart-cleartext-address
+const a = 'http://example.com/api';
+// ok: dart-cleartext-address
+const b = 'https://example.com/api';
+// ok: dart-cleartext-address
+const c = 'http://localhost:8080/';
+// ruleid: dart-cleartext-address
+const d = 'http://localhost.example.com/';
+
+// ruleid: dart-secret-in-code
+const apiKey = 'Zm9vYmFyYmF6cXV4MTIz';
+// ruleid: dart-secret-in-code
+const headers = {'auth_token': 'Zm9vYmFyYmF6cXV4MTIz'};
+// ok: dart-secret-in-code
+const passwordHint = 'Use your screen lock';
+
+// ruleid: dart-weak-random
+final sessionToken = List.generate(16, (_) => Random().nextInt(256));
+// ok: dart-weak-random
+final goodToken = List.generate(16, (_) => Random.secure().nextInt(256));
+// ok: dart-weak-random
+final wobble = Random(7).nextDouble();
+
+void crypto(List<int> x) {
+  // ruleid: dart-weak-crypto
+  md5.convert(x);
+  // ruleid: dart-weak-crypto
+  Hmac(sha1, x);
+  // ok: dart-weak-crypto
+  sha256.convert(x);
+}
+
+void log(String body) {
+  // ruleid: dart-writes-to-log
+  print(body);
+  // ruleid: dart-writes-to-log
+  debugPrint('got $body');
+  // ok: dart-writes-to-log
+  blueprint(body);
+}
+
+void sql(db, String host) {
+  // ruleid: dart-sql-from-text
+  db.rawQuery('SELECT * FROM flow WHERE host = "$host"');
+  // ruleid: dart-sql-from-text
+  db.execute("DELETE FROM flow WHERE host = " + host);
+  // ok: dart-sql-from-text
+  db.rawQuery('SELECT * FROM flow WHERE host = ?', [host]);
+}
+
+void run() {
+  // ruleid: dart-runs-commands-or-code
+  Process.run('sh', ['-c', 'id']);
+  // ruleid: dart-runs-commands-or-code
+  Isolate.spawnUri(Uri.parse('x.dart'), [], null);
+  // ok: dart-runs-commands-or-code
+  Isolate.run(() => 1);
+}
+
+void keep(prefs, String v) {
+  // ruleid: dart-secret-in-plain-storage
+  prefs.setString('refresh_token', v);
+  // ok: dart-secret-in-plain-storage
+  prefs.setString('theme', v);
+}
+
+void share() {
+  // ruleid: dart-shared-storage
+  getExternalStorageDirectory();
+  // ruleid: dart-shared-storage
+  File('/sdcard/out.pcap');
+  // ok: dart-shared-storage
+  getApplicationSupportDirectory();
+}
+
+void web(c) {
+  // ruleid: dart-web-view-scripts
+  c.setJavaScriptMode(JavaScriptMode.unrestricted);
+  // ok: dart-web-view-scripts
+  c.setJavaScriptMode(JavaScriptMode.disabled);
+}
+
+void listen() {
+  // ruleid: dart-listens-on-every-network
+  ServerSocket.bind(InternetAddress.anyIPv4, 8080);
+  // ok: dart-listens-on-every-network
+  ServerSocket.bind(InternetAddress.loopbackIPv4, 8080);
+}

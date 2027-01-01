@@ -1,0 +1,17 @@
+# Secrets scan, run over the whole history.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up values: published test vectors and a fake key in the tests"
+condition = "AND"
+paths = ['''^server/vectors/envelope\.json$''', '''^server/backend/tests/test_ai\.py$''']
+regexTarget = "line"
+regexes = ['''"(shared_secret|key)": "''', '''KEY = "sk-test-1234567890abcd"''']
+
+[[allowlists]]
+description = "Made-up keys that prove the Dart rules work, and a cache key that names Flutter's checksum"
+condition = "AND"
+paths = ['''^security/semgrep/dart\.fixture$''', '''^\.github/actions/flutter/action\.yml$''']
+regexTarget = "line"
+regexes = ['''Zm9vYmFyYmF6cXV4MTIz''', '''key: flutter-3''']

@@ -1,0 +1,55 @@
+// Examples for security/check-rules.sh. Never part of the app.
+class Bad : X509TrustManager {
+    // ruleid: kotlin-tls-check-off
+    override fun checkServerTrusted(chain: Array<X509Certificate>, type: String) {}
+}
+class Good : X509TrustManager {
+    // ok: kotlin-tls-check-off
+    override fun checkServerTrusted(chain: Array<X509Certificate>, type: String) { real.checkServerTrusted(chain, type) }
+}
+fun f(s: SSLSocket, host: String, e: Exception) {
+    // ruleid: kotlin-tls-check-off
+    val v = HostnameVerifier { _, _ -> true }
+    // ok: kotlin-tls-check-off
+    p.endpointIdentificationAlgorithm = "HTTPS"
+    // ruleid: kotlin-loads-code
+    DexClassLoader(path, null, null, parent)
+    // ruleid: kotlin-adb-or-root
+    ProcessBuilder("su", "-c", "id")
+    // ruleid: kotlin-adb-or-root
+    Settings.Global.putInt(resolver, Settings.Global.ADB_ENABLED, 1)
+    // ok: kotlin-adb-or-root
+    Settings.Global.getString(resolver, Settings.Global.ADB_ENABLED)
+    // ruleid: kotlin-log-with-values
+    Log.d(TAG, "asked for $host")
+    // ruleid: kotlin-log-with-values
+    Log.d(TAG, host)
+    // ok: kotlin-log-with-values
+    Log.e(TAG, "No tunnel", e)
+    // ruleid: kotlin-open-pending-intent
+    PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_MUTABLE)
+    // ok: kotlin-open-pending-intent
+    PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE)
+    // ruleid: kotlin-open-receiver
+    c.registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
+    // ok: kotlin-open-receiver
+    c.registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
+    // ruleid: kotlin-open-port
+    ServerSocket(8080)
+    // ok: kotlin-open-port
+    ServerSocket(0, 200, InetAddress.getByName("127.0.0.1"))
+    // ruleid: kotlin-weak-crypto
+    MessageDigest.getInstance("MD5")
+    // ruleid: kotlin-weak-crypto
+    Cipher.getInstance("AES/ECB/PKCS5Padding")
+    // ok: kotlin-weak-crypto
+    Cipher.getInstance("AES/GCM/NoPadding")
+    // ruleid: kotlin-web-view-scripts
+    web.settings.javaScriptEnabled = true
+    // ok: kotlin-web-view-scripts
+    web.settings.javaScriptEnabled = false
+    // ruleid: kotlin-sql-from-text
+    db.rawQuery("SELECT * FROM flow WHERE host = '$host'", null)
+    // ok: kotlin-sql-from-text
+    db.rawQuery("SELECT * FROM flow WHERE host = ?", arrayOf(host))
+}

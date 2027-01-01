@@ -1,0 +1,10 @@
+# Trivy findings that were read by hand and are fine. Each one names its file, so a new one elsewhere still fails.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - server/caddy/Dockerfile
+    statement: Caddy listens on ports 80 and 443. compose.yaml drops every other capability and makes its disk read-only.
+  - id: DS-0002
+    paths:
+      - server/reader/Dockerfile
+    statement: The USB reader is only reachable as root. It has no way to the internet and no published port.

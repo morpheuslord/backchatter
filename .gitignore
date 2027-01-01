@@ -49,3 +49,6 @@ app.*.map.json
 
 # Docs build
 /site/
+
+# Scan results
+/semgrep.sarif

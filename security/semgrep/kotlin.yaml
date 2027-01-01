@@ -1,0 +1,83 @@
+# Security rules for the app's Kotlin code, next to CodeQL. They hold the guardrails from the spec that
+# general scanners don't know about. kotlin.fixture proves each one, see security/check-rules.sh.
+rules:
+  - id: kotlin-tls-check-off
+    languages: [kotlin]
+    severity: ERROR
+    message: This accepts any server certificate. The interceptor must check the real server as strictly as the app would have.
+    metadata: {cwe: CWE-295, masvs: MASVS-NETWORK-1}
+    pattern-either:
+      - pattern-regex: 'fun\s+checkServerTrusted\([^)]*\)\s*(?::\s*Unit\s*)?(?:\{\s*\}|=\s*Unit)'
+      - pattern-regex: '\bHostnameVerifier\s*\{[^}]*\btrue\b[^}]*\}'
+      - pattern-regex: '\bendpointIdentificationAlgorithm\s*=\s*(?:null|"")'
+      - pattern-regex: '\bALLOW_ALL_HOSTNAME_VERIFIER\b'
+
+  - id: kotlin-loads-code
+    languages: [kotlin]
+    severity: ERROR
+    message: No code may be downloaded or loaded at run time. Spec, guardrails, "Tampered update".
+    metadata: {cwe: CWE-494, masvs: MASVS-CODE-4}
+    pattern-regex: '\b(?:DexClassLoader|InMemoryDexClassLoader|PathClassLoader|BaseDexClassLoader|createPackageContext)\s*\('
+
+  - id: kotlin-adb-or-root
+    languages: [kotlin]
+    severity: ERROR
+    message: The app contains no ADB, Shizuku or root code. Spec, "Why ADB is ruled out".
+    metadata: {cwe: CWE-250, masvs: MASVS-RESILIENCE-1}
+    pattern-either:
+      - pattern-regex: '(?i)\b(?:rikka\.shizuku|moe\.shizuku|com\.topjohnwu|libsu)\b'
+      - pattern-regex: '"(?:su|/system/(?:bin|xbin)/su|adb)"'
+      - pattern-regex: '_adb-tls-(?:connect|pairing)'
+      - pattern-regex: '\bput(?:Int|String)\([^)]*(?:ADB_ENABLED|adb_wifi_enabled|DEVELOPMENT_SETTINGS_ENABLED)'
+
+  - id: kotlin-log-with-values
+    languages: [kotlin]
+    severity: ERROR
+    message: Log fixed text only. Values from traffic, tags or the record must never reach Android's log.
+    metadata: {cwe: CWE-532, masvs: MASVS-STORAGE-2}
+    pattern-either:
+      - pattern-regex: '\bLog\.(?:v|d|i|w|e|wtf)\([^,\n]+,\s*"[^"\n]*\$'
+      - pattern-regex: '\bLog\.(?:v|d|i|w|e|wtf)\([^,\n]+,\s*(?!"|TAG\b)[A-Za-z_]'
+      - pattern-regex: '(?<![\w.])println?\s*\('
+
+  - id: kotlin-open-pending-intent
+    languages: [kotlin]
+    severity: ERROR
+    message: Another app could change what this intent does. Use FLAG_IMMUTABLE.
+    metadata: {cwe: CWE-927, masvs: MASVS-PLATFORM-1}
+    pattern-regex: '\bFLAG_MUTABLE\b'
+
+  - id: kotlin-open-receiver
+    languages: [kotlin]
+    severity: ERROR
+    message: Any app could send to this receiver. Use RECEIVER_NOT_EXPORTED.
+    metadata: {cwe: CWE-925, masvs: MASVS-PLATFORM-1}
+    pattern-regex: '(?<!NOT)(?<!NOT_)\bRECEIVER_EXPORTED\b'
+
+  - id: kotlin-open-port
+    languages: [kotlin]
+    severity: ERROR
+    message: This opens a port to everyone on the network. Bind to 127.0.0.1. The honeypot is the one exception and needs a nosemgrep note.
+    metadata: {cwe: CWE-668, masvs: MASVS-NETWORK-1}
+    pattern-regex: '\bServerSocket\(\s*[\w.]*\s*(?:,\s*[\w.]+\s*)?\)'
+
+  - id: kotlin-weak-crypto
+    languages: [kotlin]
+    severity: ERROR
+    message: This algorithm is broken for security use.
+    metadata: {cwe: CWE-327, masvs: MASVS-CRYPTO-1}
+    pattern-regex: '\bgetInstance\(\s*"(?i:MD5|SHA-?1|SHA1withRSA|DES[^"]*|RC4|AES|AES/ECB[^"]*|SSL|SSLv3|TLSv1(?:\.1)?)"'
+
+  - id: kotlin-web-view-scripts
+    languages: [kotlin]
+    severity: ERROR
+    message: Captured pages must never run their scripts inside the app.
+    metadata: {cwe: CWE-749, masvs: MASVS-PLATFORM-2}
+    pattern-regex: '\bjavaScriptEnabled\s*=\s*true|\baddJavascriptInterface\s*\('
+
+  - id: kotlin-sql-from-text
+    languages: [kotlin]
+    severity: ERROR
+    message: A string from outside placed inside SQL text can change the query. Pass it as an argument.
+    metadata: {cwe: CWE-89, masvs: MASVS-CODE-4}
+    pattern-regex: '\b(?:rawQuery|execSQL|all|one|run)\(\s*"[^"\n]*(?:=|LIKE)\s*''?%?\$'
