@@ -31,7 +31,7 @@ Backchatter's own code is under the [GNU General Public License, version 3](http
 | MapLibre GL JS, PMTiles | BSD 3-Clause |
 | sharp, and the libvips it uses | Apache 2.0, LGPL 3.0 or later |
 | FastAPI, redis-py, PyJWT, sgp4, hpack | MIT |
-| Uvicorn, HTTPX, webauthn, NumPy, ReportLab | BSD 3-Clause |
+| Uvicorn, HTTPX, webauthn, NumPy | BSD 3-Clause |
 | cryptography | Apache 2.0 or BSD 3-Clause |
 | Psycopg | LGPL 3.0 |
 | Libraries for Claude, OpenAI and Gemini | Apache 2.0 |

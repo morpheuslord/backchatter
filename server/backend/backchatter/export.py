@@ -6,12 +6,12 @@ import json
 import re
 import zipfile
 from datetime import UTC, datetime
-from xml.sax.saxutils import escape
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from . import config, crypto
+from .paper import EDGE, WIDE, Paper
 
 LEVEL = {"stop": "error", "leak": "warning", "wait": "note", "ok": "none"}
 WORD = {"stop": "Problem", "leak": "Personal data or tracker", "wait": "Check this", "ok": "Fine"}
@@ -85,41 +85,38 @@ def bundle(c: dict, records: list[dict]) -> bytes:
 
 
 def pdf(c: dict, records: list[dict]) -> bytes:
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import ParagraphStyle
-    from reportlab.lib.units import mm
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table
-
-    base = ParagraphStyle("p", fontName="Helvetica", fontSize=10, leading=14, wordWrap="CJK")
-    dim = ParagraphStyle("d", parent=base, textColor="#555555", fontSize=9, leading=12)
-    h1 = ParagraphStyle("h1", parent=base, fontName="Helvetica-Bold", fontSize=20, leading=25)
-    h2 = ParagraphStyle("h2", parent=base, fontName="Helvetica-Bold", fontSize=13, leading=17, spaceBefore=14, spaceAfter=4)
-    h3 = ParagraphStyle("h3", parent=base, fontName="Helvetica-Bold", spaceBefore=9)
-    P = lambda t, s=base: Paragraph(escape(str(t)).encode("latin1", "replace").decode("latin1").replace("\n", "<br/>"), s)  # noqa: E731
+    page = Paper(c["name"])
+    dim = {"size": 9, "leading": 12, "grey": True}
+    h2 = {"size": 13, "leading": 17, "bold": True, "before": 14}
+    h3 = {"bold": True, "before": 9}
     when = lambda t: t.astimezone(UTC).strftime("%-d %b %Y %H:%M:%S UTC")  # noqa: E731
-    s = [P(c["name"], h1), P(f"Backchatter report, {when(datetime.now(UTC))}", dim), Spacer(1, 6)]
+    page.text(c["name"], size=20, leading=25, bold=True)
+    page.text(f"Backchatter report, {when(datetime.now(UTC))}", **dim)
     if c["why"]:
-        s.append(P(c["why"]))
+        page.text(c["why"], before=6)
     if c["scope"]:
-        s += [P("Scope", h2), Table([[P(k, dim), P(v)] for k, v in c["scope"].items()], colWidths=[40 * mm, 130 * mm], hAlign="LEFT")]
-    s.append(P(f"Findings ({len(c['findings'])})", h2))
+        page.text("Scope", **h2)
+        for k, v in c["scope"].items():
+            page.row((k, EDGE, 105), (v, EDGE + 113, WIDE - 2 * EDGE - 113), before=4)
+    page.text(f"Findings ({len(c['findings'])})", **h2)
     if not c["findings"]:
-        s.append(P("None recorded."))
+        page.text("None recorded.", before=4)
     for f in c["findings"]:
-        s += [P(f["title"], h3), P(", ".join(x for x in (WORD[f["severity"]], f["state"], f["area"], f["app"]) if x), dim)]
-        s += [P(f["detail"])] if f["detail"] else []
-        s += [P(f"{k}: {v}") for k, v in f["facts"].items()]
-        s += [P(f"Next: {f['next']}")] if f["next"] else []
+        page.text(f["title"], **h3)
+        page.text(", ".join(x for x in (WORD[f["severity"]], f["state"], f["area"], f["app"]) if x), **dim)
+        for line in (f["detail"], *(f"{k}: {v}" for k, v in f["facts"].items()), f["next"] and f"Next: {f['next']}"):
+            if line:
+                page.text(line)
         if f["by"] == "ai":
-            s.append(P(f"Suggested by {f['model']}, kept by the owner.", dim))
+            page.text(f"Suggested by {f['model']}, kept by the owner.", **dim)
         if f["evidence"]:
-            s.append(P("Evidence: " + ", ".join(str(e) for e in f["evidence"]), dim))
-    s.append(P(f"Evidence ({len(records)} records)", h2))
+            page.text("Evidence: " + ", ".join(str(e) for e in f["evidence"]), **dim)
+    page.text(f"Evidence ({len(records)} records)", **h2)
     for r in records:
         changed = r["was"] and r["was"] != r["sha"]
-        s += [P(r["title"], h3), P(f"{r['kind']}, {when(r['at'])}, {r['device']}", dim)]
-        s += [P(r["note"])] if r["note"] else []
-        s.append(P(f"SHA-256 {r['sha']}" + (" (CHANGED since it was added)" if changed else ""), dim))
-    out = io.BytesIO()
-    SimpleDocTemplate(out, pagesize=A4, title=c["name"], author="Backchatter", leftMargin=20 * mm, rightMargin=20 * mm).build(s)
-    return out.getvalue()
+        page.text(r["title"], **h3)
+        page.text(f"{r['kind']}, {when(r['at'])}, {r['device']}", **dim)
+        if r["note"]:
+            page.text(r["note"])
+        page.text(f"SHA-256 {r['sha']}" + (" (CHANGED since it was added)" if changed else ""), **dim)
+    return page.done()

@@ -55,4 +55,4 @@ jobs:
           echo 'allprojects { dependencyLocking { lockAllConfigurations() } }' > "$RUNNER_TEMP/lock.gradle"
           (cd android && ../.github/patient.sh ./gradlew --console=plain -q -I "$RUNNER_TEMP/lock.gradle" :app:dependencies --configuration releaseRuntimeClasspath --write-locks >/dev/null)
           grep -q org.bouncycastle android/app/gradle.lockfile
-          "$RUNNER_TEMP/tools/trivy" fs --quiet --scanners vuln --ignore-unfixed --exit-code 1 android/app/gradle.lockfile
+          "$RUNNER_TEMP/tools/trivy" fs --quiet --scanners vuln --exit-code 1 android/app/gradle.lockfile
