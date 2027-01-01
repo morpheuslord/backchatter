@@ -101,8 +101,8 @@ Headers and bodies never go in `body`. Gzip this JSON, encrypt it to the **conte
 
     {"req":{"headers":{"Accept":"*/*"},"body":"..."},"res":{"headers":{},"body":"..."}}
 
-The `info` is `backchatter/1 contents {device} {record id} {the record's at}`. The server can't open it. The owner's passkey can. Requests from bank,
-payment, password, authenticator and health apps are refused.
+The `info` is `backchatter/1 contents {device} {record id} {the record's at}`. The server can't open it. The owner's passkey can. Requests from every
+app are accepted. Passwords, one-time codes, PINs, tokens and account numbers that the server recognises are removed whenever it opens the contents.
 
 ## Files
 
