@@ -88,6 +88,7 @@ object Decrypt : Sink {
     @Synchronized fun start(c: Context, pkg: String) {
         val can = Readable.of(c, pkg)
         check(can.first != "never") { can.second }
+        ToBurp.stop(c, "decryption started")
         stop(c, "replaced")
         Readable.forget()
         c.getSharedPreferences("app", Context.MODE_PRIVATE).edit().remove("decryptVerdict").remove("decryptEnd").apply()
