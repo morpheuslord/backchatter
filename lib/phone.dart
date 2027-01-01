@@ -1,0 +1,186 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import 'trackers.dart';
+import 'words.dart';
+
+typedef Rec = Map<String, dynamic>;
+
+/// Everything the screens know comes through here, from the Kotlin side.
+class Phone extends ChangeNotifier {
+  Phone._();
+  static final it = Phone._();
+  static const api = MethodChannel('backchatter/api');
+  static const _live = EventChannel('backchatter/live');
+
+  static Future<T?> ask<T>(String what, [Object? args]) => api.invokeMethod<T>(what, args);
+  static Future<List<Rec>> rows(String what, [Object? args]) async => [for (final r in await ask<List>(what, args) ?? const []) Rec.from(r as Map)];
+  static Future<Rec?> row(String what, [Object? args]) async { final r = await ask<Map>(what, args); return r == null ? null : Rec.from(r); }
+
+  bool ready = false, on = false, vpn = false, usage = false, battery = false;
+  Capture? running;
+  List<App> apps = const [];
+  Map<String, App> byPkg = const {};
+  List<Capture> captures = const [];
+  final minute = ValueNotifier<List<(int, int)>>(const []);
+  Map<String, String> prefs = {};
+  StreamSubscription? _sub;
+  int _beat = 0;
+
+  Future<void> start() async {
+    prefs = {...?(await ask<Map>('prefs'))?.cast<String, String>()};
+    _sub ??= _live.receiveBroadcastStream().listen((e) {
+      final m = e as Map;
+      if (m['changed'] == true) { refresh(); return; }
+      if (m['up'] is! int) return;
+      minute.value = [...minute.value.skip(minute.value.length >= 60 ? 1 : 0), (m['down'] as int, m['up'] as int)];
+      if (++_beat % 10 == 0) loadApps();
+    });
+    await glance();
+    // Android ended the service, by an update or a forced stop. Pick the recording up where it was.
+    if (running != null && !on && vpn) await order('ON');
+    await refresh();
+  }
+
+  /// Only the switches and the running capture, which is quick.
+  Future<void> glance() async {
+    final s = await row('status') ?? {};
+    on = s['on'] == true; vpn = s['vpn'] == true; usage = s['usage'] == true; battery = s['battery'] == true;
+    running = s['running'] == null ? null : Capture(Rec.from(s['running'] as Map));
+    notifyListeners();
+  }
+
+  Future<void> refresh() async {
+    await glance();
+    final m = await ask<List>('minute') ?? const [];
+    minute.value = [for (final p in m) ((p as List)[1] as int, p[0] as int)];
+    captures = [for (final c in await rows('captures')) Capture(c)];
+    await loadApps();
+  }
+
+  Future<void> loadApps() async {
+    final l = [for (final a in await rows('apps')) App(a)]..sort();
+    apps = l;
+    byPkg = {for (final a in l) a.pkg: a};
+    ready = true;
+    notifyListeners();
+  }
+
+  void set(String key, String? value) {
+    value == null ? prefs.remove(key) : prefs[key] = value;
+    ask('pref', {'key': key, 'value': value});
+    notifyListeners();
+  }
+
+  Future<void> order(String what, [String? label]) => ask('service', {'do': what, 'label': label});
+
+  String name(String pkg) => byPkg[pkg]?.label ?? (pkg.isEmpty ? 'Unknown app' : pkg);
+
+  static final Map<String, Future<Uint8List?>> _icons = {};
+  static Future<Uint8List?> icon(String pkg) => _icons[pkg] ??= ask<Uint8List>('icon', pkg);
+  static void forgetIcons() => _icons.clear();
+}
+
+class App implements Comparable<App> {
+  App(this.r);
+  final Rec r;
+  String get pkg => r['pkg'] as String;
+  String get label => r['label'] as String? ?? pkg;
+  bool get system => r['system'] == 1;
+  bool get removed => (r['removed'] as int? ?? 0) > 0;
+  int get n => r['n'] as int? ?? 0;
+  int get up => r['up'] as int? ?? 0;
+  int get down => r['down'] as int? ?? 0;
+  int? get used => r['used'] as int?;
+  List<int> get hours => (r['hours'] as List?)?.cast<int>() ?? List.filled(24, 0);
+  String? get changed => r['changed'] as String?;
+  bool get real => r.containsKey('version');
+  String? get installer => r['installer'] as String?;
+  bool get fromStore => const {'com.android.vending', 'org.fdroid.fdroid', 'org.fdroid.basic', 'app.accrescent.client'}.contains(installer);
+  late final List<String> hosts = (r['hosts'] as String?)?.split(',') ?? const [];
+  late final Set<String> trackers = {for (final h in hosts) ?tracker(h)};
+
+  /// What most needs saying about this app, and how serious it is.
+  (String, String?) sub({int? now, bool usage = true}) {
+    if (removed) return ('Uninstalled ${when(r['removed'] as int, now: now)}', null);
+    if (changed == 'signer') return ('Its signing key changed', 'stop');
+    if (trackers.isNotEmpty && trackers.length == {for (final h in hosts) tracker(h) ?? h}.length) return ('Only contacts trackers', 'leak');
+    if (trackers.isNotEmpty) return (trackers.length == 1 ? 'Talks to ${trackers.first}' : 'Talks to ${trackers.length} trackers', 'leak');
+    if (!real) return ('Shared by parts of Android', null);
+    if (!usage) return (r['version'] as String? ?? pkg, null);
+    return (system && used == null ? 'Part of Android' : opened(used, now: now), null);
+  }
+
+  int get _rank => changed == 'signer' ? 0 : removed ? 3 : n > 0 ? 1 : 2;
+
+  @override
+  int compareTo(App o) {
+    if (_rank != o._rank) return _rank - o._rank;
+    if (_rank == 2 && system != o.system) return system ? 1 : -1;
+    if (n != o.n) return o.n - n;
+    return label.toLowerCase().compareTo(o.label.toLowerCase());
+  }
+}
+
+class Conn {
+  Conn(this.r);
+  final Rec r;
+  int get id => r['id'] as int? ?? 0;
+  int get at => r['at'] as int;
+  int get ended => r['ended'] as int? ?? 0;
+  bool get open => ended == 0;
+  String get pkg => r['pkg'] as String? ?? '';
+  String get ip => r['ip'] as String? ?? '';
+  int get port => r['port'] as int? ?? 0;
+  bool get udp => r['proto'] == 17;
+  String? get host => r['host'] as String?;
+  String get server => host ?? ip;
+  int get up => r['up'] as int? ?? 0;
+  int get down => r['down'] as int? ?? 0;
+  bool get failed => r['failed'] == 1;
+  String? get track => tracker(host);
+
+  /// A guess from the port, which is all an encrypted connection shows.
+  String get kind => switch (port) {
+    443 => udp ? 'HTTP/3' : 'HTTPS', 80 => 'HTTP, not encrypted', 53 => 'DNS', 853 => 'Encrypted DNS', 123 => 'Time',
+    5222 || 5228 || 5229 || 5230 => 'Messages', 993 || 143 || 587 || 465 || 25 => 'Mail', 1883 => 'MQTT, not encrypted', 8883 => 'MQTT',
+    3478 || 19302 => 'Calls', 21 => 'FTP, not encrypted', 22 => 'SSH', _ => '${udp ? 'UDP' : 'TCP'} $port',
+  };
+  bool get plain => !udp && (port == 80 || port == 21 || port == 1883 || port == 23 || port == 25);
+}
+
+class Step {
+  const Step(this.kind, {this.arg = '', this.seconds = 30});
+  Step.of(Map m) : kind = m['k'] as String, arg = m['a'] as String? ?? '', seconds = m['n'] as int? ?? 30;
+
+  /// open, wait, lock or mark.
+  final String kind, arg;
+  final int seconds;
+  Map<String, Object> get json => {'k': kind, 'a': arg, 'n': seconds};
+  String words(String Function(String) name) => switch (kind) { 'open' => 'Use ${name(arg)}', 'lock' => 'Lock the screen', 'mark' => 'Marker: $arg', _ => 'Leave the phone alone' };
+}
+
+class Capture {
+  Capture(this.r);
+  final Rec r;
+  int get id => r['id'] as int;
+  String get name => r['name'] as String? ?? 'Capture';
+  int get start => r['start'] as int;
+  int get ended => r['ended'] as int? ?? 0;
+  bool get live => ended == 0;
+  int get minutes => r['minutes'] as int? ?? 0;
+  int get step => r['step'] as int? ?? 0;
+  int get stepAt => r['step_at'] as int? ?? start;
+  String? get how => r['how'] as String?;
+  late final List<String>? pkgs = r['pkgs'] == null ? null : (jsonDecode(r['pkgs'] as String) as List).cast<String>();
+  late final List<Step> steps = [for (final s in jsonDecode(r['steps'] as String? ?? '[]') as List) Step.of(s as Map)];
+  Rec get sum => Rec.from(r['sum'] as Map? ?? const {});
+  late final List<Conn> flows = [for (final f in r['flows'] as List? ?? const []) Conn(Rec.from(f as Map))];
+  late final List<Rec> marks = [for (final f in r['marks'] as List? ?? const []) Rec.from(f as Map)];
+  late final List<Rec> gaps = [for (final f in r['gaps'] as List? ?? const []) Rec.from(f as Map)];
+  late final List<Rec> usage = [for (final f in r['usage'] as List? ?? const []) Rec.from(f as Map)];
+  int end(int now) => live ? now : ended;
+}

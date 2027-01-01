@@ -1,0 +1,62 @@
+plugins {
+    id("com.android.application")
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
+android {
+    namespace = "app.backchatter"
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        applicationId = "app.backchatter"
+        // 31 gives the connection's owner, usage access and the notification rules the capture relies on.
+        minSdk = 31
+        targetSdk = flutter.targetSdkVersion
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+    }
+
+    // The release key comes from the environment (see .github/workflows/release-app.yml) and never from this repository.
+    val store = System.getenv("BACKCHATTER_KEYSTORE")
+    signingConfigs {
+        if (store != null) create("release") {
+            storeFile = file(store)
+            storePassword = System.getenv("BACKCHATTER_KEYSTORE_PASSWORD")
+            keyAlias = "backchatter"
+            keyPassword = System.getenv("BACKCHATTER_KEYSTORE_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName(if (store != null) "release" else "debug")
+            proguardFiles("proguard-rules.pro")
+        }
+    }
+    packaging { resources.excludes += setOf("META-INF/*.md", "META-INF/versions/**") }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+flutter {
+    source = "../.."
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.18.0")
+    implementation("androidx.sqlite:sqlite:2.6.2")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
+    implementation("net.zetetic:sqlcipher-android:4.22.0@aar")
+    testImplementation("junit:junit:4.13.2")
+}

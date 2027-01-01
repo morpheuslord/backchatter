@@ -1,0 +1,289 @@
+package app.backchatter
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.VpnService
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
+import android.util.Log
+import app.backchatter.engine.Forwarder
+import org.json.JSONArray
+import java.nio.channels.DatagramChannel
+import java.nio.channels.SocketChannel
+import kotlin.concurrent.thread
+
+/**
+ * Watches connections through Android's VPN slot, and records captures. It runs by itself, with no screen open:
+ * the owner leaves the app, uses other apps, and steers it from the notification.
+ */
+class CaptureService : VpnService() {
+    private lateinit var store: Store
+    private lateinit var apps: Apps
+    private lateinit var worker: Handler
+    private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val notices by lazy { getSystemService(NotificationManager::class.java) }
+
+    private var tunnel: ParcelFileDescriptor? = null
+    private var forwarder: Forwarder? = null
+    private var monitor: Monitor? = null
+    private var watch: ConnectivityManager.NetworkCallback? = null
+    private var lostAt = 0L
+    private var ticks = 0
+    private var capture: Map<String, Any?>? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        store = Store.of(this)
+        apps = Apps(this, store)
+        worker = Handler(HandlerThread("capture").apply { start() }.looper)
+        notices.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Recording and watching", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
+        // No intent means Android stopped the app and brought it back, or started it as the always-on VPN.
+        try {
+            startForeground(NOTICE, notice(), if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Android refused the foreground service", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        worker.post { command(intent) }
+        return START_STICKY
+    }
+
+    private fun command(intent: Intent?) {
+        when (intent?.action) {
+            OFF -> return shut("stopped")
+            FINISH -> finish("stopped")
+            MARK -> capture?.let { store.put("mark", "capture" to it["id"], "at" to now(), "label" to (intent.getStringExtra("label") ?: "Mark")) }
+            NEXT -> step()
+            else -> if (!connect()) return
+        }
+        if (tunnel == null && !connect()) return
+        if (intent?.action == RECORD) capture = store.running() else if (capture == null) resume()
+        notices.notify(NOTICE, notice())
+    }
+
+    /** Picks up a capture that Android interrupted, and notes the time it missed. */
+    private fun resume() {
+        val c = store.running() ?: return
+        val alive = c["alive"] as Long
+        if (now() - alive > 15_000) store.put("gap", "capture" to c["id"], "at" to alive, "until" to now(), "why" to "Stopped by Android")
+        capture = c
+    }
+
+    private fun connect(): Boolean {
+        if (tunnel != null) return true
+        if (prepare(this) != null) { shut("no permission"); return false }
+        val started = now()
+        store.run("UPDATE flow SET ended = at WHERE ended = 0")
+        apps.refresh()
+        val b = Builder().setSession("Backchatter").setMtu(MTU)
+            .addAddress("10.215.0.2", 30).addRoute("0.0.0.0", 0)
+            .addAddress("fd62:6b63::2", 126).addRoute("::", 0)
+            .setBlocking(false).setMetered(false)
+            .setConfigureIntent(open())
+            .addDisallowedApplication(packageName)
+        dns().forEach { b.addDnsServer(it) }
+        val fd = try { b.establish() } catch (e: RuntimeException) { Log.e(TAG, "No tunnel", e); null }
+        if (fd == null) { shut("no permission"); return false }
+        tunnel = fd
+        val m = Monitor(store, apps::owner, started).also { monitor = it }
+        val f = Forwarder(
+            write = { p -> try { Os.write(fd.fileDescriptor, p, 0, p.size) } catch (_: ErrnoException) {} },
+            protect = { c -> when (c) { is SocketChannel -> protect(c.socket()); is DatagramChannel -> protect(c.socket()) } },
+            ownerOf = { proto, local, remote -> cm.getConnectionOwnerUid(proto, local, remote) },
+            sink = m, mtu = MTU,
+        ).also { forwarder = it }
+        thread(name = "forward") { try { f.run() } catch (e: Exception) { Log.e(TAG, "Forwarder ended", e); worker.post { shut("error") } } }
+        thread(name = "tunnel") { try { read(fd, f) } finally { fd.close() } }
+        follow()
+        on = true
+        worker.post(tick)
+        return true
+    }
+
+    private fun read(fd: ParcelFileDescriptor, f: Forwarder) {
+        val buffer = ByteArray(32768)
+        val poll = arrayOf(StructPollfd().apply { this.fd = fd.fileDescriptor; events = OsConstants.POLLIN.toShort() })
+        while (tunnel === fd) try {
+            if (Os.poll(poll, 500) == 0) continue
+            val n = Os.read(fd.fileDescriptor, buffer, 0, buffer.size)
+            if (n > 0) f.offer(buffer.copyOf(n), n)
+        } catch (e: ErrnoException) {
+            if (e.errno != OsConstants.EAGAIN && e.errno != OsConstants.EINTR) { if (tunnel === fd) worker.post { shut("error") }; return }
+        } catch (_: java.io.IOException) { return }
+    }
+
+    /** The resolvers of the real network, so names resolve as they did before. */
+    private fun dns() = cm.allNetworks.filter { n ->
+        cm.getNetworkCapabilities(n)?.let { !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } == true
+    }.flatMap { cm.getLinkProperties(it)?.dnsServers.orEmpty() }.filterNot { it.isLinkLocalAddress }.distinct()
+        .ifEmpty { listOf(java.net.InetAddress.getByName("9.9.9.9")) }
+
+    private fun follow() {
+        val networks = HashSet<Network>()
+        val request = android.net.NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+        val c = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) {
+                networks += n
+                val from = lostAt
+                lostAt = 0
+                if (from > 0) capture?.let { store.put("gap", "capture" to it["id"], "at" to from, "until" to now(), "why" to "No network") }
+            }
+            override fun onLost(n: Network) { networks -= n; if (networks.isEmpty()) lostAt = now() }
+        }
+        cm.registerNetworkCallback(request, c, worker)
+        watch = c
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            val m = monitor ?: return
+            val (up, down) = m.flush()
+            Live.publish(up, down)
+            val c = capture
+            val t = now()
+            if (c != null) {
+                if (ticks % 5 == 0) store.run("UPDATE capture SET alive = ? WHERE id = ?", t, c["id"])
+                val minutes = c["minutes"] as Long
+                if (minutes > 0 && t - (c["start"] as Long) >= minutes * 60_000) finish("time")
+                else {
+                    val s = step(c)
+                    // Waiting and locking end by themselves. Using an app ends when the owner taps Next.
+                    if (s != null && s.optString("k") != "open" && t - (c["step_at"] as Long) >= s.optLong("n") * 1000) { step(); notices.notify(NOTICE, notice()) }
+                }
+            }
+            if (ticks % 3600 == 0) store.clean(t)
+            if (ticks % 600 == 599) { m.forgetOwners(); apps.refresh() }
+            ticks++
+            worker.postDelayed(this, 1000)
+        }
+    }
+
+    private fun step(c: Map<String, Any?>, ahead: Int = 0) =
+        JSONArray(c["steps"] as? String ?: "[]").optJSONObject((c["step"] as Long).toInt() + ahead)
+
+    private fun step() {
+        val c = capture ?: return
+        var i = (c["step"] as Long) + 1
+        val steps = JSONArray(c["steps"] as? String ?: "[]")
+        while (i < steps.length() && steps.getJSONObject(i.toInt()).optString("k") == "mark") {
+            store.put("mark", "capture" to c["id"], "at" to now(), "label" to steps.getJSONObject(i.toInt()).optString("a"))
+            i++
+        }
+        store.run("UPDATE capture SET step = ?, step_at = ? WHERE id = ?", i, now(), c["id"])
+        capture = store.running()
+    }
+
+    private fun finish(how: String) {
+        val c = capture ?: store.running() ?: return
+        monitor?.flush()
+        val t = now()
+        if (lostAt > 0) store.put("gap", "capture" to c["id"], "at" to lostAt, "until" to t, "why" to "No network")
+        store.transact {
+            Use.between(this, c["start"] as Long, t).forEach { (at, pkg, what) -> store.put("usage", "capture" to c["id"], "at" to at, "pkg" to pkg, "what" to what) }
+            store.run("UPDATE capture SET ended = ?, how = ? WHERE id = ?", t, how, c["id"])
+        }
+        capture = null
+        Live.changed()
+        notices.notify(NOTICE, notice())
+    }
+
+    private fun shut(how: String) {
+        if (capture != null || how != "stopped") finish(how)
+        watch?.let(cm::unregisterNetworkCallback); watch = null
+        worker.removeCallbacks(tick)
+        forwarder?.stop(); forwarder = null
+        monitor?.flush(); monitor = null
+        tunnel = null // its reader closes it, so the descriptor is never used after that
+        on = false
+        Live.changed()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** Another VPN took the slot, or the owner switched this one off in Android's settings. */
+    override fun onRevoke() { worker.post { shut("Another VPN took over") } }
+
+    override fun onDestroy() {
+        on = false
+        worker.post { if (tunnel != null) shut("Stopped by Android"); worker.looper.quitSafely() }
+        super.onDestroy()
+    }
+
+    private fun open() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+    private fun order(action: String) = PendingIntent.getService(this, action.hashCode(), intent(this, action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun button(icon: Int, text: String, go: PendingIntent) = Notification.Action.Builder(Icon.createWithResource(this, icon), text, go).build()
+
+    private fun notice(): Notification {
+        val c = capture
+        val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notice).setContentIntent(open()).setOngoing(true)
+            .setOnlyAlertOnce(true).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).setCategory(Notification.CATEGORY_SERVICE)
+        if (c == null) return b.setContentTitle("Watching connections").setContentText("Nothing is changed or blocked").setShowWhen(false)
+            .addAction(button(R.drawable.ic_stop, "Turn off", order(OFF))).build()
+        val total = JSONArray(c["steps"] as? String ?: "[]").length()
+        val now = step(c)
+        val next = step(c, 1)
+        b.setContentTitle("Recording ${c["name"]}").setWhen(c["start"] as Long).setShowWhen(true).setUsesChronometer(true)
+            .setContentText(if (now == null) "Use your phone as usual" else "Step ${(c["step"] as Long) + 1} of $total: ${describe(now)}")
+            .addAction(button(R.drawable.ic_mark, "Mark", order(MARK)))
+        if (now != null) b.addAction(
+            button(
+                R.drawable.ic_next, if (next == null) "Finish steps" else "Next: ${describe(next)}",
+                // Only a tap may open another app, and it has to come through an activity.
+                if (next?.optString("k") == "open") PendingIntent.getActivity(
+                    this, 7, Intent(this, StepActivity::class.java).putExtra("pkg", next.optString("a")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ) else order(NEXT),
+            ),
+        )
+        return b.addAction(button(R.drawable.ic_stop, "Stop", order(FINISH))).build()
+    }
+
+    private fun describe(s: org.json.JSONObject) = when (s.optString("k")) {
+        "open" -> "use " + (store.one("SELECT label FROM app WHERE pkg = ?", s.optString("a"))?.get("label") ?: s.optString("a"))
+        "lock" -> "lock the screen"
+        "mark" -> "marker"
+        else -> "leave the phone alone"
+    }
+
+    private fun now() = System.currentTimeMillis()
+
+    companion object {
+        private const val TAG = "Backchatter"
+        private const val CHANNEL = "capture"
+        private const val NOTICE = 1
+        private const val MTU = 1500
+        const val ON = "app.backchatter.ON"
+        const val OFF = "app.backchatter.OFF"
+        const val RECORD = "app.backchatter.RECORD"
+        const val FINISH = "app.backchatter.FINISH"
+        const val MARK = "app.backchatter.MARK"
+        const val NEXT = "app.backchatter.NEXT"
+
+        @Volatile var on = false
+            private set
+
+        fun intent(c: Context, action: String) = Intent(c, CaptureService::class.java).setAction(action)
+        fun send(c: Context, action: String, label: String? = null) { c.startForegroundService(intent(c, action).putExtra("label", label)) }
+    }
+}
