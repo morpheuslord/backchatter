@@ -14,7 +14,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
     - **NFC:** the server refuses many tag reads. The reads stay on the phone.
     - **Live forwarding** sends the same records again every few seconds, which uses more data than it should. It also uses your domain when the phone could reach the server at its home address. The records are still encrypted for your server. Turning off **Live forwarding** under **Your server** avoids both. Records then arrive in batches, a little later.
     - **Whole packets** can get lost without a message, for example after an hour of **Watch connections**. The first packet of every connection is always missing, DNS questions included. The rest goes only through your domain, in short bursts. Connection records aren't affected.
-    - **Backups:** the server can't restore a backup made with `1.0.0-dev1`. The restore stops and leaves the services down. Your current data isn't changed, and `docker compose up -d` starts the server again.
+    - **Backups:** the server can't restore a backup made with `1.0.0-dev1`. The restore stops, and your current data isn't changed. With any backup, one damaged file in `backups/files` also stops the restore. The database and keys are back by then, but the files after it are missing. In both cases, `docker compose up -d` starts the server again.
 
 ## App
 
