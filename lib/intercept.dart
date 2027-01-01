@@ -10,6 +10,7 @@ import 'captures.dart';
 import 'certs.dart';
 import 'figures.dart';
 import 'home.dart';
+import 'keylog.dart';
 import 'lab.dart';
 import 'main.dart';
 import 'phone.dart';
@@ -352,6 +353,9 @@ class _DecryptPageState extends State<DecryptPage> with WidgetsBindingObserver {
           const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Note('The file holds the decrypted contents in the clear, including passwords and session tokens. Keep it to yourself.', state: 'leak', icon: LucideIcons.triangleAlert)),
           Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Align(alignment: Alignment.centerLeft, child: Btn('Export for Wireshark (rebuilt)', () => exportWireshark(target, name), icon: LucideIcons.fileDown, kind: Kind.outline))),
         ],
+        const Head('Open captured packets with a key log'),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('If you captured whole packets and have a TLS key log from one end of a connection, Backchatter opens them here, for any app. The keys stay encrypted on this phone.', style: sans(13.5, c: t.dim))),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: Align(alignment: Alignment.centerLeft, child: Btn('Import TLS keys', () => context.go(const KeyLogPage()), icon: LucideIcons.keyRound, kind: Kind.outline))),
         if (installed) const Padding(padding: EdgeInsets.only(left: 40), child: Note('Remove the certificate in Android’s settings when you finish.')),
         if (!never) BurpSection(target: target),
         if (!never && p.root['have'] == true) RootSection(target: target),
