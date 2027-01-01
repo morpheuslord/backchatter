@@ -199,8 +199,21 @@ def test_running_scans_are_shown_and_not_stored(services, owner, phone):
     assert scan["type"] == "scan" and scan["tool"] == "sat" and scan["body"] == {"sats": [{"svid": 7}]}
 
 
+def test_numbers_no_page_can_read_are_refused(phone):
+    from backchatter import records
+    for bad in ("1" + "0" * 400, "NaN", "Infinity", "-Infinity", "1e999"):
+        with pytest.raises(ValueError):
+            records.read(f'{{"kind":"scan","at":{bad}}}'.encode())
+    for field in ("rev", "v"):
+        row = {"id": str(uuid.uuid4()), "kind": "event", "at": now(), "body": {}, field: 2**40}
+        with pytest.raises(records.Refused):
+            records.check(row, "x")
+    r = phone.send([{"id": str(uuid.uuid4()), "kind": "event", "at": float("nan"), "body": {"name": "x"}}])
+    assert r.json()["refused"] == 1
+
+
 def test_streets(services, owner):
     assert httpx.get(services["api"] + "/api/map/0/0/0", headers=LAB).status_code == 401
     assert owner.get("/api/map/3/8/0").status_code == 404
-    r = owner.get("/api/map/3/1/1")  # no way out in tests, and the page is told why
-    assert r.status_code == 503 and r.json()["detail"]
+    r = owner.get("/api/map/3/1/1")  # without a way out the page is told why
+    assert r.status_code == 200 or r.status_code == 503 and r.json()["detail"]

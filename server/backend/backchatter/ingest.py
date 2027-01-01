@@ -168,7 +168,7 @@ async def take(d: dict, ident: str, when: str, body: bytes, route: str, live: bo
     for line in plain.splitlines():
         if line.strip():
             try:
-                lines.append(json.loads(line))
+                lines.append(records.read(line))
             except ValueError:
                 lines.append(None)
     if len(lines) > MAX_LINES:

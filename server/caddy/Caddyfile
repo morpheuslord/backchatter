@@ -26,7 +26,8 @@
 
 import common.caddy
 
-# The public half of our certificate authority, for people who want to install it
+# The public half of our certificate authority, for people who want to install it.
+# Only at the domain: at home it could be swapped on the way.
 (certificate) {
 	handle /home-certificate.crt {
 		root * /data/caddy/pki/authorities/local
@@ -49,7 +50,6 @@ http://:8080 {
 }
 
 (home) {
-	import certificate
 	import server home {remote_host}
 }
 

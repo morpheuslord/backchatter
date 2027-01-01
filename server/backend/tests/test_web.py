@@ -1,5 +1,6 @@
 """The interface's side: every page's data, investigations, exports, decoding, cleaning and backups."""
 
+import base64
 import io
 import json
 import struct
@@ -180,7 +181,12 @@ def test_old_session_secret_ends_the_browser(owner, services, env):
     assert w.post("/api/auth/recover", json={"code": owner.secrets["codes"][0]}).status_code == 200
     assert w.post("/api/auth/recover", json={"code": owner.secrets["codes"][0]}).status_code == 403
     stolen = dict(w.cookies)
-    ident = next(iter(stolen.values())).split(".")[0]
+    with psycopg.connect(env["DATABASE_URL"]) as c:
+        ident = c.execute("SELECT id FROM browsers ORDER BY at DESC LIMIT 1").fetchone()[0]
+    assert str(ident) not in str(stolen)  # the cookie says nothing readable
+    plain = f"{ident}.{'x' * 43}"
+    for made_up in (plain, base64.urlsafe_b64encode(plain.encode()).decode(), "", "é", "A" * 200):
+        assert httpx.get(services["api"] + "/api/auth/ok", headers={**LAB, "Cookie": f"{next(iter(stolen))}={made_up}".encode()}).status_code == 401
 
     def age(column, minutes):
         with psycopg.connect(env["DATABASE_URL"]) as c:
