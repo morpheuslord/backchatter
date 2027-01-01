@@ -1,10 +1,11 @@
 'use client';
 import {useEffect, useState} from 'react';
 import {api, download, useData} from '@/lib/api';
-import {appName, size, time, truthy, when} from '@/lib/format';
+import {appName, size, stamp, time, truthy} from '@/lib/format';
 import {AddTo, attempt, Dialog, Empty, Icon, KV, SEV, State, To} from './ui';
 import {LinkBody, Over} from './links';
 import {Packets} from './packets';
+import {Track} from './track';
 import {useShell} from './shell';
 
 export const KIND: Record<string, [string, string, string]> = {
@@ -53,10 +54,11 @@ export function RecordPanel({id, back}: {id: string; back?: () => void}) {
   if (!r || r.id !== id) return <State of={q} what="Not stored any more" />;
   const t = titleOf(r), K = kindOf(r.kind);
   return <div className="pad">{back && <button className="link" style={{margin: '-4px 0 4px -4px'}} onClick={back}><Icon n="arrow-left" /> Back</button>}
-    <h2 className="brk">{t}</h2><p className="dim">{r.app && r.kind !== 'app.use' && <><To page="apps" r={r.app}>{appName(r.app)}</To>{' '}</>}{s.name(r.device)}, {when(r.at)}</p>{r.body.detail && <p style={{marginTop: 8}}>{r.body.detail}</p>}
+    <h2 className="brk">{t}</h2><p className="dim">{r.app && r.kind !== 'app.use' && <><To page="apps" r={r.app}>{appName(r.app)}</To>{' '}</>}{s.name(r.device)}, {stamp(r.at)}</p>{r.body.detail && <p style={{marginTop: 8}}>{r.body.detail}</p>}
     <h3>{K[0]}</h3>{r.kind === 'wifi.link' ? <LinkBody key={r.id} id={r.id} /> : <Facts r={r} />}
     {r.sealed && <>{r.locked ? <><h3>Contents</h3><div className="warn" style={{margin: 0}}><b><Icon n="lock" /> Locked</b>Encrypted on the phone. The server can’t read it until you use a passkey.<div style={{marginTop: 10}}><button className="btn" onClick={s.unlock}><Icon n="fingerprint" /> Unlock</button></div></div></>
       : r.contents?.error ? <><h3>Contents</h3><p className="c-stop">{r.contents.error}.</p></> : <><Part name="Request" v={r.contents?.req} /><Part name="Answer" v={r.contents?.res} /><p className="dim" style={{marginTop: 8, fontSize: 13}}>Locks again at {time(s.unlocked || Date.now() + 9e5)}.</p></>}</>}
+    {r.kind === 'flow' && <Track what="flow" id={r.id} like={r} />}
     {r.kind === 'flow' && <Packets key={r.id} id={r.id} />}
     {r.kind === 'http' && !r.sealed && <p className="dim" style={{marginTop: 12}}>The phone sent no contents with this request.</p>}
     {r.files.length > 0 && <><h3>Files</h3>{r.files.map((f: any) => <div key={f.sha} className="row n" style={{padding: '6px 0', borderTop: '1px solid var(--line)'}}><span className="grow"><span className="mono">{f.sha.slice(0, 12)}</span> <span className="dim">{f.parent ? 'edited copy, ' : ''}{size(f.size)}</span></span>{f.complete ? <button className="link" onClick={() => attempt(() => download(`/files/${f.sha}`, f.sha.slice(0, 12)))}>Download</button> : <span className="dim">Not arrived yet</span>}</div>)}</>}
