@@ -26,7 +26,7 @@ async def providers():
     for p in found:
         p["models"] = json.loads(await db.redis.get(f"models:{p['id']}") or "[]")
         p["address"] = config.OLLAMA_URL if p["id"] == "ollama" else None
-    return {"providers": found, "ready": bool(await db.setting("ai_key"))}
+    return {"providers": found, "ready": bool(await db.setting("ai_key")), "on": bool(await db.redis.exists("ai:on"))}
 
 
 class ProviderIn(BaseModel):

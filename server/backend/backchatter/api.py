@@ -27,7 +27,7 @@ async def lifespan(app):
         # Published for the pairing QR and for the browser, which encrypts AI keys with it.
         await db.set_setting("server_key", crypto.b64(crypto.public_raw(crypto.private_key("ingest.key"))))
         if not (await db.row("SELECT count(*) AS n FROM passkeys"))["n"]:
-            print(f"\n  Open {config.ORIGIN} on your lab network.\n  Setup code: {await auth.setup_code()}\n", flush=True)
+            print(f"\n  Open {config.ORIGIN}\n  Setup code: {await auth.setup_code()}\n", flush=True)
         yield
 
 

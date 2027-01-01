@@ -1,0 +1,40 @@
+# {args[0]}: how the request came in. {args[1]}: who sent it. Both overwrite anything the client claims.
+(server) {
+	encode zstd gzip
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Cross-Origin-Opener-Policy same-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	request_header X-BC-Route {args[0]}
+	request_header X-BC-Address {args[1]}
+	request_header X-Proxy-Secret {file./secrets/proxy/proxy}
+
+	# A batch or a part of a file is at most 8 MB. Nothing the pages send comes near 1 MB.
+	handle /ingest/* {
+		request_body {
+			max_size 9MB
+		}
+		reverse_proxy ingest:8000
+	}
+	handle /api/* {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:8000
+	}
+	handle_path /maps/* {
+		forward_auth api:8000 {
+			uri /api/auth/ok
+		}
+		root * /maps
+		header Cache-Control "private, max-age=3600"
+		file_server
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

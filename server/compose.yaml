@@ -1,4 +1,4 @@
-# Backchatter server. Copy .env.example to .env (scripts/setup.sh does it), then: docker compose up -d
+# Backchatter server. Copy .env.example to .env, set DOMAIN and TUNNEL_TOKEN, then: docker compose up -d
 name: backchatter
 
 x-safe: &safe
@@ -17,9 +17,6 @@ x-backend: &backend
 x-env: &env
   TZ: ${TZ:-UTC}
   ORIGIN: https://${DOMAIN:?Set DOMAIN in .env}
-  DATABASE_URL: postgresql://backchatter:${POSTGRES_PASSWORD:?Run scripts/setup.sh first}@postgres/backchatter
-  REDIS_URL: redis://:${REDIS_PASSWORD:?Run scripts/setup.sh first}@redis:6379/0
-  PROXY_SECRET: ${PROXY_SECRET:?Run scripts/setup.sh first}
   OLLAMA_URL: ${OLLAMA_URL:-}
 
 # These services have no route to the internet. What they may reach goes through egress, which knows a short list.
@@ -32,21 +29,40 @@ x-ready: &ready
   postgres: {condition: service_healthy}
   redis: {condition: service_healthy}
 
+x-prepared: &prepared
+  prepare: {condition: service_completed_successfully}
+
 services:
-  caddy:
+  # The front door for cloudflared. It opens no port on this machine.
+  caddy: &caddy
     <<: *safe
     image: ghcr.io/morpheuslord/backchatter-caddy:${VERSION:-latest}
     build: ./caddy
-    ports: ["${BIND:-0.0.0.0}:443:443", "${BIND:-0.0.0.0}:443:443/udp", "${BIND:-0.0.0.0}:80:80"]
-    cap_add: [NET_BIND_SERVICE]
-    environment:
-      DOMAIN: ${DOMAIN}
-      CERTIFICATE: ${CERTIFICATE:-internal}
-      CF_API_TOKEN: ${CF_API_TOKEN:-}
-      PROXY_SECRET: ${PROXY_SECRET}
-    volumes: [caddy:/data, caddy-config:/config, "./maps:/maps:ro,z"]
+    cap_add: [NET_BIND_SERVICE] # the program file asks for it and won't start without
+    tmpfs: [/tmp, /data, /config]
+    volumes: [secret-proxy:/secrets/proxy:ro, "${DATA_DIR:-.}/maps:/maps:ro,z"]
     networks: [edge, front]
-    depends_on: [web, api, ingest]
+    depends_on: {<<: *prepared, web: {condition: service_started}, api: {condition: service_started}, ingest: {condition: service_started}}
+
+  # Starts when TUNNEL_TOKEN is set. In Cloudflare, the tunnel's public hostname points to http://caddy:8080
+  cloudflared:
+    <<: *safe
+    image: cloudflare/cloudflared:latest
+    command: [tunnel, --no-autoupdate, run]
+    environment: {TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}"}
+    deploy: {replicas: "0${TUNNEL_TOKEN:+1}"}
+    networks: [edge]
+    depends_on: [caddy]
+
+  # Optional, COMPOSE_PROFILES=lab: reach the server on your own network too, without Cloudflare in between.
+  lab:
+    <<: *caddy
+    profiles: [lab]
+    command: [caddy, run, --config, /etc/caddy/Lab.caddyfile]
+    ports: ["${BIND:-0.0.0.0}:443:443", "${BIND:-0.0.0.0}:443:443/udp", "${BIND:-0.0.0.0}:80:80"]
+    environment: {DOMAIN: "${DOMAIN}", CERTIFICATE: "${CERTIFICATE:-internal}", CF_API_TOKEN: "${CF_API_TOKEN:-}"}
+    tmpfs: [/tmp]
+    volumes: [caddy:/data, caddy-config:/config, secret-proxy:/secrets/proxy:ro, "${DATA_DIR:-.}/maps:/maps:ro,z"]
 
   web:
     <<: *safe
@@ -67,7 +83,8 @@ services:
       CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       CONTENTS_THROUGH_TUNNEL: ${CONTENTS_THROUGH_TUNNEL:-false}
-    volumes: [files:/data, keys:/keys]
+      SETUP_ON_LAB_ONLY: ${SETUP_ON_LAB_ONLY:-false}
+    volumes: [files:/data, keys:/keys, secret-postgres:/secrets/postgres:ro, secret-redis:/secrets/redis:ro, secret-proxy:/secrets/proxy:ro]
     networks: [front, data]
     depends_on: {<<: *ready, egress: {condition: service_started}}
     healthcheck: &http
@@ -80,7 +97,7 @@ services:
     <<: *backend
     command: [uvicorn, "backchatter.ingest:app", --host, 0.0.0.0, --port, "8000", --no-server-header]
     environment: *env
-    volumes: [files:/data, keys:/keys]
+    volumes: [files:/data, keys:/keys, secret-postgres:/secrets/postgres:ro, secret-redis:/secrets/redis:ro, secret-proxy:/secrets/proxy:ro]
     networks: [front, data]
     depends_on: *ready
     healthcheck:
@@ -93,18 +110,19 @@ services:
     environment:
       <<: [*env, *out]
       BACKUP_RECIPIENT: ${BACKUP_RECIPIENT:-}
-    volumes: [files:/data, keys:/keys:ro, ai-keys:/ai-keys:ro, "${BACKUPS:-./backups}:/backups:z"]
+    volumes: [files:/data, keys:/keys:ro, ai-keys:/ai-keys:ro, secret-postgres:/secrets/postgres:ro, secret-redis:/secrets/redis:ro, "${DATA_DIR:-.}/backups:/backups:z"]
     networks: [data]
-    depends_on: {<<: *ready, api: {condition: service_healthy}, prepare: {condition: service_completed_successfully}}
+    depends_on: {<<: *ready, api: {condition: service_healthy}}
 
-  # The only service that can open your AI provider keys.
+  # Optional, COMPOSE_PROFILES=ai: AI analysis. The only service that can open your AI provider keys.
   ai:
     <<: *backend
+    profiles: [ai]
     command: [python, -m, backchatter.ai]
     environment:
       <<: [*env, *out]
       OLLAMA_CONTEXT: ${OLLAMA_CONTEXT:-64000}
-    volumes: [files:/data:ro, ai-keys:/ai-keys]
+    volumes: [files:/data:ro, ai-keys:/ai-keys, secret-postgres:/secrets/postgres:ro, secret-redis:/secrets/redis:ro]
     networks: [data]
     depends_on: {<<: *ready, api: {condition: service_healthy}}
 
@@ -115,15 +133,27 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [data, out]
 
-  # Runs once at each start, so the backup folder on your disk can be written by the worker.
+  # Runs once at each start and ends. Makes the three passwords the containers use among themselves, if they aren't there
+  # yet, each in a volume that only the containers needing it can see. Also lets the worker write to the backup folder.
   prepare:
     <<: *backend
     restart: "no"
     user: root
     cap_add: [CHOWN]
-    command: [chown, "10001:10001", /backups]
+    command:
+      - sh
+      - -euc
+      - |
+        for n in postgres redis proxy; do
+          f=/secrets/$$n/$$n
+          [ -s $$f ] && continue
+          od -An -v -N32 -tx1 /dev/urandom | tr -d ' \n' > $$f.new
+          chmod 444 $$f.new
+          mv $$f.new $$f
+        done
+        chown 10001:10001 /backups
     network_mode: none
-    volumes: ["${BACKUPS:-./backups}:/backups:z"]
+    volumes: [secret-postgres:/secrets/postgres, secret-redis:/secrets/redis, secret-proxy:/secrets/proxy, "${DATA_DIR:-.}/backups:/backups:z"]
 
   postgres:
     <<: *safe
@@ -131,8 +161,9 @@ services:
     tmpfs: [/tmp, /run/postgresql]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     shm_size: 256m
-    environment: {POSTGRES_USER: backchatter, POSTGRES_DB: backchatter, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", TZ: "${TZ:-UTC}"}
-    volumes: [postgres:/var/lib/postgresql]
+    environment: {POSTGRES_USER: backchatter, POSTGRES_DB: backchatter, POSTGRES_PASSWORD_FILE: /secrets/postgres/postgres, TZ: "${TZ:-UTC}"}
+    volumes: [postgres:/var/lib/postgresql, secret-postgres:/secrets/postgres:ro]
+    depends_on: *prepared
     networks: [data]
     stop_grace_period: 1m
     healthcheck:
@@ -145,35 +176,25 @@ services:
     <<: *safe
     image: redis:8-alpine
     user: redis
-    command: [sh, -c, 'exec redis-server --save "" --appendonly no --maxmemory 256mb --requirepass "$$REDIS_PASSWORD"']
-    environment: {REDIS_PASSWORD: "${REDIS_PASSWORD}"}
+    command: [sh, -c, 'exec redis-server --save "" --appendonly no --maxmemory 256mb --requirepass "$$(cat /secrets/redis/redis)"']
+    volumes: [secret-redis:/secrets/redis:ro]
     tmpfs: [/tmp, /data]
+    depends_on: *prepared
     networks: [data]
     healthcheck:
-      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$(cat /secrets/redis/redis)" redis-cli ping | grep -q PONG']
       interval: 30s
       start_period: 10s
       start_interval: 1s
 
-  # docker compose --profile tunnel up -d
-  cloudflared:
-    <<: *safe
-    profiles: [tunnel]
-    image: cloudflare/cloudflared:latest
-    command: [tunnel, --no-autoupdate, run]
-    environment: {TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}"}
-    networks: [edge]
-    depends_on: [caddy]
-
-  # docker compose --profile nfc up -d
+  # Optional, COMPOSE_PROFILES=nfc: a USB NFC reader on this machine.
   nfc:
     <<: *safe
     profiles: [nfc]
     image: ghcr.io/morpheuslord/backchatter-nfc:${VERSION:-latest}
     build: ./reader
     tmpfs: [/tmp, /run]
-    environment: {REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"}
-    volumes: [/dev/bus/usb:/dev/bus/usb]
+    volumes: [secret-redis:/secrets/redis:ro, "/dev/bus/usb:/dev/bus/usb"]
     device_cgroup_rules: ["c 189:* rmw"]
     networks: [data]
     depends_on: {redis: {condition: service_healthy}}
@@ -184,4 +205,4 @@ networks:
   front: {internal: true}
   data: {internal: true}
 
-volumes: {postgres: , files: , keys: , ai-keys: , caddy: , caddy-config: }
+volumes: {postgres: , files: , keys: , ai-keys: , caddy: , caddy-config: , secret-postgres: , secret-redis: , secret-proxy: }

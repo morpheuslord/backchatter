@@ -1,7 +1,14 @@
+# The way in through the Cloudflare tunnel. Only cloudflared reaches it: the port is not published.
 {
 	admin off
 	persist_config off
 	skip_install_trust
+	log default {
+		format filter {
+			wrap json
+			request>headers>X-Proxy-Secret delete
+		}
+	}
 	servers {
 		timeouts {
 			read_header 15s
@@ -9,60 +16,8 @@
 	}
 }
 
-# Our own certificate authority. Browsers must be told to trust it once.
-(tls_internal) {
-	tls internal
-}
+import common.caddy
 
-# A public certificate, proved through Cloudflare DNS. The server doesn't have to be reachable.
-(tls_cloudflare) {
-	tls {
-		dns cloudflare {env.CF_API_TOKEN}
-		resolvers 1.1.1.1 1.0.0.1
-	}
-}
-
-# {args[0]}: how the request came in. {args[1]}: who sent it. Both overwrite anything the client claims.
-(server) {
-	encode zstd gzip
-	header {
-		-Server
-		Strict-Transport-Security "max-age=31536000"
-		X-Content-Type-Options nosniff
-		Referrer-Policy no-referrer
-		Cross-Origin-Opener-Policy same-origin
-		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-	}
-	request_header X-BC-Route {args[0]}
-	request_header X-BC-Address {args[1]}
-	request_header X-Proxy-Secret {env.PROXY_SECRET}
-
-	handle /ingest/* {
-		reverse_proxy ingest:8000
-	}
-	handle /api/* {
-		reverse_proxy api:8000
-	}
-	handle_path /maps/* {
-		forward_auth api:8000 {
-			uri /api/auth/ok
-		}
-		root * /maps
-		header Cache-Control "private, max-age=3600"
-		file_server
-	}
-	handle {
-		reverse_proxy web:3000
-	}
-}
-
-# The lab network
-{$DOMAIN} {
-	import tls_{$CERTIFICATE:internal}
-	import server lab {remote_host}
-}
-
-# Only cloudflared reaches this one. The port is not published.
 http://:8080 {
 	import server tunnel {header.Cf-Connecting-Ip}
 }
