@@ -100,7 +100,8 @@ object CloneData {
                     val name = e.name.take(MAX_NAME)
                     if (!safe(name)) { z.closeEntry(); continue }
                     val dest = File(root, name).canonicalFile
-                    if (!under(root, dest)) { z.closeEntry(); continue }
+                    // Written out here, and not in a helper, so that code scanning sees it too.
+                    if (!dest.toPath().startsWith(root.toPath())) { z.closeEntry(); continue }
                     dest.parentFile?.mkdirs()
                     var wrote = 0L
                     dest.outputStream().use { o ->
