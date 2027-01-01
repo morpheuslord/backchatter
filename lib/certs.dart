@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'figures.dart';
 import 'phone.dart';
+import 'testcopy.dart';
 import 'ui.dart';
 import 'words.dart';
 
@@ -77,6 +78,7 @@ class _CertsPageState extends State<CertsPage> {
       children: switch (tab) {
         0 => [
           Verdict(widget.pkg, Rec.from(r['says'] as Map), reading: i == null),
+          if ((r['says'] as Map)['copy'] != null) CopyLine(widget.pkg, on: (r['says'] as Map)['copy'] == 'on', then: load),
           if (servers.isNotEmpty) const Head('Servers it contacted', top: 14),
           for (final s in servers) _server(s),
           if (servers.isEmpty) const Empty(LucideIcons.server, 'No servers yet', 'Servers are listed once the app contacts them while watching is on. Then you can get their certificates here.'),
@@ -249,7 +251,7 @@ class _ServerCertPageState extends State<ServerCertPage> {
       title: 'Server certificate', refresh: get,
       bottom: [
         Btn('Get again', get, kind: Kind.outline, icon: LucideIcons.refreshCw, wide: true, busy: busy),
-        if (x != null) Btn('Save as .pem', () => savePem(context, widget.host, pem), icon: LucideIcons.download, wide: true),
+        if (x != null) Btn('Save', () => savePem(context, widget.host, pem), icon: LucideIcons.download, wide: true),
       ],
       children: [
         Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: SelectableText(widget.host, style: mono(18, w: 600, c: t.ink))),
@@ -262,7 +264,7 @@ class _ServerCertPageState extends State<ServerCertPage> {
           else if (code == true) fact(LucideIcons.pin, 'Its key is pinned in the app’s code', 'The app will likely refuse a test certificate here', 'wait')
           else fact(LucideIcons.pinOff, code == null ? 'Not pinned in the app’s settings' : 'No pin found for it', code == null ? null : 'Neither in the app’s settings nor in its code', null),
           r?['reads'] == true ? fact(LucideIcons.lockOpen, 'The app accepts your certificate here', code == true ? 'Unless its code checks the pinned key' : null, 'read') : fact(LucideIcons.lock, 'The app doesn’t accept your certificate here', null, null),
-          if (changed != null && was != null) fact(LucideIcons.history, r?['moved'] == 'issuer' ? 'Issued by someone else since ${day(changed)}' : 'Renewed, seen ${day(changed)}', 'Before that from ${was['by']}, until ${day(was['to'] as int)}', r?['moved'] == 'issuer' ? 'wait' : null),
+          if (changed != null && was != null) fact(LucideIcons.history, r?['moved'] == 'issuer' ? 'Issued by someone else. Seen ${when(changed)}' : 'Renewed, seen ${day(changed).replaceFirst('Today', 'today').replaceFirst('Yesterday', 'yesterday')}', 'Before that from ${was['by']}, until ${day(was['to'] as int)}', r?['moved'] == 'issuer' ? 'wait' : null),
           const Head('Who vouches for it'),
           for (final (i, c) in l.indexed) Line(
             lead: Text('${i + 1}', style: mono(14, c: t.dim)), title: c['name'] as String, sub: i >= (r?['sent'] as int? ?? 99) ? 'Came with Android' : i == 0 ? 'The server itself' : 'Sent along by the server',

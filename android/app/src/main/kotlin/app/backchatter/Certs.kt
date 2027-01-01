@@ -110,7 +110,7 @@ class Trust(val given: Boolean, val base: Scope, val domains: List<Scope>) {
         }
 
         /** The rules of an installed app, and the certificates it brought for them. */
-        fun of(c: Context, a: ApplicationInfo, files: MutableMap<String, ByteArray> = HashMap()): Trust {
+        fun of(c: Context, a: ApplicationInfo, files: MutableMap<String, ByteArray> = HashMap(), own: MutableSet<Int> = HashSet()): Trust {
             val clear = a.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC != 0
             return runCatching {
                 val r = c.packageManager.getResourcesForApplication(a)
@@ -119,6 +119,7 @@ class Trust(val given: Boolean, val base: Scope, val domains: List<Scope>) {
                 if (id == 0) return none(a.targetSdkVersion, clear)
                 r.getXml(id).use { x -> read(x, a.targetSdkVersion, a.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) { ref ->
                     val n = ref.drop(1).toIntOrNull() ?: return@read ref
+                    own += n
                     val called = runCatching { r.getResourceEntryName(n) }.getOrDefault("own certificate")
                     runCatching { r.openRawResource(n).use { files[called] = it.readNBytesMax(400_000) } }
                     called
@@ -225,8 +226,8 @@ object Certs {
             if (seen != null) no += seen.obstacles()
         }
         return mapOf(
-            "can" to can, "why" to why, "but" to no,
-            "title" to when { can == "never" -> "Never decrypted"; can == "no" -> "Decrypting won’t work on this app as it is"; "flutter" in seen?.marks.orEmpty() -> "Decrypting will show little"; no.isNotEmpty() -> "Decrypting works in part"; else -> "Decrypting works" },
+            "can" to can, "why" to why, "but" to no, "copy" to (if (TestCopy.isOne(c, pkg)) "on" else if (TestCopy.cant(c, pkg) == null) "can" else null),
+            "title" to when { can == "never" -> "Never decrypted"; can == "no" -> "Decrypting won’t work as it is"; "flutter" in seen?.marks.orEmpty() -> "Decrypting will show little"; no.isNotEmpty() -> "Decrypting works in part"; else -> "Decrypting works" },
         )
     }
 
