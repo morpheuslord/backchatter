@@ -1,6 +1,6 @@
 """Where towers, Wi-Fi access points and Bluetooth devices probably stand, from the readings of all phones together.
 
-Postgres keeps the strongest reading of each square, guess() in place.py does the rest. guess() uses the same squares, so the
+Postgres keeps the strongest reading of each square, guess() and walk() in place.py do the rest. They use the same squares, so the
 answer is that of all readings. What it can't know is said instead: one spot has no direction, and something that is strong at
 spots far apart travels with somebody.
 """
@@ -12,19 +12,23 @@ import uuid
 from fastapi import APIRouter, HTTPException
 
 from . import db
-from .place import NEAR, TOWER, guess, metres, square
+from .place import NEAR, TOWER, WALK, guess, metres, square, walk
 
 router = APIRouter(prefix="/api/places")
 DBM = "CASE WHEN body->>'dbm' ~ '^-?[0-9]{1,3}$' THEN (body->>'dbm')::int END"
 TA = "CASE WHEN body->>'ta' ~ '^[0-9]{1,4}$' THEN (body->>'ta')::int END"
 CELL = "concat_ws('-', body->>'mcc', body->>'mnc', body->>'tac', body->>'cid')"
-# What to read, what tells one transmitter from another, the limits for guess(), and the strongest a phone could hear it at one
+# What to read, what tells one transmitter from another, the limits for guess() or walk(), and the strongest a phone could hear it at one
 # metre in the open. Removed hardware addresses are all the same word, so they are nobody's.
 KINDS = {
     "tower": {"of": "records WHERE kind='tower.seen'", "key": CELL, "dbm": DBM, "how": TOWER, "one_metre": None},
-    "wifi": {"of": "records WHERE kind='wifi.seen' AND body->>'bssid' <> '[device]'", "key": "body->>'bssid'", "dbm": DBM, "how": NEAR, "one_metre": -30},
+    "wifi": {"of": "records WHERE kind='wifi.seen' AND body->>'bssid' <> '[device]'", "key": "body->>'bssid'", "dbm": DBM, "how": WALK, "one_metre": -30},
     "ble": {"of": "ble WHERE true", "key": "address", "dbm": "dbm", "how": NEAR, "one_metre": -40},
 }
+# The newest channel and band of a network, which turn its strength into metres. Without a band the channel tells it.
+RADIO = """(max(ARRAY[extract(epoch FROM at)::float8, CASE WHEN body->>'channel' ~ '^[0-9]{1,3}$' THEN (body->>'channel')::float8 ELSE 0 END,
+  CASE body->>'band' WHEN '2.4 GHz' THEN 2 WHEN '5 GHz' THEN 5 WHEN '6 GHz' THEN 6 ELSE 0 END]))[2:3]::int[]"""
+BANDS = {2: "2.4 GHz", 5: "5 GHz", 6: "6 GHz"}
 SLACK = 150  # metres two places may be wrong together, also when they were noted from a moving car
 # Seconds in Redis after the last look, where an answer counts only while it still fits what is stored. Bluetooth goes within a
 # minute, as in the table itself.
@@ -50,13 +54,20 @@ def travels(spots: list[tuple], one_metre: float) -> float | None:
     return None
 
 
-def work_out(kind: str, heard: list[tuple]) -> dict:
+def work_out(kind: str, heard: list[tuple], radio: list[int] | None = None) -> dict:
     """heard: (lat, lon, dBm, rounded_m, device, first, last), the strongest of each square and phone. `lat` and `lon` are missing
-    while nothing can be said, and `placed` is false while only the spot it was heard from is known."""
+    while nothing can be said, and `placed` is false while only the spot it was heard from is known.
+    `why` is there when a walk was not enough: see walk(). radio: [channel, band] of a network."""
     how, one_metre = KINDS[kind]["how"], KINDS[kind]["one_metre"]
     heard.sort(key=lambda h: h[5])  # of two equally strong the earlier counts
     used = [h for h in heard if not h[3]]
-    g = guess((h[:3] for h in used), **how)
+    why = ""
+    if kind == "wifi":
+        g, why = walk((h[:3] for h in used), BANDS.get(radio[1]), radio[0], **how) if used else (None, "few")
+        used = used or heard
+        g = g or guess((h[:3] for h in used), **NEAR)  # where it was heard, for what can't be placed
+    else:
+        g = guess((h[:3] for h in used), **how)
     if not g:  # places the phone rounded count only when the exact ones don't say enough
         used, g = heard, guess((h[:3] for h in heard), **how)
     rough = max(h[3] for h in used)
@@ -67,12 +78,13 @@ def work_out(kind: str, heard: list[tuple]) -> dict:
     if one_metre is not None:
         best = max(used, key=lambda h: h[2])
         # Three squares side by side are still one spot. Then only the strongest spot is told, not a middle where nothing was heard.
-        out["placed"] = not rough and g["places"] >= 3 and any(metres(best[0], best[1], h[0], h[1]) >= 25 for h in used)
+        out["placed"] = not rough and (not why if kind == "wifi" else g["places"] >= 3 and any(metres(best[0], best[1], h[0], h[1]) >= 25 for h in used))
         if not out["placed"] and not rough:
-            out |= {"lat": best[0], "lon": best[1]}
+            out |= {"lat": best[0], "lon": best[1]} | ({"why": why} if why in ("line", "agree") else {})
         if apart := travels(used, one_metre):
             at = max(used, key=lambda h: h[6])
-            out |= {"lat": at[0], "lon": at[1], "off": max(how["floor"], rough), "placed": False, "moves": round(apart)}
+            out.pop("why", None)
+            out |= {"lat": at[0], "lon": at[1], "off": max(NEAR["floor"], rough), "placed": False, "moves": round(apart)}
     return out
 
 
@@ -96,17 +108,21 @@ async def squares(kind: str, device: str | None, keys: list[str] | None = None) 
 async def places(kind: str, device: str | None = None, keys: list[str] | None = None) -> dict[str, dict]:
     """The place of each transmitter. Only those whose readings changed are worked out again, whether some came, went or were rounded."""
     k, name = KINDS[kind], f"places:{kind}:{device or ''}"
-    marks = {r["key"]: r["mark"] for r in await db.rows(
-        f"""SELECT key, count(*) || ' ' || sum(uuid_hash(id)::bigint) || ' ' || sum(rounded) AS mark
-            FROM (SELECT {k['key']} AS key, id, coalesce(rounded_m,0) AS rounded FROM {k['of']} AND lat IS NOT NULL {'AND device=%s' if device else ''}) x
+    wifi = kind == "wifi"  # its channel counts also from a reading without a place, as on the phone
+    found = await db.rows(
+        f"""SELECT key, count(*) || ' ' || sum(uuid_hash(id)::bigint) || ' ' || sum(rounded) AS mark {f", {RADIO} AS radio" if wifi else ""}
+            FROM (SELECT {k['key']} AS key, id, coalesce(rounded_m,0) AS rounded {", at, body" if wifi else ""} FROM {k['of']}
+                  {"" if wifi else "AND lat IS NOT NULL"} {'AND device=%s' if device else ''}) x
             WHERE key <> '' {'AND key=ANY(%s)' if keys is not None else ''} GROUP BY key""",
-        *([device] if device else []), *([keys] if keys is not None else []))}
+        *([device] if device else []), *([keys] if keys is not None else []))
+    radio = {r["key"]: r.get("radio") for r in found}
+    marks = {r["key"]: f"{r['mark']} {radio[r['key']]}" for r in found}
     had = {key.decode(): json.loads(v) for key, v in (await db.redis.hgetall(name)).items()}
     out = {key: had[key][1] for key, mark in marks.items() if key in had and had[key][0] == mark}
     todo = [key for key in marks if key not in out]
     if todo:
         heard = await squares(kind, device, todo if out or keys is not None else None)
-        new = await asyncio.to_thread(lambda: {key: work_out(kind, h) for key, h in heard.items()})
+        new = await asyncio.to_thread(lambda: {key: work_out(kind, h, radio[key]) for key, h in heard.items() if key in radio})
         new = {key: new.get(key) for key in todo}  # None when no reading told its strength
         await db.redis.hset(name, mapping={key: json.dumps([marks[key], v]) for key, v in new.items()})
         out |= new

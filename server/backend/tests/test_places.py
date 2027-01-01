@@ -45,22 +45,24 @@ def get(owner, kind, key, **q):
 
 
 def test_guess_is_the_one_in_the_app():
-    """vectors/place.json was written by guess() of lib/street.dart itself, run with Dart."""
-    from backchatter.place import NEAR, TOWER, guess
-    for kind, heard, want in json.loads((Path(__file__).parents[2] / "vectors" / "place.json").read_text()):
-        g = guess([tuple(h) for h in heard], **(TOWER if kind == "tower" else NEAR))
+    """vectors/place.json was written by guess() and walk() of lib/street.dart itself, run with Dart."""
+    from backchatter.place import NEAR, TOWER, WALK, guess, walk
+    for kind, heard, want, *radio in json.loads((Path(__file__).parents[2] / "vectors" / "place.json").read_text()):
+        heard = [tuple(h) for h in heard]
+        g = walk(heard, **radio[0], **WALK)[0] if kind == "walk" else guess(heard, **(TOWER if kind == "tower" else NEAR))
         assert (g is None) == (want is None)
         if want:
             assert [g["lat"], g["lon"]] == pytest.approx(want[:2], abs=1e-12) and g["off"] == pytest.approx(want[2], abs=1e-6)
 
 
 def test_two_phones_place_it_together(owner, phone, second):
-    from backchatter.place import NEAR, TOWER, guess
-    for kind, make, key, how, far, top in (("tower", tower, 7001, TOWER, 900, -70), ("wifi", wifi, "02:00:00:00:70:01", NEAR, 40, -50), ("ble", ble, "AA:00:00:00:70:01", NEAR, 30, -60)):
+    from backchatter.place import NEAR, TOWER, WALK, guess, walk
+    for kind, make, key, how, far, top in (("tower", tower, 7001, TOWER, 900, -70), ("wifi", wifi, "02:00:00:00:70:01", None, 40, -50), ("ble", ble, "AA:00:00:00:70:01", NEAR, 30, -60)):
         ring = [(at(far, 0), top), (at(0, far), top - 9), (at(-far, 0), top - 9), (at(0, -far), top - 9), (at(far, 2), top - 20)]
         phone.send([make(key, v, p) for p, v in ring[:2] + ring[4:]] + [make(key, -30, {"lat": 13.5, "lon": 77.0, "rounded_m": 1000}), make(key, -40)])
         second.send([make(key, v, p) for p, v in ring[2:4]])
-        g, x = guess([(p["lat"], p["lon"], v) for p, v in ring], **how), get(owner, kind, key)
+        r, x = [(p["lat"], p["lon"], v) for p, v in ring], get(owner, kind, key)
+        g = guess(r, **how) if how else walk(r, None, 6, **WALK)[0]
         assert {k: x["place"][k] for k in ("places", "phones", "placed", "rounded")} == {"places": 4, "phones": 2, "placed": True, "rounded": False}, kind
         assert [x["place"][k] for k in ("lat", "lon", "off")] == pytest.approx([g["lat"], g["lon"], g["off"]], abs=1e-6)
         one = get(owner, kind, key, device=second.device)["place"]  # one phone alone heard it from two spots
@@ -97,6 +99,18 @@ def test_two_spots_have_no_middle(owner, phone):
     phone.send([wifi("02:00:00:00:70:09", -60, at(0, 0)), wifi("02:00:00:00:70:09", -75, at(100, 0))])
     p = get(owner, "wifi", "02:00:00:00:70:09")["place"]
     assert not p["placed"] and p["lon"] == pytest.approx(LO) and p["places"] == 2
+
+
+def test_a_straight_walk_does_not_tell_the_side(owner, phone):
+    key = "02:00:00:00:70:10"
+    phone.send([wifi(key, -60 - abs(i - 2) * 6, at(i * 30, 0)) for i in range(6)])
+    p = get(owner, "wifi", key)["place"]
+    assert not p["placed"] and p["why"] == "line" and p["lon"] == pytest.approx(at(60, 0)["lon"])
+    phone.send([wifi(key, -64, at(90, 40)), wifi(key, -66, at(60, 50))])  # around a corner
+    p = get(owner, "wifi", key)["place"]
+    assert p["placed"] and "why" not in p
+    phone.send([wifi(key, -90, None, channel=100)])  # its new channel makes every distance shorter, also heard without a place
+    assert get(owner, "wifi", key)["place"] != p
 
 
 def test_rounded_places_are_never_precise(owner, phone):
