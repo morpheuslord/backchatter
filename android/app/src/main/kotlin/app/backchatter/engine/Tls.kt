@@ -5,6 +5,9 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import org.bouncycastle.crypto.modes.ChaCha20Poly1305
+import org.bouncycastle.crypto.params.AEADParameters
+import org.bouncycastle.crypto.params.KeyParameter
 
 /**
  * The TLS key schedule and record decryption used to open captured packets with secrets from a key log. Pure, so it is
@@ -130,9 +133,15 @@ object Tls {
      */
     fun open(chacha: Boolean, key: ByteArray, nonce: ByteArray, aad: ByteArray, ct: ByteArray, off: Int = 0, len: Int = ct.size - off): ByteArray? = try {
         if (chacha) {
-            val c = Cipher.getInstance("ChaCha20-Poly1305")
-            c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "ChaCha20"), IvParameterSpec(nonce))
-            c.updateAAD(aad); c.doFinal(ct, off, len)
+            // Bouncy Castle's ChaCha20-Poly1305 as a class, not a looked-up cipher name: same result as the platform
+            // provider (checked against it on many messages), and a changed tag throws InvalidCipherTextException,
+            // which the catch below turns into null. Avoids a getInstance("ChaCha20-Poly1305") string.
+            val c = ChaCha20Poly1305()
+            c.init(false, AEADParameters(KeyParameter(key), 128, nonce, aad))
+            val out = ByteArray(c.getOutputSize(len))
+            val n = c.processBytes(ct, off, len, out, 0)
+            c.doFinal(out, n)
+            out
         } else {
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
