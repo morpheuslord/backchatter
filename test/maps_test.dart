@@ -1,0 +1,129 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:backchatter/globe.dart';
+import 'package:backchatter/phone.dart';
+import 'package:backchatter/street.dart';
+import 'package:backchatter/ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Matcher near(num lat, num lon, [double by = .01]) => isA<(double, double)>().having((p) => p.$1, 'latitude', closeTo(lat, by)).having((p) => p.$2, 'longitude', closeTo(lon, by));
+
+void main() {
+  test('the ground under a satellite', () {
+    // Straight overhead: right where the phone is.
+    expect(under(12, 34, 77, 90, 20180), near(12, 34));
+    // On the horizon the triangle has its right angle at the phone, so the walk is acos(R / (R + height)). GPS: acos(6371 / 26551) = 76.116°.
+    final far = acos(6371 / 26551) * 180 / pi;
+    expect(far, closeTo(76.116, .001));
+    expect(under(0, 0, 90, 0, 20180), near(0, far));
+    expect(under(0, 0, 180, 0, 20180), near(-far, 0));
+    // From 40° north, due north over the pole and down the other side.
+    expect(under(40, 10, 0, 0, 20180), near(180 - 40 - far, -170));
+    // Across the date line.
+    expect(under(0, 170, 90, 0, 20180), near(0, 170 + far - 360));
+    // A satellite that stands still over 19.2° east, seen from Berlin: 5.8° of longitude away, so a little east of south.
+    expect(under(52.52, 13.405, 172.7, 29.9, 35786), near(0, 19.2, .4));
+  });
+
+  test('the sun stands over the right place', () {
+    int t(int y, int m, int d, int h, int n) => DateTime.utc(y, m, d, h, n).millisecondsSinceEpoch;
+    // The equinox of March 2026 was at 14:46 UTC, and clocks ran 7.5 minutes ahead of the sun, which is 1.87°.
+    expect(sunOver(t(2026, 3, 20, 14, 46)), near(0, -41.5 + 1.87, .1));
+    expect(sunOver(t(2026, 6, 21, 12, 0)).$1, closeTo(23.44, .01));
+    expect(sunOver(t(2026, 12, 21, 0, 0)), near(-23.44, 179.5, .2));
+  });
+
+  test('one satellite heard on two bands is one satellite', () {
+    final l = Bird.all([
+      {'sys': 'BeiDou', 'id': 21, 'az': 10.0, 'el': 20.0, 'db': 30.0, 'used': false, 'l5': false}, {'sys': 'BeiDou', 'id': 21, 'az': 10.0, 'el': 20.0, 'db': 35.0, 'used': true, 'l5': true},
+      {'sys': 'BeiDou', 'id': 3, 'az': 0.0, 'el': 0.0, 'db': 25.0}, {'sys': 'GPS', 'id': 3, 'db': 0.0}, {'sys': 'QZSS', 'id': 194, 'db': 20, 'az': null, 'el': double.nan},
+    ]);
+    expect([for (final b in l) b.number], ['C21', 'C03', 'J02']);
+    expect([l[0].db, l[0].used, l[0].bands.length, l[0].km], [35, true, 2, 21528]);
+    expect([l[1].km, l[1].placed, l[0].placed], [35786, false, true]);
+  });
+
+  test('the street map and back', () {
+    expect(flat(0, 0), near(.5, .5, 1e-9));
+    expect(flat(85.0511, -180), near(0, 0, 1e-4));
+    final (x, y) = flat(-33.9, 151.2);
+    expect(unflat(x, y), near(-33.9, 151.2, 1e-9));
+    // One degree along the equator.
+    expect(metres(0, 0, 0, 1), closeTo(111194, 10));
+  });
+
+  test('where a tower stands is guessed only from enough places', () {
+    Heard at(double north, double east, int level) => (lat: 10 + north / 111195, lon: 20 + east / (111195 * cos(10 * pi / 180)), level: level);
+    // Four places around it, equally strong: it stands in the middle.
+    final ring = [at(1000, 0, -90), at(-1000, 0, -90), at(0, 1000, -90), at(0, -1000, -90)], g = guess(ring)!;
+    expect(metres(g.lat, g.lon, 10, 20), lessThan(5));
+    expect(g.off, closeTo(1000, 20));
+    // Loud in the north pulls it there, and staying a night in one spot doesn't count more than passing by.
+    final loud = guess([...ring.skip(1), at(1000, 0, -60), for (var i = 0; i < 200; i++) at(0, 1000.0 + i % 3, -90)])!;
+    expect(metres(loud.lat, loud.lon, 10 + 1000 / 111195, 20), lessThan(250));
+    expect(guess(ring.take(3)), isNull);
+    expect(guess([for (var i = 0; i < 9; i++) at(i * 70 % 210, i * 30 % 90, -80)]), isNull);
+    expect(guess([at(0, 0, -140), at(900, 0, -140)], need: 1), isNull);
+    expect(guess([at(0, 0, -50)], need: 1, floor: 60)!.off, 60);
+  });
+
+  group('the map', () {
+    final asked = <String>[];
+    final tower = {'gen': '4G', 'own': true, 'mcc': '001', 'mnc': '01', 'area': 12, 'cell': 39007, 'operator': 'A test operator with a long name', 'level': -80};
+    final towers = [tower, {...tower, 'own': false, 'gen': '5G', 'cell': 5}, {...tower, 'own': false, 'cell': null}];
+    setUp(() {
+      asked.clear(); Phone.it.prefs = {};
+      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger.setMockMethodCallHandler(Phone.api, (m) async {
+        asked.add(m.method);
+        return switch (m.method) {
+          'seen' when m.arguments == 'cell' => [for (final t in towers) {'key': towerKey(t), 'first': 1, 'last': 2, 'n': 3, 'data': jsonEncode(t)}],
+          'map.places' => [for (var i = 0; i < 6; i++) {'key': towerKey(tower), 'at': i, 'lat': 1.5 + i * .002, 'lon': 2.5, 'level': -90 + i}],
+          'seen' || 'last' || 'findings' || 'guards' => const [],
+          'map.tile' => throw PlatformException(code: 'cant', message: 'The map server can’t be reached'),
+          _ => null,
+        };
+      });
+    });
+    Future<void> settle(WidgetTester t) async { for (var i = 0; i < 12; i++) { await t.pump(const Duration(milliseconds: 60)); } }
+    Future<void> show(WidgetTester t, Widget w) async {
+      t.view.physicalSize = const Size(320, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+      await t.pumpWidget(MaterialApp(theme: look(Tones.day), home: MediaQuery(data: const MediaQueryData(size: Size(320, 900), textScaler: TextScaler.linear(1.5)), child: Scaffold(body: ListView(children: [w])))));
+      await settle(t);
+    }
+
+    testWidgets('asks no server before the owner allows it, and each only for its own', (t) async {
+      await show(t, CellTabs({'towers': towers, 'lat': 1.5, 'lon': 2.5}, false, now: const []));
+      await t.tap(find.text('Map')); await settle(t);
+      await t.drag(find.byType(StreetMap), const Offset(60, 90)); await settle(t);
+      expect(asked.where((a) => a == 'map.tile' || a == 'map.mast'), isEmpty);
+      await mapSwitch('mapCells', true); await settle(t);
+      // The 5G one and the one without a number aren't asked for.
+      expect(asked.where((a) => a == 'map.mast').length, 1);
+      expect(asked, isNot(contains('map.tile')));
+      await mapSwitch('mapTiles', true); await settle(t);
+      expect(asked, contains('map.tile'));
+      expect(find.textContaining('can’t be reached', findRichText: true), findsOneWidget);
+      final n = asked.length; await settle(t); await settle(t);
+      // A server that doesn't answer is left alone for a while.
+      expect(asked.length, n);
+      await t.pumpWidget(const SizedBox()); await t.pump(const Duration(minutes: 1));
+    });
+
+    testWidgets('a drag on the map moves it, and not the page', (t) async {
+      await show(t, Column(children: [const StreetMap(height: 400, here: (lat: 1, lon: 2, off: 50)), Container(height: 2000)]));
+      await t.drag(find.byType(StreetMap), const Offset(0, -200)); await settle(t);
+      expect(t.getTopLeft(find.byType(StreetMap)).dy, 0);
+      await t.dragFrom(const Offset(160, 700), const Offset(0, -200)); await settle(t);
+      expect(t.getTopLeft(find.byType(StreetMap)).dy, lessThan(0));
+    });
+
+    testWidgets('the globe fits a narrow screen with large text', (t) async {
+      await show(t, SkyTabs({'lat': 1.5, 'lon': 2.5, 'sats': [for (final (i, s) in ['GPS', 'Galileo', 'GLONASS', 'BeiDou', 'QZSS', 'NavIC', 'SBAS', 'Other'].indexed) {'sys': s, 'id': i + 1, 'az': i * 40.0, 'el': 20.0 + i * 8, 'db': 30.0, 'used': i.isEven}]}, true, sky: const SizedBox()));
+      for (final tab in ['Globe', 'Signals']) { await t.tap(find.text(tab)); await settle(t); }
+      await t.tap(find.text('BeiDou C04')); await settle(t);
+      expect(find.text('China'), findsOneWidget);
+    });
+  });
+}
