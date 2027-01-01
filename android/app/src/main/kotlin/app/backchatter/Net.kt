@@ -13,6 +13,7 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
@@ -37,7 +38,8 @@ object Net {
             override fun checkClientTrusted(chain: Array<X509Certificate>, type: String) = throw CertificateException("Not a server")
             override fun checkServerTrusted(chain: Array<X509Certificate>, type: String) {
                 try { system.checkServerTrusted(chain, type) } catch (e: CertificateException) {
-                    val mine = Certificate.others().ifEmpty { throw e }
+                    val mine = Certificate.others()
+                    if (mine.isEmpty()) throw e
                     of(KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null); mine.forEachIndexed { i, x -> setCertificateEntry("$i", x) } }).checkServerTrusted(chain, type)
                     own?.set(0, true)
                 }
@@ -57,8 +59,11 @@ object Net {
                 s.tcpNoDelay = true
                 val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust(own)), null) }
                 val t = ssl.socketFactory.createSocket(s, at.host, at.port, true) as SSLSocket
+                val p = SSLParameters()
+                p.endpointIdentificationAlgorithm = "HTTPS"
+                t.sslParameters = p
                 t.startHandshake()
-                // Our own trust check looks at the chain only, so the name is checked here.
+                // Android skips the line above when the trust check is our own, which looks at the chain only. So the name is checked here.
                 if (!javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(at.host, t.session)) throw SSLPeerUnverifiedException(at.host)
                 return t
             } catch (e: IOException) { runCatching { s.close() }; last = e; if (e is javax.net.ssl.SSLException) break }
