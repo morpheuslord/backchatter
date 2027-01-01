@@ -39,7 +39,7 @@ class Monitor(private val store: Store, private val ownerOf: (Int) -> String, st
     private fun save(f: Flow) {
         store.put(
             "flow", "id" to base + f.id, "at" to f.start, "ended" to f.end, "pkg" to owner(f.uid), "proto" to f.protocol,
-            "ip" to f.remote.hostAddress, "port" to f.port, "host" to f.host, "up" to f.up, "down" to f.down, "failed" to f.failed,
+            "ip" to f.remote.hostAddress, "port" to f.port, "host" to f.host, "up" to f.up, "down" to f.down, "failed" to f.failed, "blocked" to f.blocked,
         )
     }
 

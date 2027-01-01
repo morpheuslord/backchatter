@@ -1,6 +1,7 @@
 import 'apps.dart';
 import 'captures.dart';
 import 'figures.dart';
+import 'intercept.dart';
 import 'phone.dart';
 import 'settings.dart';
 import 'ui.dart';
@@ -63,6 +64,7 @@ class HomePage extends StatelessWidget {
             ]),
           ),
         for (final (title, why, go) in missing) Note('$title. $why.', state: 'wait', action: 'Allow', onAction: go),
+        for (final r in p.rules.values) if ((r['until'] as int) > 0) RuleTrial(r),
         Head('Capture', link: p.captures.isEmpty ? null : 'All', onLink: () => context.go(const CapturesPage())),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -74,6 +76,7 @@ class HomePage extends StatelessWidget {
             ],
           ]),
         ),
+        const InterceptionCard(),
         Head('Apps', link: 'All ${p.apps.where((a) => !a.removed && a.real).length}', onLink: () => pick(1)),
         const AppsHeader(),
         for (final a in p.apps.where((a) => a.n > 0 || !a.system && !a.removed).take(12)) AppLine(a),

@@ -23,9 +23,38 @@ class Backchatter extends StatelessWidget {
       title: 'Backchatter', debugShowCheckedModeBanner: false,
       theme: look(Tones.day), darkTheme: look(Tones.night),
       themeMode: switch (Phone.it.prefs['theme']) { 'light' => ThemeMode.light, 'dark' => ThemeMode.dark, _ => ThemeMode.system },
-      home: !Phone.it.ready ? const Scaffold() : Phone.it.prefs['welcomed'] == null ? const Welcome() : const Shell(),
+      builder: (_, child) => Stack(children: [child!, if (Phone.it.locked) const Positioned.fill(child: LockPage())]),
+      home: Phone.it.broken != null && !Phone.it.ready ? const Scaffold(body: BrokenPage()) : !Phone.it.ready ? const Scaffold() : Phone.it.prefs['welcomed'] == null ? const Welcome() : const Shell(),
     ),
   );
+}
+
+/// Covers everything until the owner proves it's them. Recording goes on behind it.
+class LockPage extends StatefulWidget {
+  const LockPage({super.key});
+  @override
+  State<LockPage> createState() => _LockPageState();
+}
+
+class _LockPageState extends State<LockPage> {
+  @override
+  void initState() { super.initState(); WidgetsBinding.instance.addPostFrameCallback((_) => Phone.it.unlock()); }
+  @override
+  Widget build(BuildContext context) => Material(
+    color: context.t.bg,
+    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const Icon(LucideIcons.lock, size: 30), const SizedBox(height: 14),
+      Text('Backchatter is locked', style: sans(17, w: 600, c: context.t.ink)), const SizedBox(height: 4),
+      Text('Recording goes on', style: sans(14, c: context.t.dim)), const SizedBox(height: 20),
+      Btn('Unlock', Phone.it.unlock, icon: LucideIcons.fingerprintPattern),
+    ])),
+  );
+}
+
+class BrokenPage extends StatelessWidget {
+  const BrokenPage({super.key});
+  @override
+  Widget build(BuildContext context) => Center(child: Empty(LucideIcons.circleAlert, 'Backchatter can’t open its records', Phone.it.broken ?? '', action: 'Try again', onAction: Phone.it.wake));
 }
 
 class Shell extends StatefulWidget {
@@ -49,7 +78,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void dispose() { now = null; WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
-  void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.refresh(); }
+  void didChangeAppLifecycleState(AppLifecycleState s) { if (s == AppLifecycleState.resumed) Phone.it.wake(); }
 
   @override
   Widget build(BuildContext context) {

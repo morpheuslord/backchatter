@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,7 +52,7 @@ class InterceptorTest {
             override fun started(e: Exchange) = Unit
             override fun finished(e: Exchange) { done += e }
             override fun refused(uid: Int, host: String, why: String) { refused += "$host $why" }
-        }, trusting(world.certificate)) { Socket().apply { connect(InetSocketAddress(here, origin.localPort)) } }
+        }, { it != 7777 }, trusting(world.certificate)) { Socket().apply { connect(InetSocketAddress(here, origin.localPort)) } }
     }
     @After fun down() { proxy.close(); origin.close() }
 
@@ -135,10 +136,21 @@ class InterceptorTest {
             override fun started(e: Exchange) = Unit
             override fun finished(e: Exchange) { done += e }
             override fun refused(uid: Int, host: String, why: String) { refused += why }
-        }, trusting(phone.certificate)) { Socket().apply { connect(InetSocketAddress(here, origin.localPort)) } }
+        }, { it != 7777 }, trusting(phone.certificate)) { Socket().apply { connect(InetSocketAddress(here, origin.localPort)) } }
         connect("shop.example").use { s -> assertTrue(runCatching { s.ask("GET / HTTP/1.1\r\n\r\n") }.isFailure) }
         assertTrue(refused.poll(3, TimeUnit.SECONDS)!!.contains("isn’t valid"))
         assertEquals(0, seen.size)
+    }
+
+    @Test fun `an app that may not be read is never taken`() {
+        assertTrue(proxy.wants(1, 443, "shop.example", "1.2.3.4"))
+        assertFalse(proxy.wants(7777, 443, "shop.example", "1.2.3.4"))
+    }
+
+    @Test(timeout = 5000) fun `hostile contents can't hang or crash the search for secrets`() {
+        val long = "{\"token\":\"" + "a\\\\".repeat(100_000) + "\"}"
+        assertFalse(Secrets.hide(long).first.contains("aaa"))
+        for (x in listOf("eyJ", "a", "a.", "lat=1.1111 ", "phone", "\"token\":\"", "9 ")) { val t = x.repeat(400_000 / x.length); Secrets.hide(t); Secrets.personal(t, "contents") }
     }
 
     @Test fun `hides secrets and puts them back`() {

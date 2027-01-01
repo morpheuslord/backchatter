@@ -98,10 +98,11 @@ class Forwarder(
         try {
             while (running) {
                 selector.select(200)
-                while (true) handle(inbox.poll() ?: break)
+                // One odd packet or socket must never end the VPN for the whole phone.
+                while (true) { val p = inbox.poll() ?: break; try { handle(p) } catch (_: RuntimeException) {} }
                 val ready = selector.selectedKeys().toList()
                 selector.selectedKeys().clear()
-                for (k in ready) if (k.isValid) (k.attachment() as Session).ready(k)
+                for (k in ready) if (k.isValid) (k.attachment() as Session).let { s -> try { s.ready(k) } catch (_: RuntimeException) { s.close(true) } }
                 val now = clock()
                 if (now - swept >= 200) { swept = now; sweep(now) }
             }
@@ -114,14 +115,14 @@ class Forwarder(
     private fun handle(p: Packet) {
         val key = Key(p.protocol, InetSocketAddress(p.src, p.srcPort), InetSocketAddress(p.dst, p.dstPort))
         if (p.protocol == UDP) {
-            val s = udp[key] ?: try { Udp(key) } catch (_: IOException) { return }
+            val s = udp[key] ?: try { Udp(key) } catch (_: Exception) { return }
             s.fromApp(p)
             return
         }
         val s = tcp[key]
         when {
             s != null -> s.fromApp(p)
-            p.has(SYN) && !p.has(ACK) -> try { Tcp(key, p) } catch (_: IOException) { refuse(key, p) }
+            p.has(SYN) && !p.has(ACK) -> try { room(); Tcp(key, p) } catch (_: Exception) { refuse(key, p) }
             !p.has(RST) -> refuse(key, p)
         }
     }
@@ -130,6 +131,9 @@ class Forwarder(
         val next = p.seq + p.payloadLength + (if (p.has(SYN)) 1 else 0) + (if (p.has(FIN)) 1 else 0)
         write(Packet.tcp(key.remote.address, key.remote.port, key.local.address, key.local.port, if (p.has(ACK)) p.ack else 0, next, RST or ACK, 0))
     }
+
+    /** Each connection holds a socket, and Android gives an app a limited number. The quietest one makes room. */
+    private fun room() { if (tcp.size >= 4000) tcp.values.minByOrNull { it.seen }?.close() }
 
     private fun sweep(now: Long) {
         tcp.values.toList().forEach { it.tick(now) }
@@ -173,7 +177,7 @@ class Forwarder(
                     channel.connect(key.remote)
                     channel.register(selector, SelectionKey.OP_READ, this)
                 }
-            } catch (e: IOException) { channel.close(); throw e }
+            } catch (e: Exception) { channel.close(); throw e }
             udp[key] = this
             open()
         }
@@ -254,7 +258,7 @@ class Forwarder(
                 if (go is Policy.Go.Via) { channel.bind(InetSocketAddress(go.to.address, 0)); go.from(channel.socket().localPort) }
                 channel.connect(if (go is Policy.Go.Via) go.to else key.remote)
                 selection = channel.register(selector, SelectionKey.OP_CONNECT, this)
-            } catch (e: IOException) { channel.close(); throw e }
+            } catch (e: Exception) { channel.close(); throw e }
             tcp[key] = this
             open()
         }

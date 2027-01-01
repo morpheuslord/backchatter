@@ -45,11 +45,17 @@ class CaptureService : VpnService() {
     private var lostAt = 0L
     private var ticks = 0
     private var capture: Map<String, Any?>? = null
+    private lateinit var rules: Rules
+    private val dark = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { worker.post { rules.front = ""; Decrypt.stop(this@CaptureService, "the screen locked"); notices.notify(NOTICE, notice()) } }
+    }
 
     override fun onCreate() {
         super.onCreate()
         store = Store.of(this)
         apps = Apps(this, store)
+        rules = Rules(this, store, apps::owner)
+        registerReceiver(dark, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
         worker = Handler(HandlerThread("capture").apply { start() }.looper)
         notices.createNotificationChannel(
             NotificationChannel(CHANNEL, "Recording and watching", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
@@ -71,12 +77,16 @@ class CaptureService : VpnService() {
 
     private fun command(intent: Intent?) {
         when (intent?.action) {
-            OFF -> return shut("stopped")
+            OFF -> { wanted(this, false); return shut("stopped") }
             FINISH -> finish("stopped")
             MARK -> capture?.let { store.put("mark", "capture" to it["id"], "at" to now(), "label" to (intent.getStringExtra("label") ?: "Mark")) }
             NEXT -> step()
+            READ -> { rules.load(); if (connect()) intent.getStringExtra("label")?.let { p -> try { Decrypt.start(this, p) } catch (e: Exception) { Log.e(TAG, "No decryption", e) } }; Live.changed() }
+            UNREAD -> Decrypt.stop(this, "you stopped it")
+            RULES -> rules.load()
             else -> if (!connect()) return
         }
+        if (intent?.action == RULES && tunnel == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return }
         if (tunnel == null && !connect()) return
         if (intent?.action == RECORD) capture = store.running() else if (capture == null) resume()
         notices.notify(NOTICE, notice())
@@ -96,6 +106,7 @@ class CaptureService : VpnService() {
         val started = now()
         store.run("UPDATE flow SET ended = at WHERE ended = 0")
         apps.refresh()
+        rules.load()
         val b = Builder().setSession("Backchatter").setMtu(MTU)
             .addAddress("10.215.0.2", 30).addRoute("0.0.0.0", 0)
             .addAddress("fd62:6b63::2", 126).addRoute("::", 0)
@@ -111,13 +122,15 @@ class CaptureService : VpnService() {
             write = { p -> try { Os.write(fd.fileDescriptor, p, 0, p.size) } catch (_: ErrnoException) {} },
             protect = { c -> when (c) { is SocketChannel -> protect(c.socket()); is DatagramChannel -> protect(c.socket()) } },
             ownerOf = { proto, local, remote -> cm.getConnectionOwnerUid(proto, local, remote) },
-            sink = m, mtu = MTU,
+            sink = m, policy = rules, mtu = MTU,
         ).also { forwarder = it }
         thread(name = "forward") { try { f.run() } catch (e: Exception) { Log.e(TAG, "Forwarder ended", e); worker.post { shut("error") } } }
         thread(name = "tunnel") { try { read(fd, f) } finally { fd.close() } }
         follow()
         on = true
+        wanted(this, true)
         worker.post(tick)
+        Live.changed()
         return true
     }
 
@@ -172,6 +185,9 @@ class CaptureService : VpnService() {
                     if (s != null && s.optString("k") != "open" && t - (c["step_at"] as Long) >= s.optLong("n") * 1000) { step(); notices.notify(NOTICE, notice()) }
                 }
             }
+            Decrypt.session?.let { if (t > it.until) { Decrypt.stop(this@CaptureService, "15 minutes were over"); notices.notify(NOTICE, notice()) } }
+            if (rules.watches) rules.front = Use.front(this@CaptureService, t) ?: rules.front
+            if (ticks % 5 == 0 && rules.undoLate(t)) Live.changed()
             if (ticks % 3600 == 0) store.clean(t)
             if (ticks % 600 == 599) { m.forgetOwners(); apps.refresh() }
             ticks++
@@ -214,6 +230,7 @@ class CaptureService : VpnService() {
         worker.removeCallbacks(tick)
         forwarder?.stop(); forwarder = null
         monitor?.flush(); monitor = null
+        Decrypt.stop(this, "watching was turned off")
         tunnel = null // its reader closes it, so the descriptor is never used after that
         on = false
         Live.changed()
@@ -226,6 +243,7 @@ class CaptureService : VpnService() {
 
     override fun onDestroy() {
         on = false
+        unregisterReceiver(dark)
         worker.post { if (tunnel != null) shut("Stopped by Android"); worker.looper.quitSafely() }
         super.onDestroy()
     }
@@ -238,7 +256,10 @@ class CaptureService : VpnService() {
         val c = capture
         val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notice).setContentIntent(open()).setOngoing(true)
             .setOnlyAlertOnce(true).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).setCategory(Notification.CATEGORY_SERVICE)
-        if (c == null) return b.setContentTitle("Watching connections").setContentText("Nothing is changed or blocked").setShowWhen(false)
+        val read = Decrypt.session
+        if (c == null && read != null) return b.setContentTitle("Reading " + (store.one("SELECT label FROM app WHERE pkg = ?", read.pkg)?.get("label") ?: read.pkg)).setContentText("Ends when the screen locks, or in 15 minutes")
+            .setWhen(read.until).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true).addAction(button(R.drawable.ic_stop, "Stop reading", order(UNREAD))).build()
+        if (c == null) return b.setContentTitle("Watching connections").setContentText("Tap to see what your apps do").setShowWhen(false)
             .addAction(button(R.drawable.ic_stop, "Turn off", order(OFF))).build()
         val total = JSONArray(c["steps"] as? String ?: "[]").length()
         val now = step(c)
@@ -279,11 +300,23 @@ class CaptureService : VpnService() {
         const val FINISH = "app.backchatter.FINISH"
         const val MARK = "app.backchatter.MARK"
         const val NEXT = "app.backchatter.NEXT"
+        const val READ = "app.backchatter.READ"
+        const val UNREAD = "app.backchatter.UNREAD"
+        const val RULES = "app.backchatter.RULES"
 
         @Volatile var on = false
             private set
 
         fun intent(c: Context, action: String) = Intent(c, CaptureService::class.java).setAction(action)
+        private fun wanted(c: Context, on: Boolean) = c.getSharedPreferences("app", MODE_PRIVATE).edit().putString("watch", if (on) "1" else null).apply()
+
+        /** Starts again after a restart, an update or a forced stop, if it was on. */
+        fun restore(c: Context) {
+            if (!on && c.getSharedPreferences("app", MODE_PRIVATE).getString("watch", null) != null && prepare(c) == null) runCatching { send(c, ON) }.onFailure { Log.e(TAG, "Couldn’t start again", it) }
+        }
+
+        /** Rules changed. Only matters while it runs. */
+        fun reload(c: Context) { if (on) send(c, RULES) }
         fun send(c: Context, action: String, label: String? = null) { c.startForegroundService(intent(c, action).putExtra("label", label)) }
     }
 }
