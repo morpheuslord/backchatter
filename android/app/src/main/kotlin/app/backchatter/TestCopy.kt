@@ -178,7 +178,6 @@ object TestCopy {
     /** Hands all parts to Android in one go. Android then asks the owner. */
     private fun install(c: Activity, store: Store, pkg: String, original: Boolean) {
         val r = row(store, pkg) ?: throw Cant("There is no test copy of this app")
-        if (Readable.isPrivate(c, pkg)) throw Cant("Bank, payment, password and health apps are never read")
         if (installed(c, pkg) != null) throw Cant(if (original) "Uninstall the test copy first" else "Uninstall the original first")
         if (!c.packageManager.canRequestPackageInstalls()) throw Cant("Allow Backchatter to install apps first")
         val files = apks(File(place(c, pkg), if (original) "original" else "made")).ifEmpty { throw Cant("The files are gone. Get the app from its store.") }
