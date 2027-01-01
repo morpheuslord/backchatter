@@ -1,6 +1,7 @@
 package app.backchatter
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
@@ -10,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.GnssNavigationMessage
 import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
@@ -28,6 +30,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
 import android.telephony.CellIdentityNr
 import android.telephony.CellInfo
 import android.telephony.CellInfoGsm
@@ -232,7 +235,68 @@ object Radio {
         @Volatile var kind = "Unknown device"; @Volatile var tag = false; @Volatile var name: String? = null
         @Volatile var follows = false; @Volatile var places = 0; @Volatile var since: Any? = null
         var marked = 0L; var kept = false
+        // What the last advertisement carried, for the record that leaves the phone.
+        @Volatile var rssi = rssi; @Volatile var company: Int? = null; @Volatile var tx: Int? = null
+        @Volatile var raw: String? = null; @Volatile var fields: String? = null; @Volatile var unknown: String? = null
+        @Volatile var own = false
+        // When a ble_seen record was last written, and a print of what it held, so a change starts a new one.
+        var recAt = 0L; var recFp: String? = null
+        fun fp() = "$raw|$kind|$name|$tag|$own|$company|$tx|$fields"
         fun row(now: Long) = mapOf("key" to key, "kind" to kind, "name" to name, "tag" to tag, "level" to level.roundToInt(), "metres" to metres(level.roundToInt()), "follows" to follows, "places" to places, "since" to since, "seen" to last, "gone" to (now - last > 15_000))
+    }
+
+    /** What a record that leaves the phone says about one device. Only the parts that are set go out. */
+    private fun body(h: Heard, at: Long, place: Location?) = mapOf(
+        "address" to h.key, "name" to h.name, "dbm" to h.rssi, "tx" to h.tx, "company" to h.company,
+        "type" to h.kind, "own" to h.own, "tag" to (if (h.tag) h.kind else null),
+        "raw" to h.raw, "fields" to h.fields?.let { runCatching { org.json.JSONObject(it) }.getOrNull() },
+        "unknown" to h.unknown?.let { runCatching { org.json.JSONArray(it) }.getOrNull() },
+        "place" to place?.let { mapOf("lat" to it.latitude, "lon" to it.longitude) }, "at" to at,
+    )
+
+    /** Writes a ble_seen row and sends the record, both kept one day. [c] null skips sending (tests). */
+    private fun record(c: Context?, store: Store, h: Heard, at: Long, place: Location?) {
+        val b = body(h, at, place)
+        store.put(
+            "ble_seen", "address" to h.key, "name" to h.name, "dbm" to h.rssi, "tx" to h.tx, "company" to h.company,
+            "type" to h.kind, "own" to (if (h.own) 1 else 0), "tag" to (if (h.tag) h.kind else null), "raw" to h.raw,
+            "fields" to h.fields, "unknown" to h.unknown, "place" to place?.let { org.json.JSONObject(mapOf("lat" to it.latitude, "lon" to it.longitude)).toString() }, "at" to at,
+        )
+        if (c != null) runCatching {
+            val id = java.util.UUID.nameUUIDFromBytes("ble:${h.key}:${h.fp()}".toByteArray()).toString()
+            Emit.record(c, store, "ble", "ble.seen", id, at, b, place = place?.let { mapOf("lat" to it.latitude, "lon" to it.longitude) }, rev = at)
+        }
+    }
+
+    /** Reads the whole advertisement onto [h]: the raw bytes, maker, power, and whatever the published formats explain. */
+    private fun decode(r: ScanResult, h: Heard) {
+        val rec = r.scanRecord ?: return
+        val m = rec.manufacturerSpecificData ?: android.util.SparseArray()
+        val mf = HashMap<Int, ByteArray>(); for (i in 0 until m.size()) m.valueAt(i)?.let { mf[m.keyAt(i)] = it }
+        val sd = rec.serviceData.orEmpty().entries.associate { short(it.key.uuid) to it.value }.filterKeys { it.isNotEmpty() }
+        val ids = rec.serviceUuids.orEmpty().map { short(it.uuid) }.filter { it.isNotEmpty() }
+        h.company = if (m.size() > 0) m.keyAt(0) else null
+        h.tx = r.txPower.takeIf { it != ScanResult.TX_POWER_NOT_PRESENT } ?: rec.txPowerLevel.takeIf { it != Int.MIN_VALUE }
+        h.raw = rec.bytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+        val d = Advert.read(mf, sd, ids)
+        h.fields = if (d.fields.isNotEmpty()) Tools.json(d.fields).toString() else null
+        h.unknown = if (d.unknown.isNotEmpty()) Tools.json(d.unknown).toString() else null
+    }
+
+    private fun devType(t: Int) = when (t) { BluetoothDevice.DEVICE_TYPE_CLASSIC -> "classic"; BluetoothDevice.DEVICE_TYPE_LE -> "le"; BluetoothDevice.DEVICE_TYPE_DUAL -> "dual"; else -> "unknown" }
+    private fun ownKind(dev: BluetoothDevice) = when (dev.bluetoothClass?.majorDeviceClass) { 0x0100 -> "Computer"; 0x0200 -> "Phone"; 0x0400 -> "Audio device"; 0x0700 -> "Watch or wearable"; 0x0500 -> "Keyboard, mouse or remote"; else -> "Paired device" }
+    /** The battery level Android shows for a paired device, where it has it. Read only, never by connecting. */
+    private fun battery(dev: BluetoothDevice) = runCatching { dev.javaClass.getMethod("getBatteryLevel").invoke(dev) as Int }.getOrNull()?.takeIf { it in 0..100 }
+
+    /** Records a connect or disconnect of one of the owner's own paired devices, with what Android already knows of it. */
+    private fun ownEvent(c: Context, store: Store, seen: Map<String, Heard>, at: Location?, dev: BluetoothDevice, event: String) {
+        val now = System.currentTimeMillis()
+        val h = Heard(dev.address, seen[dev.address]?.level?.roundToInt() ?: 0, now)
+        h.own = true; h.name = runCatching { clean(dev.name) }.getOrNull()
+        h.kind = runCatching { ownKind(dev) }.getOrDefault("Paired device")
+        h.fields = Tools.json(mapOf("event" to event, "bond" to "paired", "device_type" to runCatching { devType(dev.type) }.getOrDefault("unknown"),
+            "services" to runCatching { dev.uuids?.take(32)?.map { it.uuid.toString() } }.getOrNull(), "battery" to battery(dev))).toString()
+        record(c, store, h, now, at)
     }
 
     /** Listens until stopped. Every device shows up the moment it's first heard, and its strength follows along. */
@@ -247,11 +311,12 @@ object Radio {
                 val now = System.currentTimeMillis()
                 // A crowd that changes addresses all the time must not fill the memory.
                 val h = heard[r.device.address] ?: if (heard.size >= 3000) return else Heard(r.device.address, r.rssi, now).also { heard[it.key] = it; fresh.set(true) }
-                h.level = Pace.smooth(h.level, r.rssi, now - h.last); h.last = now
+                h.level = Pace.smooth(h.level, r.rssi, now - h.last); h.last = now; h.rssi = r.rssi
                 val (kind, tag) = kind(r)
                 if (tag || !h.tag && kind != "Unknown device") h.kind = kind
                 if (tag && !h.tag) { h.tag = true; fresh.set(true) }
                 clean(r.scanRecord?.deviceName)?.ifBlank { null }?.let { h.name = it }
+                runCatching { decode(r, h) }
             }
             override fun onScanFailed(code: Int) { failed.set(code) }
         }
@@ -273,9 +338,24 @@ object Radio {
                 job.find(store, Finding("ble:${h.key}", "stop", "A tag was near you in ${h.places} places", "${h.kind}, first noticed ${time.format(h.since)}.", "Look in your bag, coat and car. If it isn’t yours, take out its battery, and ask the police if you feel unsafe."))
             }
         }
+        /** Writes a ble_seen record for each device whose advertisement changed, or once a minute while it's still heard. */
+        fun records(now: Long) {
+            val due = heard.values.asSequence().filter { it.raw != null || it.fields != null }
+                .filter { (it.fp() != it.recFp && now - it.recAt >= 3000) || now - it.recAt >= 60_000 }.take(80).toList()
+            if (due.isNotEmpty()) store.transact { for (h in due) { record(c, store, h, now, spot.at); h.recAt = now; h.recFp = h.fp() } }
+        }
+        // The owner's own paired devices: when they connect or drop, what Android reports, never by connecting ourselves.
+        val acl = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, i: Intent) {
+                @Suppress("DEPRECATION") val dev = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+                if (runCatching { dev.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false))
+                    runCatching { ownEvent(c, store, heard, spot.at, dev, if (i.action == BluetoothDevice.ACTION_ACL_CONNECTED) "connected" else "disconnected") }
+            }
+        }
+        c.registerReceiver(acl, IntentFilter().apply { addAction(BluetoothDevice.ACTION_ACL_CONNECTED); addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED) })
         var begun = 0L
         try {
-            var beat = 0L
+            var beat = 0L; var recBeat = 0L
             do {
                 val t = SystemClock.elapsedRealtime(); val now = System.currentTimeMillis()
                 val s = a.bluetoothLeScanner
@@ -290,14 +370,16 @@ object Radio {
                 if (fresh.getAndSet(false) || t - beat >= 500) {
                     beat = t
                     keep(now, false)
+                    if (t - recBeat >= 2000) { recBeat = t; records(now) }
                     // Devices that went away fade first. After 2 minutes they leave the live list, and stay in the result.
                     val l = heard.values.filter { it.tag || now - it.last < 120_000 }.sortedByDescending { it.level }
                     job.say(mapOf("n" to heard.values.count { now - it.last < 15_000 }, "all" to heard.size, "devices" to (l.filter { it.tag } + l.filter { !it.tag }).take(80).map { it.row(now) }))
                 }
             } while (job.rest(250))
-        } finally { runCatching { a.bluetoothLeScanner?.stopScan(cb) } }
+        } finally { runCatching { c.unregisterReceiver(acl) }; runCatching { a.bluetoothLeScanner?.stopScan(cb) } }
         val now = System.currentTimeMillis()
-        try { keep(now, true) } finally { spot.close() }
+        // A last record for anything whose latest advertisement was never written.
+        try { keep(now, true); store.transact { for (h in heard.values) if ((h.raw != null || h.fields != null) && h.fp() != h.recFp) { record(c, store, h, now, spot.at); h.recFp = h.fp() } } } finally { spot.close() }
         val out = heard.values.sortedByDescending { it.level }.let { l -> l.filter { it.tag } + l.filter { !it.tag } }
         val tags = out.count { it.tag }; val found = job.findings.values.toList()
         return Outcome(
@@ -477,6 +559,9 @@ object Radio {
 
     private val SYSTEMS = mapOf(GnssStatus.CONSTELLATION_GPS to "GPS", GnssStatus.CONSTELLATION_GLONASS to "GLONASS", GnssStatus.CONSTELLATION_BEIDOU to "BeiDou", GnssStatus.CONSTELLATION_GALILEO to "Galileo", GnssStatus.CONSTELLATION_QZSS to "QZSS", GnssStatus.CONSTELLATION_IRNSS to "NavIC", GnssStatus.CONSTELLATION_SBAS to "SBAS")
 
+    /** The constellation a navigation message belongs to, from the high byte of its type (GnssNavigationMessage). */
+    private fun navSystem(type: Int) = when (type shr 8) { 1 -> "GPS"; 2 -> "SBAS"; 3 -> "GLONASS"; 4 -> "QZSS"; 5 -> "BeiDou"; 6 -> "Galileo"; 7 -> "NavIC"; else -> "Other" }
+
     /** What speaks against the position. */
     private fun doubts(used: List<Map<String, Any?>>, p: Location?, drift: Long?, net: Location?) = buildList {
         if (p != null && Build.VERSION.SDK_INT >= 31 && p.isMock) add("An app on this phone supplies the position")
@@ -497,6 +582,11 @@ object Radio {
         // The newest word from each satellite. [all] remembers every one of this run.
         var sats = emptyList<Map<String, Any?>>()
         val all = ConcurrentHashMap<String, Map<String, Any?>>()
+        // The exact first and last time each satellite was heard this run, and its strength over time [secs, dBm].
+        val firstAt = ConcurrentHashMap<String, Long>(); val lastAt = ConcurrentHashMap<String, Long>()
+        val signal = ConcurrentHashMap<String, ArrayList<List<Number>>>()
+        // Raw navigation words, where the receiver hands them over. Satellites only broadcast, so nothing is exchanged.
+        val nav = ConcurrentHashMap<String, MutableMap<String, Any?>>()
         var fix: Location? = null
         var drift: Long? = null
         var first: Int? = null
@@ -505,10 +595,18 @@ object Radio {
         val status = object : GnssStatus.Callback() {
             override fun onFirstFix(ms: Int) { if (first == null) first = ms }
             override fun onSatelliteStatusChanged(s: GnssStatus) {
+                val now = System.currentTimeMillis()
                 val l = (0 until s.satelliteCount).map { i -> mapOf("sys" to (SYSTEMS[s.getConstellationType(i)] ?: "Other"), "id" to s.getSvid(i), "az" to s.getAzimuthDegrees(i), "el" to s.getElevationDegrees(i), "db" to s.getCn0DbHz(i), "used" to s.usedInFix(i), "l5" to (s.hasCarrierFrequencyHz(i) && s.getCarrierFrequencyHz(i) < 1.3e9)) }
                 if (l.isNotEmpty()) sats = l
                 val heard = l.filter { (it["db"] as Float) > 0 }
-                heard.forEach { all["${it["sys"]} ${it["id"]}"] = it }
+                heard.forEach {
+                    val k = "${it["sys"]} ${it["id"]}"; all[k] = it
+                    firstAt.putIfAbsent(k, now); lastAt[k] = now
+                    if (signal.size < 200 || signal.containsKey(k)) signal.getOrPut(k) { ArrayList() }.let { g ->
+                        g += listOf(job.secs.toInt(), (it["db"] as Float).roundToInt())
+                        if (g.size > 900) { val half = g.filterIndexed { i, _ -> i % 2 == 1 }; g.clear(); g += half }
+                    }
+                }
                 val p = fix
                 val signs = doubts(heard.filter { it["used"] == true }, p, drift, net())
                 // One odd moment happens in any street. 5 seconds of it don't.
@@ -519,22 +617,38 @@ object Radio {
         }
         // Counts how old the position already was when it got here, so a phone that slept doesn't look like a wrong clock.
         val spot = LocationListener { l -> fix = l; if (l.time > 0) drift = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000 - l.time }
+        // The raw navigation message, where the receiver exposes it. Its words are kept as what the satellite sent.
+        val words = object : GnssNavigationMessage.Callback() {
+            override fun onGnssNavigationMessageReceived(m: GnssNavigationMessage) {
+                if (nav.size >= 300) return
+                val k = "${navSystem(m.type)} ${m.svid}"
+                val data = runCatching { m.data?.let { Base64.encodeToString(it, 0, it.size.coerceAtMost(120), Base64.NO_WRAP) } }.getOrNull()
+                val e = nav.getOrPut(k) { java.util.concurrent.ConcurrentHashMap() }
+                e["nav_count"] = (e["nav_count"] as? Int ?: 0) + 1
+                e["nav_type"] = "0x%04x".format(m.type); e["nav_status"] = m.status; e["nav_data"] = data
+            }
+        }
         try {
             lm.registerGnssStatusCallback(status, Handler(Looper.getMainLooper()))
+            runCatching { lm.registerGnssNavigationMessageCallback(words, Handler(Looper.getMainLooper())) }
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, spot, Looper.getMainLooper())
             job.say(mapOf("now" to "Waiting for the first satellite"))
             while (job.rest(500)) if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) job.end("It ended because Location was turned off")
-        } finally { lm.removeUpdates(spot); lm.unregisterGnssStatusCallback(status) }
+        } finally { lm.removeUpdates(spot); lm.unregisterGnssStatusCallback(status); runCatching { lm.unregisterGnssNavigationMessageCallback(words) } }
         val heard = sats.filter { (it["db"] as Float) > 0 }; val p = fix
         // Faking that came and went during the run still counts.
         val signs = spoofed.ifEmpty { doubts(heard.filter { it["used"] == true }, p, drift, net()) }
         val now = System.currentTimeMillis()
-        store.transact { all.forEach { (k, s) -> Tools.saw(store, "sat", k, now, null, null, s - "used") } }
+        // Each satellite keeps its exact first and last time, its strength over time, used or not, and any raw words.
+        store.transact { all.forEach { (k, s) ->
+            val data = (s - "used") + mapOf("first" to firstAt[k], "last" to lastAt[k], "signal" to signal[k]?.let { Pace.thin(it, 200) }) + nav[k].orEmpty()
+            Tools.saw(store, "sat", k, now, null, null, data)
+        } }
         bad = if (signs.size >= 2 || signs.any { it.startsWith("An app") }) 1 else 0
         return Outcome(
             if (bad > 0) "stop" else if (signs.isNotEmpty()) "wait" else if (p == null) "none" else "ok",
             if (bad > 0) "Position may be faked" else if (p == null) "${all.size} heard, no position" else if (signs.isNotEmpty()) "1 odd sign" else "No sign of faking",
-            mapOf("sats" to sats, "signs" to signs, "lat" to p?.latitude, "lon" to p?.longitude, "accuracy" to p?.accuracy, "fix" to first, "all" to all.size),
+            mapOf("sats" to sats, "signs" to signs, "lat" to p?.latitude, "lon" to p?.longitude, "accuracy" to p?.accuracy, "fix" to first, "all" to all.size, "words" to nav.values.sumOf { it["nav_count"] as? Int ?: 0 }),
             if (bad > 0) listOf(Finding("sat:spoof", "stop", "Your position may be faked", signs.joinToString(". ") + ".", "Don’t rely on maps here. Check for apps that may set a mock location in Developer options.")) else emptyList(),
         )
     }

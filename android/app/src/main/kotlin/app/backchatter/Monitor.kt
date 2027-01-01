@@ -40,6 +40,7 @@ class Monitor(private val store: Store, private val ownerOf: (Int) -> String, st
         store.put(
             "flow", "id" to base + f.id, "at" to f.start, "ended" to f.end, "pkg" to owner(f.uid), "proto" to f.protocol,
             "ip" to f.remote.hostAddress, "port" to f.port, "host" to f.host, "up" to f.up, "down" to f.down, "failed" to f.failed, "blocked" to f.blocked, "state" to f.state,
+            "link" to WifiLink.current(),
         )
     }
 
