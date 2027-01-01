@@ -76,6 +76,13 @@ object Link {
     fun mayStream(stopSwitch: Boolean, confirmed: Boolean) = stopSwitch && confirmed
     fun streaming(c: Context) = mayStream(option(c, "stream"), prefs(c).getBoolean("streamOk", false))
 
+    /**
+     * Whether the question about whole packets still waits for an answer. Only a yes or a no counts. In 1.0.0 closing
+     * the question counted as a no, so a phone without a recorded answer is asked again. Pure, for tests.
+     */
+    fun mustAsk(takes: Boolean, confirmed: Boolean, answered: Boolean) = takes && !confirmed && !answered
+    fun asks(c: Context) = stage(c) == ON && prefs(c).run { getBoolean("started", false) && mustAsk(takes(c, "packets"), getBoolean("streamOk", false), getBoolean("streamAnswered", false)) }
+
     fun dbOf(store: Store) = object : Db {
         override fun all(sql: String, vararg args: Any?) = store.all(sql, *args)
         override fun run(sql: String, vararg args: Any?) = store.run(sql, *args)
@@ -101,7 +108,9 @@ object Link {
     fun capabilities(c: Context, store: Store): Boolean = runCatching {
         val o = JSONObject(ask(c, "server") { it })
         val l = o.optJSONArray("takes"); val takes = (0 until (l?.length() ?: 0)).mapNotNull { l!!.optString(it).takeIf(String::isNotEmpty) }.toSet()
+        val asked = asks(c)
         prefs(c).edit().putStringSet("takes", takes).putString("lan", o.optString("lan").ifEmpty { null }).apply()
+        if (asks(c) != asked) Live.tell("link")
     }.isSuccess
 
     /** The offline packet store's size limit in bytes, which the owner can change. */
@@ -127,7 +136,8 @@ object Link {
             "link.off" -> { off(c, store); null }
             "link.kind" -> { kind(c, store, call.argument<String>("kind")!!, call.argument<Boolean>("on") == true); state(c, store) }
             "link.option" -> { option(c, call.argument<String>("key")!!, call.argument<Boolean>("on") == true); state(c, store) }
-            "link.streamOk" -> { prefs(c).edit().putBoolean("streamOk", true).putBoolean("stream", true).commit(); if (prefs(c).getBoolean("started", false)) Sender.wake(c); state(c, store) }
+            "link.streamOk" -> { prefs(c).edit().putBoolean("streamOk", true).putBoolean("streamAnswered", true).putBoolean("stream", true).commit(); if (prefs(c).getBoolean("started", false)) Sender.wake(c); state(c, store) }
+            "link.asks" -> asks(c)
             "link.packetLimit" -> { prefs(c).edit().putLong("packetLimit", (call.arguments as Number).toLong().coerceIn(16L shl 20, 16L shl 30)).apply(); state(c, store) }
             "link.now" -> { need(c); Sender.now(c, store); state(c, store) }
             "link.refused" -> queue(store).refused()
@@ -148,7 +158,7 @@ object Link {
         return mapOf(
             "stage" to p.getInt("stage", NONE), "started" to p.getBoolean("started", false), "host" to p.getString("url", null)?.substringAfter("://"), "digits" to p.getString("digits", null), "lab" to p.getBoolean("own", false),
             "kinds" to Queue.GROUPS.associateWith { sends(c, it) }, "options" to listOf("wifi", "charging", "mask", "round", "live", "stream").associateWith { option(c, it) },
-            "streamOk" to p.getBoolean("streamOk", false), "packetSent" to p.getLong("psent", 0), "packetSentMobile" to p.getLong("psentMobile", 0),
+            "streamOk" to p.getBoolean("streamOk", false), "streamAsk" to asks(c), "packetSent" to p.getLong("psent", 0), "packetSentMobile" to p.getLong("psentMobile", 0),
             "waiting" to counts.filterKeys { !it.startsWith("refused:") }, "refused" to counts.filterKeys { it.startsWith("refused:") }.values.sum(), "dropped" to p.getInt("dropped", 0),
             "last" to p.getLong("last", 0), "trouble" to p.getString("trouble", null), "next" to p.getLong("next", 0), "days" to Sender.days(c), "mobile" to Sender.mobile(c), "recording" to (store.running() != null && CaptureService.on),
             "takes" to p.getStringSet("takes", emptySet())!!.toList(), "packetLimit" to packetLimit(c), "packetBytes" to packets(store).let { pk -> pk.runs().sumOf { pk.bytes(it) } },
@@ -215,7 +225,7 @@ object Link {
 
     private fun option(c: Context, key: String, on: Boolean) {
         require(key in setOf("wifi", "charging", "mask", "round", "live", "stream"))
-        prefs(c).edit().putBoolean(key, on).commit()
+        prefs(c).edit().putBoolean(key, on).apply { if (key == "stream") putBoolean("streamAnswered", true) }.commit()
         if (prefs(c).getBoolean("started", false)) { SendJob.plan(c); Sender.wake(c) }
     }
 

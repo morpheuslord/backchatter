@@ -21,6 +21,8 @@ class Phone extends ChangeNotifier {
   static Future<Rec?> row(String what, [Object? args]) async { final r = await ask<Map>(what, args); return r == null ? null : Rec.from(r); }
 
   bool locked = false, lock = false, secure = false, ready = false, on = false, vpn = false, usage = false, battery = false;
+  /// The server takes whole packets, and the owner hasn’t said yes or no yet.
+  bool streamAsk = false;
   /// Why the phone side couldn't answer, if it couldn't.
   String? broken;
   Capture? running;
@@ -56,6 +58,7 @@ class Phone extends ChangeNotifier {
       final m = e as Map;
       if (locked) return;
       if (m['changed'] == true) { refresh(); return; }
+      if (m['new'] == 'link') asks();
       if (m['new'] is String) { said.add(Rec.from(m)); about(m['new'] as String).value++; return; }
       if (m['up'] is! int) return;
       minute.value = [...minute.value.skip(minute.value.length >= 60 ? 1 : 0), (m['down'] as int, m['up'] as int)];
@@ -82,12 +85,17 @@ class Phone extends ChangeNotifier {
 
   Future<void> unlock() async { if (await ask<bool>('unlock') == true) { locked = false; notifyListeners(); await refresh(); } }
 
+  /// Whether the question about whole packets waits. Looked up on its own, since news about the server comes often.
+  Future<void> asks() async {
+    try { final v = await ask<bool>('link.asks') == true; if (v != streamAsk) { streamAsk = v; notifyListeners(); } } on PlatformException { /* Locked. The next look at the switches has it. */ }
+  }
+
   /// Only the switches and the running capture, which is quick. A "locked" answer from the phone is not an error:
   /// it just means the screen lock came on, so set locked and let LockPage show instead of throwing.
   Future<void> glance() async {
     try {
       final s = await row('status') ?? {};
-      lock = s['lock'] == true; secure = s['secure'] == true; on = s['on'] == true; vpn = s['vpn'] == true; usage = s['usage'] == true; battery = s['battery'] == true;
+      lock = s['lock'] == true; secure = s['secure'] == true; on = s['on'] == true; vpn = s['vpn'] == true; usage = s['usage'] == true; battery = s['battery'] == true; streamAsk = s['streamAsk'] == true;
       running = s['running'] == null ? null : Capture(Rec.from(s['running'] as Map));
       reading = s['reading'] == null ? null : Reading(Rec.from(s['reading'] as Map));
       burp = s['burp'] == null ? null : Burp(Rec.from(s['burp'] as Map));

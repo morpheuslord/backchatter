@@ -177,7 +177,7 @@ class MainActivity : FlutterActivity() {
         val day = now - 86_400_000
         return when (call.method) {
             "status" -> mapOf(
-                "lock" to wantsLock, "secure" to getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure, "on" to CaptureService.on, "vpn" to (VpnService.prepare(this) == null), "usage" to Use.allowed(this),
+                "streamAsk" to Link.asks(this), "lock" to wantsLock, "secure" to getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure, "on" to CaptureService.on, "vpn" to (VpnService.prepare(this) == null), "usage" to Use.allowed(this),
                 "battery" to getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
                 "running" to store.running(), "reading" to Decrypt.session?.let { mapOf("pkg" to it.pkg, "until" to it.until, "hold" to it.proxy.hold, "holdAnswers" to it.proxy.holdAnswers, "held" to it.proxy.held.size) },
                 "burp" to ToBurp.status(), "root" to mapOf("have" to Root.have(), "on" to (Root.session != null), "until" to Root.session?.until),

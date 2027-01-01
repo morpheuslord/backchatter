@@ -6,6 +6,7 @@ import 'figures.dart';
 import 'intercept.dart';
 import 'main.dart';
 import 'phone.dart';
+import 'server_link.dart';
 import 'settings.dart';
 import 'tools.dart';
 import 'traffic.dart';
@@ -60,7 +61,8 @@ class HomePage extends StatelessWidget {
         Tap(LucideIcons.settings, 'Settings', () => context.go(const SettingsPage())),
       ],
       children: [
-        Head('Network activity', top: 0, link: 'Open', onLink: () => context.go(const LivePage())),
+        if (p.streamAsk) Note('Your server is ready for whole packets. None are sent until you answer.', state: 'wait', action: 'Answer now', onAction: () => askStream(context)),
+        Head('Network activity', top: p.streamAsk ? 14 : 0, link: 'Open', onLink: () => context.go(const LivePage())),
         if (p.on)
           ValueListenableBuilder(valueListenable: p.minute, builder: (context, m, _) => InkWell(
             onTap: () => context.go(const LivePage()),
