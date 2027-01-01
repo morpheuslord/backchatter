@@ -20,7 +20,7 @@ Backchatter sees every connection on your phone, which makes it worth attacking.
 ## On the server
 
 - Passkeys only. The first setup needs a code from the server's log. Setup and recovery codes can be [limited to your own network](server/install.md#your-domain-at-home).
-- It opens port 3333 for your own network, without encryption. Whoever listens there can read the pages you open, but can't get at decrypted contents or add a passkey or phone. [Who can read what](server/install.md#who-can-read-what) compares the ways in.
+- On your own network, browsers use port 3443 with encryption and a certificate the server made itself. Port 3333 is for the tunnel and the phone, whose data is encrypted before it is sent. [Who can read what](server/install.md#who-can-read-what) compares the ways in.
 - Radio recordings come from strangers, so a separate short-lived process reads them, without access to secrets.
 - Server code can reach only a [short list of addresses](server/install.md#what-it-contacts).
 

@@ -15,7 +15,8 @@ The phone forgets connections after 7 days. The server keeps the long history, d
 | Section | What you find there |
 |---|---|
 | Live, Traffic, Apps, Timeline | What the phone sent, as it arrives or years back |
-| Towers, Wi-Fi, Satellites | Sightings on a map, and where each satellite was at that moment |
+| Traffic, **Packets** of a connection | [Whole packets](../methods/server.md#whole-packets), field by field, and a download for Wireshark |
+| Towers, Wi-Fi, Bluetooth, Satellites | Sightings on a map, and where each satellite was at that moment |
 | Radio | Recordings translated into readable messages. You can edit a copy and write your own decoders |
 | NFC | Tags you read, and tags you design for the phone to write |
 | Findings, Collections | Evidence you keep, with notes. Export as PDF, ZIP or SARIF |
@@ -37,9 +38,9 @@ The server can't transmit radio signals, and it can't send commands to the phone
 
 Then choose what the phone sends. Contents of decrypted requests and packet files are off at first. If you turn contents on, those from banking, payment, password and health apps are sent too. You can limit sending to Wi-Fi or to charging.
 
-!!! warning "Packet files go as they are"
+!!! warning "Whole packets go along, without a switch"
 
-    Nothing is removed from them, so a password in a connection without encryption stays readable on the server.
+    While **Watch connections** is on, the phone sends every packet of its traffic to a server from `1.0.0-dev2` on. Nothing is removed, so a password in a connection without encryption is readable on the server. There is no separate switch for this yet. **Only on Wi-Fi** is on at first and keeps it off mobile data, where it would about double your usage.
 
 ## How data gets there
 
@@ -47,7 +48,7 @@ Then choose what the phone sends. Contents of decrypted requests and packet file
 2. The server checks the signature, cleans the records a second time, and stores them.
 3. It answers for every record: stored, already there, or refused with a reason.
 
-The phone sends to your domain, so Cloudflare Tunnel carries all of this. Cloudflare ends the outer encryption at its edge, so the inner one keeps the records private on their way in. The pages you open in the browser don't have that second layer. See [Who can read what](install.md#who-can-read-what).
+At home the phone sends straight to the server's address. Elsewhere it uses your domain, and Cloudflare Tunnel carries the data. Cloudflare ends the outer encryption at its edge, so the inner one keeps the records private on their way in. The pages you open in the browser don't have that second layer. See [Who can read what](install.md#who-can-read-what).
 
 Live forwarding sends a copy. Your phone's own traffic doesn't pass through the server.
 

@@ -8,7 +8,54 @@ The phone hides secrets first. The server searches again, by field name and by s
 
 Limits
 :   A secret under an unusual name can pass.
-:   Packet files aren't cleaned.
+:   Packet files, whole packets and Bluetooth aren't cleaned.
+
+Tested
+:   <span class="is-wait">Containers</span>
+
+## Whole packets
+
+The phone sends every packet of its traffic as it happens, encrypted or not. The server shows each one field by field, and saves a connection or a time span as a file for Wireshark.
+
+Needs
+:   **Watch connections** on, and a server from `1.0.0-dev2` on.
+
+Limits
+:   Kept for 7 days and up to 20 GB, unless you change that.
+:   Without a connection to the server, the phone keeps 256 MB and then deletes the oldest. You can change that too.
+:   Gaps are counted and shown.
+:   Encrypted contents stay encrypted, unless you [import the keys](#key-log-import).
+
+Tested
+:   <span class="is-wait">Containers</span>, with a simulated phone
+
+## Key log import
+
+Opens stored packets with the session secrets of their connections, whatever the app. Under **Traffic**, **Import key log** takes a file in the `SSLKEYLOGFILE` format from any tool. You see which connections it opened, and why others stayed closed. The Wireshark download can include the keys.
+
+Needs
+:   The keys, from [one end of the connection](interception.md#tls-key-log). Backchatter doesn't extract them from other apps.
+:   The first packets of the connection.
+
+Limits
+:   TLS 1.2 and 1.3. QUIC, which HTTP/3 uses, isn't decrypted here. Wireshark can try the download.
+:   Up to 5 MB for each import.
+:   Keys that match nothing yet wait for 7 days.
+
+Tested
+:   <span class="is-wait">Containers</span>
+
+!!! tip "On the phone too"
+
+    **Interception** has **Import TLS keys**. It opens only packets that still wait on the phone. Once they are sent, use the server.
+
+## Places from signal strength
+
+Works out where a tower, Wi-Fi network or Bluetooth device probably stands, from the readings of all your phones together.
+
+Limits
+:   A rough guess, drawn with a circle. From one spot only the distance is known, not the direction.
+:   Walls and moving devices distort it.
 
 Tested
 :   <span class="is-wait">Containers</span>

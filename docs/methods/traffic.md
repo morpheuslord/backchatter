@@ -81,7 +81,7 @@ Needs
 
 Limits
 :   64 MB. Recording packets stops there, so the file has no hidden holes.
-:   Encrypted contents stay encrypted. A [key log](interception.md#tls-key-log) is planned.
+:   Encrypted contents stay encrypted. A server can open [whole packets](server.md#key-log-import) if you have the keys.
 
 Tested
 :   <span class="is-wait">Code tests</span>

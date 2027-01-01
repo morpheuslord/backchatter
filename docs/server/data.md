@@ -18,7 +18,11 @@ The phone cleans first. The server checks again.
 
 A secret under an unusual name can be missed. Look through the records before you share them.
 
-Bluetooth sightings never leave the phone.
+Two kinds of data are stored without this cleaning, for a short time:
+
+- **Bluetooth** records, because their bytes would be mistaken for secrets. They are deleted after 1 day.
+- **Whole packets**, exactly as they crossed the phone. A password in a connection without encryption is in there.
+
 
 ## How long it keeps things
 
@@ -27,14 +31,18 @@ Bluetooth sightings never leave the phone.
 | Connections, app records, towers, satellites, Wi-Fi, NFC, alerts | Always |
 | Decrypted requests, capture sequences, timeline | 1 year |
 | Radio recordings | 2 years |
+| Whole packets, and the keys that open them | 7 days, 20 GB at most. The oldest go first |
+| Bluetooth | 1 day. Can't be changed |
 
-You can change each period. Cleaning runs every night at 02:30. Records you put in a collection as evidence are never cleaned away.
+You can change the other periods. Cleaning runs every night at 02:30. Records you put in a collection as evidence are never cleaned away.
+
+Bluetooth is mostly other people's phones, watches and earbuds. That is why those records are in no backup, search, export, collection or AI analysis either.
 
 ## Backups
 
 Run `scripts/backup-key.sh`. It makes a key pair, shows you the private half once, and puts the public half in `.env`. Then run `docker compose up -d`.
 
-Every night at 03:00 the server writes the database and its own keys to one file, encrypted to your age key. Radio recordings and other files go into `backups/files`, each encrypted once. Backups older than 30 days are deleted.
+Every night at 03:00 the server writes the database and its own keys to one file, encrypted to your age key. Radio recordings and other files go into `backups/files`, each encrypted once. Backups older than 30 days are deleted. Whole packets and Bluetooth aren't in them.
 
 Keep the private half off the server. Without it, nobody can open a backup, including you.
 

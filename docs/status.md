@@ -27,7 +27,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 | NFC and RFID | <span class="is-no">Not tried with real tags or readers</span> |
 | USB-C | <span class="is-no">Not tried with real devices</span> |
 | Writing or sending outside 13.56 MHz | <span class="is-no">Not built</span> |
-| TLS key log for Wireshark | <span class="is-no">Planned</span> |
+| Getting TLS keys out of an app | <span class="is-no">Planned</span> |
 | Link to the add-on board | <span class="is-wait">Works with a simulated board.</span> Never tried on a real one |
 
 ## Server
@@ -36,7 +36,8 @@ The app runs in emulators with Android 12 and 15, and test versions have been op
 |---|---|
 | Receiving, cleaning, search, sign-in, web interface | <span class="is-ok">Tested in running containers</span> with made-up data |
 | Backup and restore | <span class="is-ok">Tested in running containers</span> |
-| Sign-in at the plain address, with the phone | <span class="is-ok">Tested in running containers</span> with a simulated phone |
+| Whole packets, key log import, Bluetooth, places | <span class="is-ok">Tested in running containers</span> with a simulated phone |
+| Sign-in at home, with the phone | <span class="is-ok">Tested in running containers</span> with a simulated phone |
 | Access check for the tunnel | <span class="is-ok">Tested.</span> A real Cloudflare Tunnel hasn't been tried |
 | AI analysis | <span class="is-wait">Written.</span> Not tried with a real Ollama or a cloud key |
 | Street maps and satellite orbits | <span class="is-wait">Written.</span> Their downloads haven't been tried |
