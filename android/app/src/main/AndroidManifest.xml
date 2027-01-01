@@ -30,6 +30,8 @@
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-permission android:name="android.permission.NFC" />
+    <!-- A tap in the hand for each tag that was recorded. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -86,6 +88,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+        </activity>
+        <!-- Tags held to the phone while the app is closed. Off until the owner switches it on, because it takes them from other apps. -->
+        <activity android:name=".TagActivity" android:exported="true" android:enabled="false" android:excludeFromRecents="true" android:label="Read with Backchatter" android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter><action android:name="android.nfc.action.NDEF_DISCOVERED" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="*/*" /></intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="http" /><data android:scheme="https" /><data android:scheme="tel" /><data android:scheme="mailto" /><data android:scheme="sms" /><data android:scheme="geo" /><data android:scheme="upi" />
+            </intent-filter>
+            <intent-filter><action android:name="android.nfc.action.TECH_DISCOVERED" /></intent-filter>
+            <meta-data android:name="android.nfc.action.TECH_DISCOVERED" android:resource="@xml/tag_kinds" />
         </activity>
         <activity android:name=".ScanActivity" android:exported="false" android:excludeFromRecents="true" android:screenOrientation="portrait" android:theme="@android:style/Theme.Black.NoTitleBar" />
         <service android:name=".SendJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
