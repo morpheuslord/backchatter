@@ -178,6 +178,21 @@ def all_packets(owner: Owner, began: float, phases: tuple, s: int) -> None:
         check(f"Every packet of the connections made {SAYS[p]} is on the server", hits[p] > 0 and got.get(p) == (hits[p], hits[p]), f"made {hits[p]}, with their request and their whole answer: {got.get(p)}")
 
 
+def why_no_packets() -> None:
+    """What the app says about its waiting packets, what it asked the server for, and how often the server said what."""
+    server_page()
+    sh("input swipe 540 1700 540 900 300")
+    time.sleep(1)
+    print("      the app's page: " + " | ".join(words().splitlines())[:900], flush=True)
+    asked = Counter()
+    for x in compose("logs", "--no-color", "ingest").splitlines():
+        if m := re.search(r'"((?:GET|POST|PUT|WebSocket) /\S+?)(?: HTTP/1.1)?" (\S+)', x):
+            asked[re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}", "RUN", m[1]) + " " + m[2]] += 1
+    print("      asked of the server: " + ", ".join(f"{n} x {x}" for x, n in asked.most_common()), flush=True)
+    print("      the app's own log: " + "\n      ".join(x[:400] for x in adb("logcat", "-d", "-v", "time", "-s", "Backchatter:V").splitlines()[:25]), flush=True)
+    sh(f"am start -n {t.APP}/.MainActivity")
+
+
 def routes(since: str) -> dict[str, int]:
     rows = sql(f"SELECT route||' '||count(*) FROM batches WHERE stored>0 AND received>'{since}' GROUP BY route")
     return {a: int(b) for a, b in (x.split() for x in rows.splitlines())}
@@ -272,15 +287,26 @@ def record_live(owner: Owner) -> None:
     since = sql("SELECT now()")
     visit("live", 20)
     arrive(owner, "live", 30)
-    check("  over the live copy", int(sql(f"SELECT count(*) FROM batches WHERE live AND stored>0 AND received>'{since}'") or 0) > 0, str(routes(since)))
-    sh("cmd statusbar expand-notifications")
+    time.sleep(10)
+    live = sql(f"SELECT route||', '||count(*)||' messages, '||sum(stored)||' new, '||sum(duplicates)||' already there' FROM batches WHERE live AND received>'{since}' GROUP BY route")
+    print("      the live copy: " + live.replace("\n", "; "), flush=True)
+    check("  over the live copy", " new" in live, live)
+    check("  and over the home address, which comes first", live.startswith("lan,"), live)
+    check("  and the app takes the server's answers, so it sends nothing again", live.endswith(", 0 already there"), live)
+    notes = lambda: " | ".join(x.strip() for x in sh(f"dumpsys notification --noredact | grep -A60 'pkg={t.APP}' | grep -E 'android.title=|android.text=|\\] \"'").splitlines())[:500]  # noqa: E731
+    note = notes()
+    print("      the app's notification: " + note, flush=True)
+    check("The notification says that it records", "Recording" in note, note)
+    t.home([])
+    t.tap("Home", 2)
+    t.find("Open recording")
     time.sleep(2)
     if not exactly("Stop"):
-        print("      notifications: " + words()[:600].replace("\n", " | "), flush=True)
-    time.sleep(2)
-    sh("cmd statusbar collapse")
+        sh("input tap 975 2263")  # the clock on this page can keep its texts from being read. Stop is the last button at the bottom
     ended = lambda: [s for s in owner.get("/api/sessions") if s["body"].get("end")]  # noqa: E731
-    check("The finished recording is on the server with its connections", wait(ended, 150) and ended()[0]["flows"] >= hits["live"], json.dumps(owner.get("/api/sessions"))[:500])
+    good = check("The finished recording is on the server with its connections", wait(ended, 150) and ended()[0]["flows"] >= hits["live"], json.dumps(owner.get("/api/sessions"))[:500])
+    if not good:
+        print("      the screen: " + words()[:600].replace("\n", " | ") + "\n      the notification: " + notes(), flush=True)
 
 
 def sign_in(owner: Owner, ca: Path) -> None:
@@ -342,6 +368,8 @@ def run(ca: Path) -> None:
     arrive(owner, "home", 150)
     check("  and came over the home address", set(routes(since)) == {"lan"}, str(routes(since)))
     all_packets(owner, began, ("home",), 60)
+    if not sql("SELECT 1 FROM packet_runs LIMIT 1"):
+        why_no_packets()
 
     # The home address is gone, the domain is not.
     compose("stop", "caddy")
