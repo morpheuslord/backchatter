@@ -221,6 +221,7 @@ class MainActivity : FlutterActivity() {
                 store.all("SELECT flow.*, (SELECT label FROM app WHERE app.pkg = flow.pkg) AS label FROM flow ${if (w.isEmpty()) "" else "WHERE " + w.joinToString(" AND ")} ORDER BY id DESC LIMIT ?", *a.toTypedArray())
             }
             "talks" -> store.all("SELECT pkg, COALESCE(host, ip) AS host, COUNT(*) AS n, SUM(up + down) AS bytes, MAX(at) AS at FROM flow WHERE at > ? GROUP BY pkg, COALESCE(host, ip) ORDER BY bytes DESC LIMIT 400", now - (call.arguments as Number).toLong())
+            "flowPackets" -> flowPackets(call.argument<Number>("flow")!!.toLong(), call.argument<Number>("before")?.toLong() ?: Long.MAX_VALUE, call.argument<Int>("limit") ?: 200)
             "captureBars" -> store.one("SELECT * FROM capture WHERE id = ?", call.arguments)?.let { c ->
                 val from = c["start"] as Long
                 val long = (((c["ended"] as Long).takeIf { it > 0 } ?: now) - from).coerceAtLeast(1)
@@ -324,6 +325,32 @@ class MainActivity : FlutterActivity() {
             "checkup" -> { apps.refresh(); Checkup(this, store).run() }
             else -> NOTHING
         }
+    }
+
+    /**
+     * One connection's captured packets for the raw view, newest first: the recent in-memory window together with
+     * whatever still waits in the offline store, with older ones the server already has long gone. [from] says how far
+     * back the phone can still show, so the view stays honest about it.
+     */
+    private fun flowPackets(flowId: Long, before: Long, limit: Int): Map<String, Any?> {
+        val flow = flowId.toString()
+        val cap = limit.coerceIn(1, 1000)
+        val seen = HashMap<Long, Map<String, Any?>>()
+        for (r in store.all("SELECT us, len, kept, bytes FROM packet WHERE flow = ? AND us < ? ORDER BY us DESC LIMIT ?", flow, before, cap)) {
+            val b = r["bytes"] as? ByteArray ?: ByteArray(0)
+            val us = (r["us"] as Number).toLong()
+            seen[us] = mapOf("us" to us, "len" to (r["len"] as Number).toInt(), "kept" to (r["kept"] as Number).toInt(), "sent" to Recent.sent(b), "bytes" to b)
+        }
+        for (s in Recent.of(flow, before)) seen[s.us] = mapOf("us" to s.us, "len" to s.len, "kept" to s.bytes.size, "sent" to s.sent, "bytes" to s.bytes)
+        val oldestDb = store.one("SELECT MIN(us) AS u FROM packet WHERE flow = ?", flow)?.get("u") as? Long
+        return mapOf(
+            "packets" to seen.values.sortedByDescending { it["us"] as Long }.take(cap),
+            "from" to listOfNotNull(oldestDb, Recent.oldest(flow)).minOrNull(),
+            "waiting" to ((store.one("SELECT COUNT(*) AS n FROM packet WHERE flow = ?", flow)?.get("n") as? Number)?.toLong() ?: 0L),
+            "window" to Recent.windowUs / 1000,
+            "takes" to Link.takes(this, "packets"),
+            "on" to CaptureService.on,
+        )
     }
 
     private fun flows(c: Map<String, Any?>, select: String, tail: String = ""): List<Map<String, Any?>> {

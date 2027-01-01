@@ -76,7 +76,11 @@ object Link {
     }
 
     fun queue(store: Store) = Queue(dbOf(store))
-    fun packets(store: Store) = Packets(dbOf(store))
+
+    // One instance process-wide: the capturer's dropped() count and the sender's batching share its in-memory state,
+    // so an overload gap is carried to the server and not lost between two separate objects.
+    @Volatile private var onePackets: Packets? = null
+    fun packets(store: Store): Packets = onePackets ?: synchronized(this) { onePackets ?: Packets(dbOf(store)).also { onePackets = it } }
 
     /**
      * What the server says it takes, fetched from GET /ingest/v1/server. The packets channel (and, for other code,

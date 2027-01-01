@@ -70,8 +70,12 @@ class Forwarder(
 ) {
     private data class Key(val protocol: Int, val local: InetSocketAddress, val remote: InetSocketAddress)
 
+    /** What a packet capturer needs to tie a whole packet to its flow, read from whatever thread it runs on. */
+    class Tapped(val id: Long, val uid: Int, val host: String?)
+
     private val selector = Selector.open()
     private val inbox = ArrayBlockingQueue<Packet>(4096)
+    private val registry = java.util.concurrent.ConcurrentHashMap<Key, Flow>()
     private val tcp = HashMap<Key, Tcp>()
     private val udp = LinkedHashMap<Key, Udp>(64, .75f, true)
     private val names = object : LinkedHashMap<InetAddress, String>(256, .75f, true) {
@@ -80,6 +84,10 @@ class Forwarder(
     private val buffer = ByteBuffer.allocate(65536)
     private var nextId = 0L
     @Volatile private var running = true
+
+    /** The flow a captured packet belongs to, by its protocol and the phone and server ends, or null if none is open. */
+    fun tapped(protocol: Int, local: InetSocketAddress, remote: InetSocketAddress): Tapped? =
+        registry[Key(protocol, local, remote)]?.let { Tapped(it.id, it.uid, it.host) }
 
     /** Hands over one packet. The array must not be reused by the caller. Returns false if it was dropped. */
     fun offer(data: ByteArray, length: Int): Boolean {
@@ -152,7 +160,7 @@ class Forwarder(
         abstract fun tick(now: Long)
         abstract fun release()
 
-        init { flow.host = names[key.remote.address] }
+        init { flow.host = names[key.remote.address]; registry[key] = flow }
         fun open() = sink.opened(flow)
 
         protected fun route(): Policy.Go = policy.open(flow).also { if (it is Policy.Go.Block) { flow.blocked = true; flow.end = flow.start } }
@@ -160,6 +168,7 @@ class Forwarder(
         fun close(failed: Boolean = false) {
             if (gone) return
             gone = true
+            registry.remove(key, flow)
             release()
             flow.failed = failed
             flow.end = clock()

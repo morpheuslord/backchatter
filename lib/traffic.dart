@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'apps.dart';
 import 'figures.dart';
@@ -137,7 +138,113 @@ class FlowPage extends StatelessWidget {
     if (f.state == 'through') const Note('This connection passed through unread while decrypting this app. Its contents are encrypted.', icon: LucideIcons.lock),
     if (!f.plain && !f.failed && !f.blocked && f.state == null) const Note('The contents are encrypted. Only the app and the server can read them.', icon: LucideIcons.lock),
     if (f.host == null) const Note('This connection gave no server name, so only the address is known.'),
+    ConnPackets(f),
   ]);
+}
+
+/// The raw packets of one connection, hex and text, live while traffic runs. They stream to your server as they’re
+/// caught and stay on the phone only until sent, so the view is honest about how far back it can still show.
+class ConnPackets extends StatefulWidget {
+  const ConnPackets(this.f, {super.key});
+  final Conn f;
+  @override
+  State<ConnPackets> createState() => _ConnPacketsState();
+}
+
+class _ConnPacketsState extends State<ConnPackets> {
+  List<Rec> packets = const [];
+  int? from;
+  int waiting = 0, window = 0;
+  bool takes = true, on = false, loaded = false;
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+    timer = Timer.periodic(const Duration(milliseconds: 1500), (_) { if (Phone.it.on && TickerMode.valuesOf(context).enabled) load(); });
+  }
+
+  @override
+  void dispose() { timer?.cancel(); super.dispose(); }
+
+  Future<void> load() async {
+    final r = await Phone.row('flowPackets', {'flow': widget.f.id, 'limit': 200});
+    if (!mounted || r == null) return;
+    setState(() {
+      packets = [for (final p in r['packets'] as List? ?? const []) Rec.from(p as Map)];
+      from = r['from'] as int?;
+      waiting = r['waiting'] as int? ?? 0;
+      window = r['window'] as int? ?? 0;
+      takes = r['takes'] == true;
+      on = r['on'] == true;
+      loaded = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!loaded) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Head('Packets', note: packets.isEmpty ? null : from == null ? null : 'Back to ${hms(from! ~/ 1000)}'),
+      if (!takes)
+        const Note('Your server doesn’t take whole packets yet, so none are captured. Packets are captured once your server accepts them.', icon: LucideIcons.package)
+      else if (packets.isEmpty)
+        Empty(LucideIcons.package, 'No packets to show', on
+            ? 'Whole packets stream to your server as they’re caught and stay here only until sent. They appear here while this connection is active.'
+            : 'Turn on watching to capture packets. They stay on the phone only until your server has them.')
+      else ...[
+        Note('Each packet goes to your server as it’s caught and is kept here only about ${window > 0 ? _span(window) : 'a short while'}, or until sent.${waiting > 0 ? ' ${many(waiting, 'packet waits', 'packets wait')} to send.' : ''}'),
+        for (final p in packets) _PacketTile(p, key: ValueKey(p['us'])),
+        const SizedBox(height: 8),
+      ],
+    ]);
+  }
+}
+
+String _span(int ms) => ms >= 60000 ? many(ms ~/ 60000, 'minute') : '${(ms / 1000).round()} seconds';
+
+class _PacketTile extends StatefulWidget {
+  const _PacketTile(this.p, {super.key});
+  final Rec p;
+  @override
+  State<_PacketTile> createState() => _PacketTileState();
+}
+
+class _PacketTileState extends State<_PacketTile> {
+  bool open = false;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, p = widget.p;
+    final us = p['us'] as int, len = p['len'] as int, kept = p['kept'] as int? ?? len, sent = p['sent'] == true;
+    final bytes = p['bytes'] as Uint8List? ?? Uint8List(0);
+    final ms = us ~/ 1000;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      InkWell(
+        onTap: () => setState(() => open = !open),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line, width: .8))),
+          child: Row(children: [
+            Icon(sent ? LucideIcons.arrowUp : LucideIcons.arrowDown, size: 16, color: t.dim),
+            const SizedBox(width: 8),
+            Text(sent ? 'Out' : 'In', style: sans(13.5, w: 600, c: t.ink)),
+            const SizedBox(width: 10),
+            Expanded(child: Text('${hms(ms)}.${(ms % 1000).toString().padLeft(3, '0')}', style: mono(13, c: t.dim))),
+            Text(size(len), style: mono(13, c: t.ink)),
+          ]),
+        ),
+      ),
+      if (open) Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (kept < len) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('${size(kept)} of ${size(len)} kept', style: sans(12.5, c: t.wait))),
+          SelectableText(hex(bytes, most: 2048), style: mono(12.5, c: t.ink)),
+        ]),
+      ),
+    ]);
+  }
 }
 
 /// How many entries wait above the place being read.
