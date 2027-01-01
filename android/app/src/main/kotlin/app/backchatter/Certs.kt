@@ -182,7 +182,112 @@ object Certs {
         "certs.server" -> server(c, store, call.argument("pkg")!!, call.argument("host")!!)
         "certs.fetch" -> fetch(c, store, call.argument("pkg")!!, call.argument("host"))
         "certs.save" -> save(c, call.argument("name")!!, call.argument("pem")!!)
+        "certs.hunt" -> hunt(c, store, call.arguments as String)
+        "certs.huntSave" -> huntSave(c, call.argument("id")!!, call.argument("name")!!)
+        "certs.export" -> export(c, call.arguments as String)
         else -> throw Cant("Unknown question")
+    }
+
+    // ---- deep byte search ----
+
+    private val dug = ConcurrentHashMap<String, ByteArray>()
+
+    /**
+     * Searches the app's files by content, logs each file opened and its verdict, and returns the certificates, keys,
+     * stores and pinned keys found. A server certificate or a pin is public and decrypts nothing on its own; a client
+     * certificate with its private key is the valuable find.
+     */
+    private fun hunt(c: Context, store: Store, pkg: String): Map<String, Any?> {
+        val i = info(c, pkg); val a = i.applicationInfo!!; val files = files(a)
+        val label = runCatching { c.packageManager.getApplicationLabel(a).toString() }.getOrDefault(pkg)
+        val run = Steps.begin(); Steps.trim(store, "search", pkg)
+        Steps.log(store, "search", pkg, run, "ok", "Started", "Searching $label’s files by content, not by name.")
+        if (dug.size > 30) dug.clear()
+        val finds = ArrayList<Find>()
+        val h = Hunt(out = { finds += it }); h.abi = android.os.Build.SUPPORTED_ABIS.firstOrNull()
+        var opened = 0; var skipped = 0
+        for (f in files) runCatching {
+            java.util.zip.ZipInputStream(java.io.BufferedInputStream(f.inputStream(), 1 shl 16)).use { z ->
+                while (true) {
+                    val e = z.nextEntry ?: break
+                    if (e.isDirectory) continue
+                    val name = e.name.take(300)
+                    val end = name.substringAfterLast('.', "").lowercase()
+                    if (name.startsWith("META-INF/") && (end == "sf" || end == "mf")) { skipped++; Steps.log(store, "search", pkg, run, "read", "Skipped", "$name — signature file, not searched."); continue }
+                    if (name.startsWith("lib/") && h.abi != null && !name.startsWith("lib/${h.abi}/")) { skipped++; Steps.log(store, "search", pkg, run, "read", "Skipped", "$name — another ABI, one is enough."); continue }
+                    val before = finds.size
+                    runCatching { h.blob(name, readEntry(z)) }
+                    opened++
+                    verdictOf(finds.subList(before, finds.size))?.let { (job, word, detail) -> Steps.log(store, "search", pkg, run, job, word, "$name — $detail") }
+                }
+            }
+        }
+        // Confirm pins: a pinned key that matches a certificate we found is a real pin for that certificate.
+        val spki = h.seenCerts.values.associate { Hunt.sha(it.publicKey.encoded) to X509.name(it.subjectX500Principal.name) }
+        val certs = finds.filter { it.kind == "cert" }.distinctBy { it.id }.mapNotNull { f -> f.bytes?.let { b -> runCatching { X509.show(X509.of(b)) + mapOf("where" to f.where, "how" to f.how, "id" to keep(f)) }.getOrNull() } }
+        val keys = finds.filter { it.kind == "key" }.distinctBy { it.id + it.where }.map { f -> mapOf("title" to f.title, "where" to f.where, "how" to f.how, "id" to keep(f)) }
+        val stores = finds.filter { it.kind == "store" }.distinctBy { it.id + it.where }.map { f -> mapOf("title" to f.title, "where" to f.where, "id" to keep(f)) }
+        val pins = (finds.filter { it.kind == "pin" } + finds.filter { it.kind == "pin?" })
+            .distinctBy { it.id.ifEmpty { it.title } }.take(400)
+            .map { f -> mapOf("value" to f.title.take(80), "where" to f.where, "confirmed" to (f.id in spki), "name" to spki[f.id]) }
+        val damaged = finds.count { it.kind == "key?" }
+        if (keys.isNotEmpty()) Steps.log(store, "search", pkg, run, "ok", "Key found", "${keys.size} private key${if (keys.size == 1) "" else "s"} found. A private key is the valuable find.")
+        Steps.log(store, "search", pkg, run, "ok", "Done", "$opened file${if (opened == 1) "" else "s"} searched, $skipped skipped. Found ${certs.size} certificate${if (certs.size == 1) "" else "s"}, ${keys.size} key${if (keys.size == 1) "" else "s"}, ${stores.size} store${if (stores.size == 1) "" else "s"}, ${pins.size} pinned key${if (pins.size == 1) "" else "s"}.")
+        return mapOf("certs" to certs, "keys" to keys, "stores" to stores, "pins" to pins, "opened" to opened, "skipped" to skipped, "damaged" to damaged)
+    }
+
+    private fun readEntry(z: InputStream, max: Int = 48 shl 20): ByteArray {
+        val o = java.io.ByteArrayOutputStream(); val b = ByteArray(1 shl 16)
+        while (o.size() < max) { val n = z.read(b); if (n < 0) break; o.write(b, 0, n) }
+        return o.toByteArray()
+    }
+
+    /** A short verdict for one file, from what was found in it. Null when nothing was. */
+    private fun verdictOf(fs: List<Find>): Triple<String, String, String>? {
+        if (fs.isEmpty()) return null
+        fs.firstOrNull { it.kind == "key" }?.let { return Triple("ok", "Key", "holds a private key (${it.title}).") }
+        fs.firstOrNull { it.kind == "store" }?.let { return Triple("wait", "Key store", "holds a ${it.title} key store.") }
+        val certs = fs.count { it.kind == "cert" }
+        if (certs > 0) return Triple("read", "Certificate", "holds $certs certificate${if (certs == 1) "" else "s"}.")
+        val pins = fs.count { it.kind == "pin" || it.kind == "pin?" }
+        if (pins > 0) return Triple("read", "Pinned key", "names $pins pinned key${if (pins == 1) "" else "s"}.")
+        fs.firstOrNull { it.kind == "key?" }?.let { return Triple("wait", "Locked", "holds a ${it.title}.") }
+        return null
+    }
+
+    private fun keep(f: Find): String { val id = (f.id.ifEmpty { Hunt.sha(f.bytes ?: ByteArray(0)) }) + ":" + f.where.hashCode(); f.bytes?.let { dug[id] = it }; return id }
+
+    /** Saves one found certificate, key or store, by itself. Certificates go out as text; keys and stores as the bytes found. */
+    private fun huntSave(c: Context, id: String, name: String): String {
+        val b = dug[id] ?: throw Cant("That find is no longer held. Search again.")
+        val cert = runCatching { X509.of(b) }.getOrNull()
+        return if (cert != null) save(c, name, X509.pem(cert)) else saveBytes(c, name, b)
+    }
+
+    private fun saveBytes(c: Context, name: String, b: ByteArray): String {
+        val file = name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_").trim('.', ' ').take(80).ifEmpty { "key" }
+        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, file); put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream"); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS) }
+        val uri = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw Cant("Android didn’t allow the file")
+        c.contentResolver.openOutputStream(uri)!!.use { it.write(b) }
+        return file
+    }
+
+    /** Gathers the app's APK and any split APKs into one file the owner can keep or share. */
+    private fun export(c: Context, pkg: String): String {
+        val i = info(c, pkg); val a = i.applicationInfo!!; val files = files(a)
+        val label = runCatching { c.packageManager.getApplicationLabel(a).toString() }.getOrDefault(pkg)
+        val one = files.size == 1
+        val file = (label.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").trim().take(50).ifEmpty { pkg }) + (if (one) ".apk" else ".apks")
+        val mime = if (one) "application/vnd.android.package-archive" else "application/zip"
+        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, file); put(MediaStore.Downloads.MIME_TYPE, mime); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS) }
+        val uri = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw Cant("Android didn’t allow the file")
+        try {
+            c.contentResolver.openOutputStream(uri)!!.use { o ->
+                if (one) files[0].inputStream().use { it.copyTo(o, 1 shl 18) }
+                else java.util.zip.ZipOutputStream(o).use { z -> files.forEachIndexed { k, f -> z.putNextEntry(java.util.zip.ZipEntry(if (k == 0) "base.apk" else "split${k}_${f.name}")); f.inputStream().use { it.copyTo(z, 1 shl 18) }; z.closeEntry() } }
+            }
+        } catch (_: java.io.IOException) { c.contentResolver.delete(uri, null, null); throw Cant("The file didn’t fit in Downloads") }
+        return file
     }
 
     private fun info(c: Context, pkg: String) = runCatching { @Suppress("DEPRECATION") c.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES) }.getOrNull() ?: throw Cant("That app isn’t installed")

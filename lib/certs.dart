@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'figures.dart';
 import 'phone.dart';
+import 'steps.dart';
 import 'testcopy.dart';
 import 'ui.dart';
 import 'words.dart';
@@ -87,6 +88,7 @@ class _CertsPageState extends State<CertsPage> {
           if (i == null) const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator())),
           if (i?['broken'] != null) Note('${i!['broken']}.', state: 'stop'),
           if (i != null && i['broken'] == null) ...[
+            Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: Align(alignment: Alignment.centerLeft, child: Btn('Deep search by content', () => context.go(HuntPage(widget.pkg)), icon: LucideIcons.search, kind: Kind.outline))),
             const Head('Signed by', top: 14),
             for (final x in _recs(i['signer'])) CertLine(x, icon: LucideIcons.penLine, sub: 'Only its owner can publish updates'),
             for (final x in _recs(i['older'])) CertLine(x, icon: LucideIcons.history, sub: 'An earlier key of the same maker'),
@@ -272,6 +274,78 @@ class _ServerCertPageState extends State<ServerCertPage> {
           ),
           const Head('Details'), Facts(_facts(x)), _names(context, x),
           Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 0), child: Text('Read ${when(r!['at'] as int)} on port ${r['port']}. Hold a value to copy it.', style: sans(12.5, c: t.faint))),
+        ],
+      ],
+    );
+  }
+}
+
+/// Searches an app's files by content, not by name, and shows every certificate, key, store and pinned key found.
+/// A server certificate or a pin is public and decrypts nothing on its own; a private key is the valuable find.
+class HuntPage extends StatefulWidget {
+  const HuntPage(this.pkg, {super.key});
+  final String pkg;
+  @override
+  State<HuntPage> createState() => _HuntPageState();
+}
+
+class _HuntPageState extends State<HuntPage> {
+  Rec? r;
+  String? broken;
+  bool busy = true;
+
+  @override
+  void initState() { super.initState(); run(); }
+  Future<void> run() async {
+    setState(() { busy = true; broken = null; });
+    try { final v = await Phone.row('certs.hunt', widget.pkg); if (mounted) setState(() { r = v; busy = false; }); }
+    on PlatformException catch (e) { if (mounted) setState(() { broken = e.message ?? 'Its files can’t be read'; busy = false; }); }
+  }
+
+  Future<void> saveFind(String id, String name) async {
+    final f = await tryIt<String>(context, 'certs.huntSave', {'id': id, 'name': name});
+    if (f != null && mounted) context.say('Saved to Downloads as $f');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, r = this.r;
+    final certs = _recs(r?['certs']), keys = _recs(r?['keys']), stores = _recs(r?['stores']), pins = _recs(r?['pins']);
+    return Page(
+      title: 'Deep search', refresh: run,
+      bottom: [Btn(busy ? 'Searching' : 'Search again', busy ? null : run, icon: LucideIcons.refreshCw, wide: true, busy: busy)],
+      children: [
+        if (broken != null) Note('$broken.', state: 'stop'),
+        if (busy && r == null) const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator())),
+        if (r != null) ...[
+          Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2), child: Text('${r['opened']} files searched, ${r['skipped']} skipped.', style: sans(13.5, c: t.dim))),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 8), child: Text('A server certificate or a pinned key is public and decrypts nothing by itself. A private key is the valuable find.', style: sans(12.5, c: t.faint))),
+          if (keys.isNotEmpty) ...[
+            const Head('Private keys', top: 12),
+            for (final k in keys) Line(lead: Icon(LucideIcons.key, size: 20, color: t.ok), title: k['title'] as String, sub: k['where'] as String, lines: 3, data: true, end: Tap(LucideIcons.download, 'Save this key', () => saveFind(k['id'] as String, '${widget.pkg} ${k['title']}.key'))),
+          ],
+          if (certs.isNotEmpty) ...[
+            const Head('Certificates'),
+            for (final x in certs) Line(lead: Icon(LucideIcons.fileBadge, size: 20, color: t.read), title: x['name'] as String, sub: '${x['self'] == true ? 'Signed by itself' : 'From ${x['by']}'}. ${(x['where'] as String).split('!/').last}', lines: 3, data: true,
+              onTap: () => context.go(CertPage(x)), end: Tap(LucideIcons.download, 'Save this certificate', () => saveFind(x['id'] as String, '${x['name']}.pem'))),
+          ],
+          if (stores.isNotEmpty) ...[
+            const Head('Key stores'),
+            _say(context, 'These hold keys, usually behind a password. Saved as the bytes found.'),
+            for (final s in stores) Line(lead: Icon(LucideIcons.fileKey, size: 20, color: t.wait), title: s['title'] as String, sub: s['where'] as String, lines: 3, data: true, end: Tap(LucideIcons.download, 'Save this store', () => saveFind(s['id'] as String, '${widget.pkg} ${s['title']}.store'))),
+          ],
+          if (pins.isNotEmpty) ...[
+            Head('Pinned keys', note: many(pins.length, 'found')),
+            _say(context, 'The app demands one of these keys from its servers. A pin is public.'),
+            for (final p in pins) Line(
+              lead: Icon(p['confirmed'] == true ? LucideIcons.pinOff : LucideIcons.pin, size: 19, color: p['confirmed'] == true ? t.ok : t.dim),
+              title: p['value'] as String, lines: 2, data: true,
+              sub: p['confirmed'] == true ? 'Matches a certificate found above${p['name'] != null ? ': ${p['name']}' : ''}' : (p['where'] as String).split('!/').last,
+              end: Icon(LucideIcons.copy, size: 17, color: t.faint), onTap: () => _copy(context, p['value'] as String),
+            ),
+          ],
+          if (certs.isEmpty && keys.isEmpty && stores.isEmpty && pins.isEmpty) const Empty(LucideIcons.fileSearch, 'Nothing found', 'No certificate, key, store or pinned key turned up in this app’s files.'),
+          StepLog('search', widget.pkg, title: 'What was checked'),
         ],
       ],
     );

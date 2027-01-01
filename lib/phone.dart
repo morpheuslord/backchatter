@@ -31,6 +31,8 @@ class Phone extends ChangeNotifier {
   Map<String, String> prefs = {};
   Reading? reading;
   Rec ca = const {};
+  /// The plain result of the current or last decryption attempt: title, detail, job.
+  Rec verdict = const {};
   int requests = 0;
   Map<String, Rec> rules = const {};
   /// Whether each app's contents can be read: yes, no or never.
@@ -83,6 +85,7 @@ class Phone extends ChangeNotifier {
     running = s['running'] == null ? null : Capture(Rec.from(s['running'] as Map));
     reading = s['reading'] == null ? null : Reading(Rec.from(s['reading'] as Map));
     ca = Rec.from(s['ca'] as Map? ?? const {});
+    verdict = Rec.from(s['verdict'] as Map? ?? const {});
     requests = s['requests'] as int? ?? 0;
     rules = {for (final r in await rows('rules')) r['pkg'] as String: r};
     notifyListeners();
