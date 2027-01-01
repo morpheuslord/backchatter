@@ -155,12 +155,15 @@ class Peer(
         return PacketLink(Live(s2, i2, false))
     }
 
-    /** What the server already keeps on disk for a run, or 0 when it has none or is too old to answer. */
+    /**
+     * What the server already keeps on disk for a run. A proved 200 gives the number (0 when the server has none). A
+     * refusal (503, 429, any non-200) or an unproved home answer (NotOurs) THROWS, so the caller ends the attempt and
+     * reconnects rather than mistaking a refusal for a backwards `have` and abandoning the run (see Packets.pump).
+     */
     fun packetsHave(run: String): Int {
         require(Regex("[0-9a-fA-F-]{1,64}").matches(run)) { "Odd run" }
         val id = UUID.randomUUID().toString(); val t = now()
-        return try { org.json.JSONObject(String(fetch("packets:$run", "GET", "/ingest/v1/packets/$run", id, t, null, 50_000))).optInt("have", 0) }
-        catch (_: Turned) { 0 } catch (_: NotOurs) { 0 }
+        return org.json.JSONObject(String(fetch("packets:$run", "GET", "/ingest/v1/packets/$run", id, t, null, 50_000))).optInt("have", 0)
     }
 
     /**

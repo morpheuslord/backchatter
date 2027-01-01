@@ -3,6 +3,7 @@ package app.backchatter
 import app.backchatter.engine.Forwarder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,7 +26,7 @@ class GrabberTest {
     private val start = 1_700_000_000_456L
 
     private fun grabber(ownUid: Int = 10000, flow: Forwarder.Tapped?) = Grabber(
-        "run-1", base, Packets(noDb), ownUid, null, salt,
+        "run-1", base, Packets(noDb), ownUid, null, { salt },
         { _, _, _ -> flow }, { uid -> "app.$uid" },
     )
 
@@ -82,7 +83,7 @@ class GrabberTest {
             }
             override fun transact(work: () -> Unit) = work()
         }
-        val g = Grabber("run-1", base, Packets(recordingDb), 10000, null, salt,
+        val g = Grabber("run-1", base, Packets(recordingDb), 10000, null, { salt },
             { _, _, _ -> Forwarder.Tapped(1, 10234, "h", start) }, { "" })
         g.on = true
         // Worker not started yet: offer past the 4096 queue so the extra packets are dropped on this (capture) thread.
@@ -95,6 +96,28 @@ class GrabberTest {
         while (foldedLost.get() < 25 && System.currentTimeMillis() < deadline) Thread.sleep(10)
         g.stop()
         assertEquals("the gap reached pseq.lost, never silently lost", 25, foldedLost.get())
+    }
+
+    /** Fix 4: the salt is read each time a packet is read, so a phone linked after the VPN came up still matches. */
+    @Test fun `the salt is read at capture time, not once at start`() {
+        var s = ""
+        val g = Grabber("run-1", base, Packets(noDb), 10000, null, { s },
+            { _, _, _ -> Forwarder.Tapped(123, 10234, "h", start) }, { "" })
+        val before = g.read(v4tcp(), 40, sent = true)!!.id
+        s = "paired"
+        val after = g.read(v4tcp(), 40, sent = true)!!.id
+        assertNotEquals("a link established after VPN start changes the id", before, after)
+        assertEquals("and it matches the flow id the connection is sent under", Envelope.uuid(start, "paired", "flow:${base + 123}"), after)
+    }
+
+    /** Fix 2: a restart (backwards have from a restored server) hands the capturer over to the fresh run. */
+    @Test fun `a restarted run moves the capturer to the fresh run`() {
+        val pk = Packets(noDb)
+        val g = Grabber("run-1", base, pk, 10000, null, { salt }, { _, _, _ -> null }, { "" })
+        assertEquals("run-1", g.run())
+        val fresh = pk.restart("run-1")
+        assertNotEquals("run-1", fresh)
+        assertEquals("new packets now land under the fresh run, not the dead one", fresh, g.run())
     }
 
     @Test fun `direction is read back from a stored packet's own bytes`() {

@@ -43,6 +43,12 @@ class Packets(private val db: Db) {
     // the server was restored from a backup (which holds no packets) and the run must start over, so its old messages
     // aren't marked received when they are really gone.
     private val acked = HashMap<String, Int>()
+    // Old run id -> the fresh one it was restarted as. Written by restart() on the sender thread, read by the capturer
+    // (Grabber) on its own thread, so it follows a restored run over to the fresh id instead of feeding the dead one.
+    private val renamed = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** The run a captured packet should go under now: the fresh run when [run] was restarted, following any chain. */
+    fun live(run: String): String { var r = run; while (true) { val n = renamed[r] ?: return r; r = n } }
 
     /** Keeps a captured packet. Never call this for Backchatter's own connections to the server. */
     fun submit(g: Grab, kept: Int = g.bytes.size) = db.transact {
@@ -118,6 +124,8 @@ class Packets(private val db: Db) {
             db.run("UPDATE pflow SET run = ?, announced = 0 WHERE run = ?", fresh, run)
             db.run("DELETE FROM pseq WHERE run = ?", run)
         }
+        // The capturer still holds the old run id; this hands it over, so new packets land under the fresh run too.
+        renamed[run] = fresh
         acked.remove(run)
         val base = run.hashCode().toLong() shl 20
         frames.keys.removeAll { keyRun(it) == base }
@@ -221,6 +229,9 @@ class Packets(private val db: Db) {
         val inflight = LinkedHashMap<Int, Boolean>()
         val sent = HashSet<Int>()
         val seqOf = HashMap<String, Int>()
+        // Numbers already resent as an empty filler after an {"id","error"}. If the server also refuses the filler, we
+        // must not resend it forever: close the connection and keep the rest for a later pass.
+        val filled = HashSet<Int>()
         var last = h0.coerceAtLeast(0); var seen = -1; var idle = 0; var first = true
         while (more()) {
             while (inflight.size < 8) {
@@ -236,7 +247,11 @@ class Packets(private val db: Db) {
                 // {"id","error"}: that one message can't be read. Drop its packets, keep its number's place with an
                 // empty message, and don't resend it. An error with no id ends the connection: keep all, reconnect.
                 val seq = a.optString("id").takeIf { it.isNotEmpty() }?.let { seqOf.remove(it) } ?: throw java.io.IOException("The server ended the connection")
-                inflight.remove(seq); sent += seq
+                inflight.remove(seq)
+                // The filler itself was refused (e.g. the server can't unseal it). Resending it would spin; close and
+                // keep everything else, to be tried on a later connection.
+                if (seq in filled) throw java.io.IOException("The server refused an empty message")
+                sent += seq; filled += seq
                 seqOf[wire.send(drop(run, seq))] = seq; inflight[seq] = true
                 continue
             }

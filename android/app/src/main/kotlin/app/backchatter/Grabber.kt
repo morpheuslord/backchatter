@@ -35,7 +35,8 @@ class Grabber(
     private val packets: Packets,
     private val ownUid: Int,
     private val serverHost: String?,
-    private val salt: String,
+    // Read each time, not once: a phone linked after the VPN came up still produces ids that match its flows.
+    private val salt: () -> String,
     private val flowOf: (Int, InetSocketAddress, InetSocketAddress) -> Forwarder.Tapped?,
     private val ownerOf: (Int) -> String,
 ) {
@@ -88,8 +89,11 @@ class Grabber(
         val f = flowOf(proto, here, there) ?: return null
         if (mine(f.uid, ownUid, there.address, server)) return null
         // The id the connection is sent under, so packets and their flow record share one id on the server.
-        return Made(f.id.toInt(), Envelope.uuid(f.start, salt, "flow:${base + f.id}"), f.uid, f.host, length, there.address, sent)
+        return Made(f.id.toInt(), Envelope.uuid(f.start, salt(), "flow:${base + f.id}"), f.uid, f.host, length, there.address, sent)
     }
+
+    /** The run to store packets under now: the fresh one if this run was restarted from a server restore (see Packets). */
+    internal fun run(): String = packets.live(run)
 
     private fun drain() {
         while (running || queue.isNotEmpty()) {
@@ -97,7 +101,7 @@ class Grabber(
             val s = try { queue.poll(250, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { break } ?: continue
             try {
                 val app = names.getOrPut(s.m.uid) { runCatching { ownerOf(s.m.uid) }.getOrDefault("") }
-                packets.submit(Grab(run, s.m.n, s.m.id, app, s.m.host, s.us, s.m.len, s.bytes), kept = s.bytes.size)
+                packets.submit(Grab(run(), s.m.n, s.m.id, app, s.m.host, s.us, s.m.len, s.bytes), kept = s.bytes.size)
                 Recent.add(s.m.id, s.us, s.m.len, s.bytes, s.m.sent)
             } catch (e: Exception) { Log.e("Backchatter", "packet not kept", e) }
         }
@@ -108,7 +112,7 @@ class Grabber(
      *  database; on failure the count is put back to try again, so a gap is never lost in silence. */
     private fun foldDrops() {
         val n = drops.getAndSet(0)
-        if (n > 0) try { packets.dropped(run, n) } catch (e: Exception) { drops.addAndGet(n); Log.e("Backchatter", "drop count not kept", e) }
+        if (n > 0) try { packets.dropped(run(), n) } catch (e: Exception) { drops.addAndGet(n); Log.e("Backchatter", "drop count not kept", e) }
     }
 
     /** A microsecond clock that never repeats, so two packets of one flow always have a time to tell them apart. */
