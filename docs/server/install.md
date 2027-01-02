@@ -80,6 +80,8 @@ Its key lies in the Docker volume `home-certificate`. Whoever has that key could
 | The address at home | Nobody, if you installed the certificate. If you only accepted the warning, someone on your network could answer in the server's place |
 | What the phone sends | Only your server. It is encrypted and signed before it leaves the phone |
 
+Recordings and other files take the same ways, at home and through the tunnel. Cloudflare can see how large they are and when they were sent, but can't read them. To accept files only at home, turn off **Accept recordings through the tunnel** under **Cleaning**.
+
 A session from home doesn't work at the domain, and it can't add a passkey or a phone. Other web services on the same machine receive its cookie too, because browsers don't tell ports apart. On a network you don't trust, install the certificate or use the domain.
 
 `CONTENTS_THROUGH_TUNNEL` decides about decrypted requests and whole packets:
@@ -158,6 +160,8 @@ docker compose pull && docker compose up -d --remove-orphans
 ```
 
 Your data and keys stay. The app and the server can be updated in any order.
+
+A server on 1.0.0 takes files only at home, unless you turn on **Accept recordings through the tunnel** under **Cleaning**. After the update, it takes them from anywhere. A phone that was refused can take up to an hour to try again.
 
 If you come from `v1.0.0-dev1`, every browser signs in once more, and ports 3333 and 3443 open on all addresses of the machine. `BIND` in `.env` narrows that to one address.
 
