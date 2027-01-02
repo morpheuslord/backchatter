@@ -96,6 +96,20 @@
 .md-typeset .md-button:is(:hover,:focus){background:var(--p2);color:var(--ink)}
 .md-typeset .md-button--primary:is(:hover,:focus){background:var(--dim);color:var(--bg)}
 
+/* The board's flasher */
+.flasher{max-width:34rem;margin:1rem 0 1.4rem;padding:1rem 1.1rem;border:1px solid var(--line);border-radius:.4rem}
+.md-typeset .flasher p{margin:.5rem 0}.md-typeset .flasher p:first-child{margin-top:0}.md-typeset .flasher p:last-child{margin-bottom:0}
+.md-typeset .flasher ul{margin:.3rem 0 .7rem;font-size:.74rem;overflow-wrap:anywhere}
+.flasher [role=status]{font-weight:600}.flasher [role=status]:empty{display:none}.flasher .is-stop{color:var(--stop)}
+.flasher progress{appearance:none;display:block;width:100%;height:.4rem;border:0;border-radius:.2rem;overflow:hidden;background:var(--p2)}
+.flasher progress[hidden]{display:none}
+.flasher progress::-webkit-progress-bar{background:var(--p2)}.flasher progress::-webkit-progress-value{background:var(--read)}.flasher progress::-moz-progress-bar{background:var(--read)}
+.flasher .fl-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.9rem!important}.flasher .fl-actions:empty{display:none}
+.md-typeset .flasher .md-button{font-family:inherit;cursor:pointer}
+.md-typeset .flasher details{background:none;border:0;box-shadow:none;margin:.8rem 0 0;padding:0;font-size:.72rem}
+.flasher details[hidden]{display:none!important}.md-typeset .flasher summary{background:none;margin:0;padding-left:0;color:var(--dim);font-weight:500}.md-typeset .flasher summary::before{display:none}
+.flasher pre{max-height:14rem;overflow:auto;white-space:pre-wrap;background:var(--p1);padding:.6rem .8rem;border-radius:.4rem;margin:.4rem 0 0}
+
 /* Screens */
 .shots{display:grid;grid-template-columns:repeat(var(--n,2),minmax(0,1fr));gap:1rem;max-width:26rem;margin:1.4rem 0}
 .md-typeset .shots figure{margin:0;max-width:none;width:auto;display:block}

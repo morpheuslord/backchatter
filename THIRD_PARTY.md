@@ -55,6 +55,16 @@ The full lists with versions are in [`uv.lock`](https://github.com/morpheuslord/
 
 Those compiled libraries come without source code. An [extra permission](https://github.com/morpheuslord/backchatter/blob/main/firmware/LICENSE-EXCEPTION.md), for the firmware only, lets you pass on builds that contain them.
 
+## On the docs site
+
+The [flasher](https://morpheuslord.github.io/backchatter/board/flash/) uses these. They are fetched when the site is built, and their licence texts lie next to them.
+
+| Part | Used for | Licence |
+|---|---|---|
+| [esptool-js](https://github.com/espressif/esptool-js), with Espressif's flasher stubs | Writing to the board | Apache 2.0 |
+| [pako](https://github.com/nodeca/pako), atob-lite, inside esptool-js | Packing the data | MIT |
+| [web-serial-polyfill](https://github.com/google/web-serial-polyfill) | Reaching the board from Android | Apache 2.0 |
+
 ## Fetched while you use it
 
 Street maps are made from [OpenStreetMap](https://www.openstreetmap.org/copyright), under the Open Database License. The server gets them from [OpenFreeMap](https://openfreemap.org/). Tower places come from [BeaconDB](https://beacondb.net/), and satellite orbits from [CelesTrak](https://celestrak.org/). None of this data is in the repository. Released containers hold a recent copy of the orbits.

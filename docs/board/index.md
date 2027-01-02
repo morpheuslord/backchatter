@@ -16,6 +16,8 @@ A [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) on the 
 
 Captures are saved as PCAP, so they open in Wireshark.
 
+You can [flash the board from your browser](flash.md).
+
 ## What it refuses
 
 The board enforces these itself, whatever the app asks for.

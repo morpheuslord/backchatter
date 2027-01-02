@@ -26,7 +26,7 @@ Backchatter sees every connection on your phone, which makes it worth attacking.
 
 ## What GitHub checks
 
-Every push runs the [Security workflow](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml): code scans for every language here, a search for passwords and keys in the whole history, and known vulnerabilities in the packages. On Mondays it also covers the finished server containers.
+Every push runs the [Security workflow](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml): code scans for every language here, a search for passwords and keys in the whole history, and known vulnerabilities in the packages and the finished server containers.
 
 GitHub doesn't run the app itself. A [test for emulators](develop.md#emulator-tests) is started by hand. It checks from the outside that the record is encrypted, the lock holds, no port is open and other apps can't reach closed parts.
 
