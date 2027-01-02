@@ -114,13 +114,14 @@ export class Link {
     return got ?? null;
   }
 
-  /** Asks until the firmware answers, and the radio chip has finished starting. */
-  async hello(ms = 15000) {
-    const until = Date.now() + ms;
-    let last = null;
+  /** Asks until the firmware answers, and the radio chip has finished starting. That takes 15 seconds with the radio's factory firmware. */
+  async hello(onStarting = () => {}, ms = 15000, startingMs = 30000) {
+    let until = Date.now() + ms, last = null;
     while (Date.now() < until && !this.lost) {
-      last = (await this.command("hello")) ?? last;
-      if (last?.ok && last.radio?.state !== "starting") return last;
+      const now = await this.command("hello");
+      if (now?.ok && now.radio?.state !== "starting") return now;
+      if (now?.ok && !last) { until = Date.now() + startingMs; onStarting(); }
+      last = now ?? last;
       await sleep(300);
     }
     return last;

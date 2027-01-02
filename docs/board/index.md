@@ -2,9 +2,9 @@
 
 A [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) on the phone's USB-C port does what Android doesn't allow. It hears and sends raw radio frames, and it can pose as a USB device.
 
-!!! warning "Never run on a real board"
+!!! warning "Only partly tried on a real board"
 
-    The firmware compiles for both chips and passes its tests in a simulator. Nothing that touches hardware has been tried.
+    On one board, the main chip runs and the RC522 reader read a whole MIFARE Classic card. The radio chip and its update, writing to cards, the display and the USB test haven't worked on a real board yet.
 
 | Tool | What it does |
 |---|---|

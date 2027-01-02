@@ -1,8 +1,8 @@
 # Flash the board
 
-!!! warning "Not tried on a real board yet"
+!!! warning "The radio update hasn't worked on a real board yet"
 
-    The firmware and this page passed their tests with a simulated board only. Writing replaces what is on the main chip.
+    The main chip's firmware runs on one real board. This page and the radio update passed their tests with a simulated board only. Writing replaces what is on the main chip.
 
 ## From the browser
 
@@ -14,7 +14,7 @@ Connect the board's USB-C port to your computer or Android phone.
 1. Press **Connect the board** and pick it in the list. Its name contains `USB` and often `1a86`.
 2. The page reads the chip and picks the matching file. Chips before version 3.0 need a different one from newer chips. If none fits, nothing is written.
 3. Press **Write the firmware**. Afterwards, the page compares the board's memory with the file.
-4. Press **Update the radio chip**. All radio work runs on this second chip, so do this after every update.
+4. Press **Update the radio chip**. All radio work runs on this second chip, so do this after every update. With its factory firmware, the radio chip takes about 15 seconds to start, and the page waits for it.
 
 If the board doesn't answer, hold **BOOT**, press and release **RESET**, let go of **BOOT**, and connect again.
 
@@ -52,7 +52,7 @@ The last command updates the radio chip through the board's internal link.
 
 ## Check it
 
-1. `tools/bcctl.py /dev/ttyACM0 hello` answers. Before the radio update, `radio.state` is `outdated`, which means the two chips can talk.
+1. `tools/bcctl.py /dev/ttyACM0 hello` answers. Before the radio update, `radio.state` is `starting` for up to 15 seconds, then `outdated`. That means the two chips can talk. If it is `offline`, `tools/bcctl.py /dev/ttyACM0 log --for 40` shows where the connection between them stops.
 2. After the update, `radio.state` is `ready`.
 3. `tools/bcctl.py /dev/ttyACM0 wifi.survey --for 20` lists your own network.
 

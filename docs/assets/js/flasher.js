@@ -140,7 +140,7 @@ async function open() {
 async function ask(fresh) {
   const link = await open();
   let hello;
-  try { hello = await link.hello(); } finally { await link.close(); }
+  try { hello = await link.hello(() => say(`${fresh ? "Written and checked" : "The board runs"}. The radio chip is starting, which can take 30 seconds…`)); } finally { await link.close(); }
   const first = fresh ? "The firmware is written and checked" : "The board runs";
   if (!hello) {
     say(`${fresh ? `${first}, but the` : "The"} board doesn't answer yet. Unplug it, plug it in, and check it again.`, "is-wait");
@@ -151,6 +151,10 @@ async function ask(fresh) {
   if (hello.radio?.state === "outdated") {
     say(`${first}${fresh ? "" : ` firmware ${hello.fw}`}. The radio chip still needs its own update.`, "is-wait");
     return offer(button("Update the radio chip", radio, true), button("Later", start));
+  }
+  if (hello.radio?.state !== "offline") {
+    say(`${first}${fresh ? "" : ` firmware ${hello.fw}`}. The radio chip is still busy. Check the board again in a minute.`, "is-wait");
+    return offer(button("Check the board", check, true), button("Start over", start));
   }
   say(`${first}${fresh ? "" : ` firmware ${hello.fw}`}, but the radio chip doesn't answer. It may have to be flashed by wire, as described below.`, "is-wait");
   offer(button("Check the board", check, true), button("Start over", start));
