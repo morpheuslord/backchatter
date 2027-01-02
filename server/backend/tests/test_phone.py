@@ -6,6 +6,7 @@ import struct
 import uuid
 
 import httpx
+import pytest
 import websockets.sync.client as ws
 
 from .conftest import LAB, ORIGIN
@@ -122,6 +123,25 @@ def test_files_continue_after_a_break(owner, phone):
     r = phone.http.put(f"/ingest/v1/files/{'0' * 64}/0", params={"size": 5, "parts": 1}, content=wrong,
                        headers=phone.headers(f"part:{'0' * 64}:0", "x", when, wrong))
     assert r.status_code == 422
+
+
+def test_files_come_from_anywhere_unless_the_owner_says_no(owner, phone):
+    headers = dict(phone.http.headers)
+    try:
+        phone.http.headers["X-BC-Route"] = "tunnel"
+        assert owner.get("/api/cleaning").json()["files_through_tunnel"] is True
+        data = os.urandom(2000)
+        sha = phone.upload(data)
+        assert owner.get(f"/api/files/{sha}").content == data
+        owner.put("/api/cleaning", json={"files_through_tunnel": False}).raise_for_status()
+        assert owner.get("/api/cleaning").json()["files_through_tunnel"] is False
+        with pytest.raises(httpx.HTTPStatusError, match="403"):
+            phone.upload(os.urandom(2000))
+        phone.http.headers["X-BC-Route"] = "lab"
+        phone.upload(os.urandom(2000))
+    finally:
+        phone.http.headers = headers
+        owner.put("/api/cleaning", json={"files_through_tunnel": True})
 
 
 def test_live_copy(owner, phone, services):

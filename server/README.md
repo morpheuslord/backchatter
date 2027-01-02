@@ -43,7 +43,7 @@ Port 3333 is for cloudflared and the phone. A browser that opens it at the bare 
 
 **On your network**, pages are encrypted between your browser and the server. If you click the certificate warning away, the browser can't tell this server from someone who answers in its place. On a network you don't trust, install the certificate or use the domain. Other HTTPS services on the same machine get the session cookie too, because browsers don't tell ports apart. A session from home doesn't work at the domain, and it can't add a passkey or a phone.
 
-**What the phone sends** is encrypted to your server and signed, on both ways. Neither Cloudflare nor your network can read it.
+**What the phone sends**, recordings and other files included, is encrypted to your server and signed, on both ways. Neither Cloudflare nor your network can read it.
 
 Point only Cloudflare's tunnel at the server from outside. Don't forward ports 3333 and 3443 from your router to the internet. `BIND=192.168.1.5` opens them on one address of the machine only.
 
