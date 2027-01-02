@@ -34,8 +34,9 @@ code() {
     java/android/security/exported_activity kotlin/lang/security/use-of-md5 dockerfile/security/missing-user)
   # Deleted from the copy, because Semgrep's own option needs a rule name that changes with the folder.
   (cd "$cache" && rm -f "${skip[@]/%/.yaml}")
+  # .claude/skills is other people's tools for designing boards. They are in no release.
   semgrep scan --error --quiet --severity ERROR --severity WARNING "${from[@]}" \
-    --exclude tests --exclude server/e2e --exclude android/probe --sarif-output semgrep.sarif . </dev/null
+    --exclude tests --exclude server/e2e --exclude android/probe --exclude .claude/skills --sarif-output semgrep.sarif . </dev/null
   local result=$?
   # GitHub opens an alert even for a finding that the code marks as intended (nosemgrep), so those stay out of the upload.
   [ -f semgrep.sarif ] && python3 -Ic '

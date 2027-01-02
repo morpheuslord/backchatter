@@ -12,6 +12,7 @@ Backchatter's own code is under the [GNU General Public License, version 3](http
 | [Natural Earth](https://www.naturalearthdata.com/) | Coastlines and borders | Public domain |
 | [GeoNames](https://www.geonames.org/) | Cities on the server's map | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [Gradle Wrapper](https://github.com/gradle/gradle) | Building the app | Apache 2.0 |
+| [Skills for designing boards](https://github.com/morpheuslord/backchatter/blob/main/.claude/skills/README.md), from four makers | Helping Claude Code with circuit boards. Not in any release | MIT |
 
 ## In the app
 

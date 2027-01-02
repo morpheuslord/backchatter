@@ -61,6 +61,8 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
+          config: | # other people's tools for designing boards, which are in no release
+            paths-ignore: [.claude/skills]
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: codeql-${{ matrix.language }}
