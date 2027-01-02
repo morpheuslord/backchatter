@@ -8,7 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Writes packets to a file that Wireshark opens. [link] says what each packet starts with: 101 a bare IP packet,
+ * Writes packets to a file that Wireshark opens. [link] says what each packet starts with: 1 an Ethernet header, 101 a bare IP packet,
  * 105 a Wi-Fi frame, 230 a Zigbee or Thread frame without its checksum. The file never grows past [most] bytes.
  */
 class Pcap(private val link: Int = IP, private val most: Long = 64L shl 20) : Closeable {
@@ -66,6 +66,7 @@ class Pcap(private val link: Int = IP, private val most: Long = 64L shl 20) : Cl
             }
         }
 
+        const val ETHERNET = 1
         const val IP = 101
         const val WIFI = 105
         const val ZIGBEE = 230
