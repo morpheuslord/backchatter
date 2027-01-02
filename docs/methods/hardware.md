@@ -1,6 +1,6 @@
 # Tag, USB and board methods
 
-Of these, only reading a card with the board's RC522 has worked on real hardware so far.
+Of these, only reading a card with the board's RC522 and recording raw samples have run on real hardware so far.
 
 ## Tag reading and writing
 
@@ -119,7 +119,7 @@ Limits
 :   Short snapshots of up to 16,380 samples, with gaps in between. The app saves recordings as `.cs16`.
 
 Tested
-:   Tests in the simulator. <span class="is-no">No hardware yet</span>
+:   <span class="is-wait">Records raw samples on a real board.</span> Whether they show real signals isn't checked. The live spectrum was tested in the simulator only
 
 ## Zigbee and Thread capture
 
