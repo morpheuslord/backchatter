@@ -153,6 +153,7 @@ class _CardPageState extends State<CardPage> {
     final t = context.t, l = recs(k['read']), classic = k['block_bytes'] == 16, known = <String>{for (final x in l) if (x['key'] != null) x['key'] as String}, full = l.where((x) => x['data'] != null && !RegExp(r'^0*$').hasMatch(x['data'] as String)).toList(), shown = all ? l : full.take(24).toList();
     int? last;
     return Page(title: cardName(k['type']), actions: [chip], bottom: _bar(context, [Btn('Write to a card', () => context.go(WritePage(k)), icon: LucideIcons.penLine, wide: true)]), children: [
+      if (b.runsOne({'rfid.write'})) Note(onReader(b, k['uid'] as String), state: 'wait', icon: LucideIcons.nfc),
       const SizedBox(height: 8), _CardMap(k),
       Facts([('ID', k['uid'] as String), ('Type', cardName(k['type'])), ('Read', k['at'] == null ? null : when(k['at'] as int)), ('Keys', known.join(', ')), ('ATQA, SAK', [?k['atqa'], ?k['sak']].join(', '))]),
       ?_ended(context, {'rfid.write'}),
@@ -193,6 +194,10 @@ class _CardPageState extends State<CardPage> {
     if (e?['result'] == 'done' && mounted) setState(() => card = {...k, 'read': [for (final b in recs(k['read'])) b['block'] == x['block'] ? {...b, 'data': v} : b]});
   }
 }
+
+/// What a job that waits for card [uid] sees right now.
+String onReader(Bench b, String uid) => b.s['stranger'] != null ? 'Another card is on the reader, ${b.s['stranger']}. Lay card $uid on it.'
+    : recs(b.s['tags']).any((x) => x['here'] == true) ? 'Leave the card there.' : 'No card seen yet. Lay card $uid on the reader.';
 
 /// Puts a card's contents on a card: this one again, or another.
 class WritePage extends StatefulWidget {
@@ -252,7 +257,7 @@ class _WritePageState extends State<WritePage> {
           if (to != null && fits && classic && !own) ...[const SizedBox(height: 10), Text('Key of the card you write', style: sans(13, w: 500, c: t.dim)), const SizedBox(height: 5), Field(controller: key, data: true, onChanged: (_) => setState(() {})), const SizedBox(height: 4), Text('New cards have ffffffffffff.', style: sans(12.5, c: t.dim))],
         ])),
         Stage(3, good ? 'Done' : 'Write and check', last: true, state: good ? 'ok' : writes ? 'now' : end != null && end!['result'] != 'done' ? 'stop' : 'next', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(good ? '$done blocks written and read back.' : end != null && !writes ? '${end!['why'] ?? 'It stopped.'} $done of $total blocks were written.' : writes ? 'Leave the card there. $done of $total' : 'Every block is read back after writing.', style: sans(14, c: t.dim)),
+          Text(good ? '$done blocks written and read back.' : end != null && !writes ? '${end!['why'] ?? 'It stopped.'} $done of $total blocks were written.' : writes ? '${onReader(b, '${to!['uid']}')} $done of $total' : 'Every block is read back after writing.', style: sans(14, c: t.dim)),
           if (writes) Padding(padding: const EdgeInsets.only(top: 8), child: LinearProgressIndicator(value: total == 0 ? 0 : done / total, minHeight: 3, color: t.ink, backgroundColor: t.p3)),
         ])),
         if (good && !own) const Note('A door that checks the card’s ID still tells the two apart.'),

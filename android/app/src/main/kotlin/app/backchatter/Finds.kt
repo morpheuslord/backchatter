@@ -32,6 +32,7 @@ class Finds {
     private val tags = LinkedHashMap<String, Map<String, Any?>>()
     private val blocks = TreeMap<Int, Map<String, Any?>>()
     private val wrote = TreeMap<Int, String>()
+    private var stranger: String? = null
     private var spectrum: Map<String, Any?>? = null
     private var shot: Map<String, Any?>? = null
     var shots = 0; private set
@@ -39,7 +40,7 @@ class Finds {
     private var buf = ByteArray(0)
     private var have = 0
 
-    fun clear() { nets.clear(); devices.clear(); ble.clear(); gatt.clear(); tags.clear(); blocks.clear(); wrote.clear(); spectrum = null; shot = null; shots = 0; part = null; buf = ByteArray(0); have = 0 }
+    fun clear() { nets.clear(); devices.clear(); ble.clear(); gatt.clear(); tags.clear(); blocks.clear(); wrote.clear(); stranger = null; spectrum = null; shot = null; shots = 0; part = null; buf = ByteArray(0); have = 0 }
 
     /** Takes one event. Returns what to call it when it's something new, and null when it isn't or doesn't belong here. */
     fun event(e: JSONObject): String? {
@@ -83,6 +84,9 @@ class Finds {
             "rfid.tag" -> {
                 val uid = s("uid")?.takeIf(UID::matches) ?: return null
                 val come = e.optBoolean("here")
+                // Not the card this job is for. The board leaves it alone and goes on waiting, so it isn't a find.
+                if (e.optBoolean("other")) { stranger = if (come) uid else null; return "$ev other" }
+                stranger = null
                 if (!come && uid !in tags) return null
                 put(tags, uid, 60, ev) { was -> if (!come) was!! + ("here" to false) else mapOf("uid" to uid, "type" to s("type"), "blocks" to e.optInt("blocks").coerceIn(0, 256), "size" to e.optInt("block_bytes").coerceIn(0, 16), "atqa" to s("atqa"), "sak" to s("sak"), "here" to true) }
                 return "$ev ${if (come) uid else "left"}"
@@ -120,7 +124,7 @@ class Finds {
     fun nets() = nets.values.toList()
     fun state(): Map<String, Any?> = mapOf(
         "found" to nets.values.sortedByDescending { it["level"] as Int }, "devices" to devices.values.sortedByDescending { it["level"] as Int? ?: -200 }, "ble" to ble.values.sortedByDescending { it["level"] as Int },
-        "gatt" to gatt.toList(), "tags" to tags.values.sortedByDescending { it["here"] == true }, "blocks" to blocks.values.toList(), "wrote" to wrote.keys.toList(), "spectrum" to spectrum, "shot" to shot, "shots" to shots,
+        "gatt" to gatt.toList(), "tags" to tags.values.sortedByDescending { it["here"] == true }, "blocks" to blocks.values.toList(), "wrote" to wrote.keys.toList(), "stranger" to stranger, "spectrum" to spectrum, "shot" to shot, "shots" to shots,
     )
 
     /** What is kept of a run. What was on a card stays in its own file on the phone. */
