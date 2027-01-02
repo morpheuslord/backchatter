@@ -32,7 +32,7 @@ Tested
 
 ## Wi-Fi survey and capture
 
-The board hops through the 2.4 GHz channels and lists networks. Then it stays on one channel and records every frame to or from the one network you name, as PCAP.
+The board hops through the 2.4 GHz channels and lists networks with their encryption. Since firmware 1.0.1, the list also shows old TKIP encryption, WPS, and whether management frames are protected. Then it stays on one channel and records every frame to or from the one network you name, as PCAP.
 
 Needs
 :   The [add-on board](../board/index.md) and the Lab open.
@@ -141,6 +141,9 @@ The board poses as a keyboard, a drive or a serial port, and reports what the co
 | Allowed | The computer turned the device on |
 | Blocked | The computer read its identity and hadn't turned it on 5 seconds later |
 | No host | Nothing asked within 30 seconds |
+
+Needs
+:   A [USB-A cable with its 5 V wire cut](../board/wiring.md#usb-test-cable), or wires on the header pins.
 
 Limits
 :   The keyboard types one fixed line and never presses Enter. The drive is read-only.

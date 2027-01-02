@@ -50,7 +50,15 @@ In the app, **Aux board** shows both parts under **On its pins**. From a compute
 
 ## USB test cable
 
-The phone takes the USB-C port, so the USB policy test uses a second cable on the header pins.
+The USB rules test uses the board's **USB-A socket**. The USB-C port can't do it, because it leads to the serial chip.
+
+Take a USB-A to USB-A cable and **cut its red (5 V) wire**. White, green and black stay connected. Plug one end into the socket and the other into the computer under test, then start the test.
+
+!!! danger "Never use the cable with its red wire intact"
+
+    The socket always puts out 5 V, and the firmware can't turn that off. With the red wire connected, the board pushes power into the computer's port.
+
+Without such a cable, use the header pins and start the test with `port=pins`:
 
 | Cable | Header |
 |---|---|
@@ -58,7 +66,3 @@ The phone takes the USB-C port, so the USB policy test uses a second cable on th
 | D+ (green) | GPIO27 |
 | Ground (black) | GND |
 | 5 V (red) | Leave unconnected |
-
-!!! danger "Leave the red wire off"
-
-    The phone already powers the board. Connecting the computer's 5 V would tie two power supplies together.

@@ -16,6 +16,7 @@ tools/bcctl.py /dev/ttyACM0 ble.read address=c1:00:00:00:00:01 addr_type=random
 tools/bcctl.py /dev/ttyACM0 rfid.read --tag card.json
 tools/bcctl.py /dev/ttyACM0 sdr.spectrum center_hz=2440000000
 tools/bcctl.py /dev/ttyACM0 usb.test as=keyboard --for 15
+tools/bcctl.py /dev/ttyACM0 usb.test as=keyboard port=pins --for 15
 tools/bcctl.py /dev/ttyACM0 log --for 40
 ```
 
