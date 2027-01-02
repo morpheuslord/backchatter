@@ -58,17 +58,4 @@ The last command updates the radio chip through the board's internal link.
 
 If the radio update fails, the radio chip has to be flashed by wire. The [firmware README](https://github.com/morpheuslord/backchatter/blob/main/firmware/README.md#install) says how.
 
-## Cable for the USB test
-
-The USB-C port is taken by the phone, so the test uses a second cable on the header pins.
-
-| Cable | Header |
-|---|---|
-| D- (white) | GPIO26 |
-| D+ (green) | GPIO27 |
-| Ground (black) | GND |
-| 5 V (red) | Leave unconnected |
-
-!!! danger "Leave the red wire off"
-
-    The phone already powers the board. Connecting the computer's 5 V would tie two power supplies together.
+The reader, the display and the cable for the USB test are on [Wire the reader and the display](wiring.md).
