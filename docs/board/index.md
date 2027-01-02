@@ -52,7 +52,7 @@ The board enforces these itself, whatever the app or computer asks for.
 - It does one radio job at a time, on one channel at a time.
 - It doesn't break unknown tag keys. It names bank and transit cards, but never reads them.
 - The spectrum covers 1.95 to 2.85 GHz, in short snapshots with gaps.
-- Encrypted frames stay encrypted.
+- Encrypted frames stay encrypted, except in a [capture of a Wi-Fi network whose password you enter](../methods/hardware.md#decrypting-a-wi-fi-capture).
 - On a busy network, frames get lost. `link.lost` counts those the USB link couldn't carry, and `lost_radio` those the radio missed. Sign-in (EAPOL) frames go first.
 
 Use it only on networks, devices and tags that are yours or that you may test. The monitor hears everyone in range.
