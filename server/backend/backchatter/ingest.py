@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from psycopg.types.json import Jsonb
 from starlette.requests import HTTPConnection
 
-from . import config, crypto, db, packet_store, records
+from . import cleaning, config, crypto, db, packet_store, records
 from .net import limit, visitor
 from .net import route_of as door
 
@@ -417,8 +417,8 @@ async def put_part(sha: str, part: int, size: int, parts: int, request: Request)
     await known(request)
     body = await body_of(request, PART + 1024)
     d, ident, when = await signed(request, f"part:{sha}:{part}", body)
-    if route_of(request) == "tunnel" and not await db.setting("files_through_tunnel", False):
-        raise HTTPException(403, "Files are accepted on your own network only")
+    if route_of(request) == "tunnel" and not await cleaning.files_anywhere():
+        raise HTTPException(403, "The owner takes files on their own network only")
     if not (0 < parts <= MAX_PARTS and 0 <= part < parts and (parts - 1) * PART < size <= parts * PART):
         raise HTTPException(400, "The size and the number of parts do not fit")
     try:
