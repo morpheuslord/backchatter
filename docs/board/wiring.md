@@ -6,7 +6,7 @@ Both parts are optional. The board finds them when they are plugged in, and ever
 
     5 V damages the reader and the board. Go by the names printed on the boards, and check every wire before you connect power.
 
-The pin numbers come from [a published pin list](https://www.espboards.dev/esp32/waveshare-esp32-p4-nano/). P1 is the header with the SDA and SCL pins. Nobody has tried this wiring yet.
+The pin numbers come from [a published pin list](https://www.espboards.dev/esp32/waveshare-esp32-p4-nano/). P1 is the header with the SDA and SCL pins. The reader works on a real board wired like this. The display hasn't worked on one yet.
 
 ## RC522 reader
 

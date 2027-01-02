@@ -1,6 +1,6 @@
 # Use it from a computer
 
-`firmware/tools/bcctl.py` drives the board over USB. It needs `pyserial`.
+`firmware/tools/bcctl.py` drives the board over USB. It needs `pyserial`. On Windows, use the board's port, such as `COM13`, in place of `/dev/ttyACM0`.
 
 ```sh
 tools/bcctl.py /dev/ttyACM0 hello
@@ -14,9 +14,10 @@ tools/bcctl.py /dev/ttyACM0 ble.read address=c1:00:00:00:00:01 addr_type=random
 tools/bcctl.py /dev/ttyACM0 rfid.read --tag card.json
 tools/bcctl.py /dev/ttyACM0 sdr.spectrum center_hz=2440000000
 tools/bcctl.py /dev/ttyACM0 usb.test as=keyboard --for 15
+tools/bcctl.py /dev/ttyACM0 log --for 40
 ```
 
-Answers are JSON, one object per line:
+`log` shows what the board reports about itself, to find a fault. The other answers are JSON, one object per line:
 
 ```json
 {"ev": "wifi.ap", "t": 3235, "job": 1, "bssid": "02:00:00:aa:00:01", "ssid": "Homelab", "channel": 6, "rssi": -46, "security": "wpa3", "hidden": false}

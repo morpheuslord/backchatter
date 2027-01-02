@@ -1,6 +1,6 @@
 # Tag, USB and board methods
 
-None of these has been tried with the real thing yet: no tag, no USB device, no board.
+Of these, only reading a card with the board's RC522 has worked on real hardware so far.
 
 ## Tag reading and writing
 
@@ -105,7 +105,7 @@ Limits
 :   Bank, transit and other cards with a processor are only named.
 
 Tested
-:   Tests with a simulated reader and simulated tags. <span class="is-no">No hardware yet</span>
+:   <span class="is-ok">Reading works on a real board,</span> with one MIFARE Classic card. Writing and the other tags were tested with a simulated reader only
 
 ## Radio spectrum
 

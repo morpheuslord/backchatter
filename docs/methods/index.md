@@ -96,7 +96,7 @@ Server methods were tested in running containers, with made-up data. None of the
 | [Wi-Fi devices and monitor](hardware.md#wi-fi-devices-and-monitor) | Who is in range, and everything on a channel | <span class="is-no">No hardware yet</span> |
 | [Wi-Fi sending](hardware.md#wi-fi-sending) | How networks and devices answer your frames | <span class="is-no">No hardware yet</span> |
 | [Bluetooth LE on the board](hardware.md#bluetooth-le-on-the-board) | What a device broadcasts and offers | <span class="is-no">No hardware yet</span> |
-| [RFID with the RC522](hardware.md#rfid-with-the-rc522) | The blocks of a 13.56 MHz tag | <span class="is-no">No hardware yet</span> |
+| [RFID with the RC522](hardware.md#rfid-with-the-rc522) | The blocks of a 13.56 MHz tag | <span class="is-ok">Reading works on a real board</span> |
 | [Radio spectrum](hardware.md#radio-spectrum) | Signal strength around 2.4 GHz | <span class="is-no">No hardware yet</span> |
 | [Zigbee and Thread capture](hardware.md#zigbee-and-thread-capture) | Raw smart home frames | <span class="is-no">No hardware yet</span> |
 | [USB policy test](hardware.md#usb-policy-test) | Whether a computer blocks unknown USB devices | <span class="is-no">No hardware yet</span> |

@@ -47,7 +47,7 @@ For the Waveshare ESP32-P4-NANO. It now carries the same version number as the a
 - **Display with knob and buttons,** optional.
 - **Radio spectrum** around 2.4 GHz, experimental and receive only.
 
-Each new tool has a page in the app under **Aux board**, and runs from a computer too. None of this has run on a real board.
+Each new tool has a page in the app under **Aux board**, and runs from a computer too. On a real board, only the connection and reading a MIFARE card have worked so far. The radio tools, the radio update, writing to cards and the display have not.
 
 ## 1.0.0 (2027-01-01)
 

@@ -29,7 +29,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | USB-C | <span class="is-no">Not tried with real devices</span> |
 | Writing or sending outside 13.56 MHz | <span class="is-no">Not built</span> |
 | Getting TLS keys out of an app | <span class="is-no">Planned</span> |
-| Link to the add-on board | <span class="is-wait">Works with a simulated board.</span> Never tried on a real one |
+| Link to the add-on board | <span class="is-ok">Connects to a real board.</span> Its radio tools have only run with a simulated one |
 
 ## Server
 
@@ -50,7 +50,8 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | Feature | State |
 |---|---|
 | Message format, commands, locks, frame parsers | <span class="is-ok">Tested in the simulator</span> |
-| Firmware for both chips | <span class="is-wait">Compiles, never run</span> |
+| Firmware for both chips | <span class="is-wait">The main chip's runs on one board.</span> The radio chip's has never run |
 | [Flashing from the browser](board/flash.md#from-the-browser) | <span class="is-wait">Tested with a simulated board only</span> |
 | New tools of firmware 1.0.1 | <span class="is-wait">Tested in the simulator.</span> The app's pages for them passed their tests with a simulated board |
-| Radio, RC522 reader, display, USB test, radio update | <span class="is-no">Never tried on hardware</span> |
+| Reading cards with the RC522 | <span class="is-ok">Works on a real board,</span> with one MIFARE Classic card |
+| Radio, radio update, writing to cards, display, USB test | <span class="is-no">Not seen working on a real board</span> |
