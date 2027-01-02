@@ -156,7 +156,7 @@ object Link {
     private fun state(c: Context, store: Store): Map<String, Any?> {
         val p = prefs(c); val q = queue(store); val counts = q.counts()
         return mapOf(
-            "stage" to p.getInt("stage", NONE), "started" to p.getBoolean("started", false), "host" to p.getString("url", null)?.substringAfter("://"), "digits" to p.getString("digits", null), "lab" to p.getBoolean("own", false),
+            "stage" to p.getInt("stage", NONE), "started" to p.getBoolean("started", false), "host" to p.getString("url", null)?.substringAfter("://"), "digits" to p.getString("digits", null), "lab" to p.getBoolean("own", false), "home" to (lan(c) != null),
             "kinds" to Queue.GROUPS.associateWith { sends(c, it) }, "options" to listOf("wifi", "charging", "mask", "round", "live", "stream").associateWith { option(c, it) },
             "streamOk" to p.getBoolean("streamOk", false), "streamAsk" to asks(c), "packetSent" to p.getLong("psent", 0), "packetSentMobile" to p.getLong("psentMobile", 0),
             "waiting" to counts.filterKeys { !it.startsWith("refused:") }, "refused" to counts.filterKeys { it.startsWith("refused:") }.values.sum(), "dropped" to p.getInt("dropped", 0),

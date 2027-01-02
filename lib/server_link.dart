@@ -264,7 +264,7 @@ class _ServerLinkPageState extends State<ServerLinkPage> {
         : n == 0 ? ('Up to date', t.ok, last == 0 ? 'Nothing to send yet' : 'Last sent ${_at(last)}')
         : idle == 'wifi' ? ('Waiting for Wi-Fi', t.wait, 'You chose to send only on Wi-Fi')
         : idle == 'charging' ? ('Waiting for the charger', t.wait, 'You chose to send only while charging')
-        : idle == 'lab' ? ('Recordings wait for your home network', t.wait, 'Your server takes files only there. Everything else is sent.')
+        : idle == 'lab' ? ('Your server turns recordings away', t.wait, fromOutside(r['home'] == true))
         : idle == 'offline' ? ('Waiting for a connection', t.wait, 'This phone is offline')
         : r['busy'] == true ? ('Sending', t.ink, 'You can leave this page') : ('${many(n, 'entry', 'entries')} waiting', t.ink, last == 0 ? 'Goes out by itself' : 'Last sent ${_at(last)}');
     return [
@@ -546,3 +546,6 @@ class _Way extends CustomPainter {
     }
   }
 }
+
+/// Why recordings wait, and what to do. [home]: the server has told this phone its address at home.
+String fromOutside(bool home) => 'This phone reaches it through its domain, and it’s set to take no recordings that way. On the server, open Cleaning and turn on “Accept recordings through the tunnel”. ${home ? 'Or open Backchatter on your home Wi-Fi.' : 'Home Wi-Fi alone won’t help, because the server hasn’t given its address there.'} Everything else is sent, and recordings are tried again every few minutes.';

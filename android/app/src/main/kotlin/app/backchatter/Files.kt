@@ -48,6 +48,12 @@ object Files {
         return null
     }
 
+    /**
+     * Whether the server takes files on this route. It costs a few bytes instead of a part: the server says no to the
+     * route before it looks at the sizes, which don't fit here, so nothing is ever kept.
+     */
+    fun taken(peer: Peer): Boolean = try { peer.part("0".repeat(64), 0, 1, 2, ByteArray(1)); true } catch (e: Turned) { if (e.status != 403 && e.status != 400) throw e; e.status == 400 }
+
     fun name(f: File): String = f.inputStream().use { i ->
         val d = MessageDigest.getInstance("SHA-256"); val b = ByteArray(65536)
         while (true) { val n = i.read(b); if (n < 0) break; d.update(b, 0, n) }
