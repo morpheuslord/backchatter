@@ -40,10 +40,27 @@ Needs
 Limits
 :   It can't disconnect a device to force a new handshake.
 :   No 5 or 6 GHz.
-:   Contents of protected networks stay encrypted.
+:   Contents of protected networks stay encrypted, unless you [enter the network's password](#decrypting-a-wi-fi-capture).
+:   WPS can be switched on without being open to attack. The list only says that it is there.
 
 Tested
 :   <span class="is-ok">The survey works on a real board.</span> Capture was tested in the simulator only
+
+## Decrypting a Wi-Fi capture
+
+Opens a saved capture in the app and decrypts it with the network's own password or WEP key. During the capture, the app shows which of the four sign-in (EAPOL) messages it has for each device. Those messages and the password together give the device's key.
+
+Needs
+:   App 1.0.1, a capture made with the board, and the password of a network that is yours or that you may test.
+:   A complete sign-in of the device. If it was already connected, turn its Wi-Fi off and on again during the capture.
+
+Limits
+:   WEP, WPA and WPA2 with a shared password only. WPA3, OWE, company sign-in and fast roaming stay closed, because their keys can't be worked out from a password.
+:   It doesn't guess passwords, and it doesn't save the one you enter.
+:   Traffic inside is often encrypted again, with TLS.
+
+Tested
+:   <span class="is-wait">Code tests</span> and a simulated board. <span class="is-no">No real capture yet</span>
 
 ## Wi-Fi devices and monitor
 
@@ -77,7 +94,7 @@ Tested
 
 ## Bluetooth LE on the board
 
-Finds devices with what they broadcast. It can connect to one, list its services and read the open values. It can also send a broadcast of your own, up to 31 bytes.
+Finds devices with what they broadcast. It can connect to one, list its services and read the open values. The app then says how many values the device gave away without pairing. It can also send a broadcast of your own, up to 31 bytes.
 
 Needs
 :   The board with firmware 1.0.1 or newer, and app 1.0.1 or a computer.
@@ -94,7 +111,7 @@ Tested
 
 Finds, reads and writes MIFARE Classic, Ultralight and NTAG tags. It tries the keys you give it first, then the usual factory keys, and reads every block back after writing.
 
-The app keeps a card you read for 3 months. You can change one block, write the copy to another card, or save it as an `.mfd` or `.bin` image once every block and key is known. Blocks show as hex, binary or text, and tapping one names its parts: ID, maker's data, keys, access rules and NFC data.
+The app keeps a card you read for 3 months. You can change one block, write the copy to another card, or put a text or link on a card as NFC data. Before it writes, the app reads the card and keeps a copy. A new MIFARE Classic card needs the public NFC keys for that, and the app warns you first. You can also save a card as an `.mfd` or `.bin` image once every block and key is known. Blocks show as hex, binary or text, and tapping one names its parts: ID, maker's data, keys, access rules and NFC data.
 
 Needs
 :   The board with firmware 1.0.1 or newer, a [wired RC522 reader](../board/wiring.md#rc522-reader), and app 1.0.1 or a computer.
@@ -109,14 +126,14 @@ Tested
 
 ## Radio spectrum
 
-Shows how strong the signals around 2.4 GHz are, or records raw samples. This is experimental, because the chip's maker doesn't document the part it uses.
+Shows how strong the signals around 2.4 GHz are, or records raw samples. The curve and the waterfall also run while it records. A saved recording opens in the app, with zoom, frequency and time, and with the gaps marked. You can share it as SigMF, in one `.sigmf` file, or as bare `.cs16` samples. This is experimental, because the chip's maker doesn't document the part it uses.
 
 Needs
 :   The board with firmware 1.0.1 or newer, and app 1.0.1 or a computer.
 
 Limits
 :   1.95 to 2.85 GHz, up to about 54 MHz at once. Receives only.
-:   Short snapshots of up to 16,380 samples, with gaps in between. The app saves recordings as `.cs16`.
+:   Short snapshots of up to 16,380 samples, with gaps in between. The width can't be changed during a recording.
 
 Tested
 :   <span class="is-wait">Records raw samples on a real board.</span> Whether they show real signals isn't checked. The live spectrum was tested in the simulator only

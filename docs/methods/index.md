@@ -93,6 +93,7 @@ Server methods were tested in running containers, with made-up data. None of the
 | [Tag reading and writing](hardware.md#tag-reading-and-writing) | What an NFC tag or card says | <span class="is-no">No hardware yet</span> |
 | [USB descriptors](hardware.md#usb-descriptors) | What a stick or cable claims to be | <span class="is-no">No hardware yet</span> |
 | [Wi-Fi survey and capture](hardware.md#wi-fi-survey-and-capture) | Raw 2.4 GHz frames | <span class="is-ok">The survey works on a real board</span> |
+| [Decrypting a Wi-Fi capture](hardware.md#decrypting-a-wi-fi-capture) | What a device sent over your own network | <span class="is-wait">Code tests</span> |
 | [Wi-Fi devices and monitor](hardware.md#wi-fi-devices-and-monitor) | Who is in range, and everything on a channel | <span class="is-no">No hardware yet</span> |
 | [Wi-Fi sending](hardware.md#wi-fi-sending) | How networks and devices answer your frames | <span class="is-no">No hardware yet</span> |
 | [Bluetooth LE on the board](hardware.md#bluetooth-le-on-the-board) | What a device broadcasts and offers | <span class="is-ok">Scans work on a real board</span> |

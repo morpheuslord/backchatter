@@ -59,4 +59,5 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | Recording raw samples | <span class="is-wait">Runs on a real board.</span> Nobody has checked the samples yet |
 | Wi-Fi and Bluetooth scans | <span class="is-ok">Work on a real board</span> |
 | Wi-Fi capture, monitor mode and sending, reading a Bluetooth device, Bluetooth broadcast, Zigbee, live spectrum, writing to cards, USB test | <span class="is-no">Not tried on a real board</span> |
+| Decrypting a Wi-Fi capture, opening recordings, writing NFC data to a card | <span class="is-wait">Written, tested with made-up data only</span> |
 | Display with knob | <span class="is-no">Not found on the one board it was connected to</span> |

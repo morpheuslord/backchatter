@@ -44,12 +44,13 @@ For the Waveshare ESP32-P4-NANO. It now carries the same version number as the a
 
 - **Every release has the firmware files.** You can [flash the board from your browser](https://morpheuslord.github.io/backchatter/board/flash/). The same page shows live what the board sends, as text, hex or binary, and takes commands.
 - **New Wi-Fi tools:** a list of devices in range, a monitor for whole channels, and sending of test frames. The board refuses frames that disconnect others.
-- **Wi-Fi scans** also show old TKIP encryption, WPS and protected management frames. When the air is busy, sign-in (EAPOL) packets are kept first.
-- **The USB rules test** now uses the board's USB-A socket and needs a [cable with its 5 V wire cut](https://morpheuslord.github.io/backchatter/board/wiring/#usb-test-cable). The header pins still work.
+- **Wi-Fi captures** open in the app, and your own network's password decrypts them if the capture holds a device's sign-in. WPA3 stays closed.
+- **Wi-Fi scans** mark networks with weak protection: open, WEP, old WPA, TKIP, WPS, or no protected management frames. When the air is busy, sign-in (EAPOL) packets are kept first.
+- **The USB rules test** can now use the board's USB-A socket, with a [cable with its 5 V wire cut](https://morpheuslord.github.io/backchatter/board/wiring/#usb-test-cable). The header pins still work.
 - **Bluetooth LE:** find devices, read what one offers, and send your own broadcast.
-- **RFID with an RC522 reader:** find, read and write 13.56 MHz tags. [Wiring](https://morpheuslord.github.io/backchatter/board/wiring/)
+- **RFID with an RC522 reader:** find, read and write 13.56 MHz tags, and put a text or link on a card. [Wiring](https://morpheuslord.github.io/backchatter/board/wiring/)
 - **Display with knob and buttons,** optional.
-- **Radio spectrum** around 2.4 GHz, experimental and receive only.
+- **Radio spectrum** around 2.4 GHz, experimental and receive only. Recordings open in the app and can be shared as SigMF.
 
 Each new tool has a page in the app under **Aux board**, and runs from a computer too. **Live serial** there shows every message between the phone and the board, decoded, as hex or binary, and takes commands. On one real board, the radio update, the Wi-Fi and Bluetooth scans, reading a MIFARE Classic card and recording raw samples work. Capture, monitor mode, sending, Zigbee, the live spectrum, writing to cards, the USB test and the browser flasher haven't been tried on one. The display wasn't found there.
 

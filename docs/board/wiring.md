@@ -58,7 +58,9 @@ Take a USB-A to USB-A cable and **cut its red (5 V) wire**. White, green and bla
 
     The socket always puts out 5 V, and the firmware can't turn that off. With the red wire connected, the board pushes power into the computer's port.
 
-Without such a cable, use the header pins and start the test with `port=pins`:
+In the app, choose **USB-A socket** for this cable. It needs the firmware of version 1.0.1. The app starts with **Header pins**, while commands from a computer start with the socket.
+
+Without such a cable, use the header pins. From a computer, add `port=pins`:
 
 | Cable | Header |
 |---|---|
