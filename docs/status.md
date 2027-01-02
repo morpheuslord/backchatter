@@ -7,6 +7,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 !!! bug "Known problems"
 
     - The app could stop responding after longer use. A fix is in, and one phone ran without a freeze for the first 45 minutes. Longer use isn't confirmed yet. If it happens again, **Settings**, then **Why the app last closed**, saves the reason to a file.
+    - Google Play Protect may block the install, for 1.0.0 too. [What the warning means and how to install](app/index.md#play-protect-blocks-the-install).
     - Update from 1.0.0. It can cut other apps off the internet when the phone changes networks, sends some exact places despite **Round places**, and loses whole packets. The [changelog](changelog.md) lists everything 1.0.1 fixes.
 
 ## App
