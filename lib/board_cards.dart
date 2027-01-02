@@ -12,16 +12,74 @@ int sectorOf(int block) => block < 128 ? block ~/ 4 : 32 + (block - 128) ~/ 16;
 bool writable(Rec card, int block) => card['block_bytes'] == 16 ? block > 0 && !isTrailer(block)
     : block > 3 && block <= switch (card['type']) { 'ntag213' => 39, 'ntag215' => 129, 'ntag216' => 225, _ => card['blocks'] == 41 ? 35 : 15 };
 
-/// What to write so that [to] holds the same as [card], in lots the board takes: 16 blocks at most, each lot with one key.
-/// On the card it was read from, each sector opens with its own key. Another card opens with [key].
-List<Lot> lots(Rec card, String to, {String key = 'ffffffffffff', List<Rec>? only}) {
-  final out = <Lot>[], own = to == card['uid'], classic = card['block_bytes'] == 16;
-  for (final b in only ?? recs(card['read'])) {
-    if (b['data'] == null || !writable(card, b['block'] as int)) continue;
-    final k = !classic ? null : own ? b['key'] as String? ?? key : key, t = !classic ? null : own ? b['key_type'] as String? ?? 'a' : 'a', w = {'block': b['block'], 'data': b['data']};
-    if (out.isNotEmpty && out.last.key == k && out.last.type == t && out.last.blocks.length < 16) { out.last.blocks.add(w); } else { out.add((key: k, type: t, blocks: [w])); }
+/// The keys makers ship cards with. The board tries them by itself when it reads.
+const _usual = ['ffffffffffff', 'a0a1a2a3a4a5', 'd3f7d3f7d3f7', 'b0b1b2b3b4b5', '000000000000'];
+
+/// Which keys may write block [n] of [card] by the sector's own rules: 'a', 'b', both, or none. Null when the rules weren't read.
+String? mayWrite(Rec card, int n) {
+  final t = _at(card, n < 128 ? n | 3 : n | 15), r = t == null ? null : access(t);
+  if (t == null) return null;
+  if (r == null) return '';
+  // With these rules key B can be read, and the card then doesn't accept it as a key.
+  final b = const {0, 1, 2}.contains(r[3]) ? '' : 'b';
+  if (isTrailer(n)) return switch (r[3]) { 0 || 1 => 'a', 3 || 4 || 5 => 'b', _ => '' };
+  return switch (r[n < 128 ? n % 4 : n % 16 ~/ 5]) { 0 => 'a$b', 3 || 4 || 6 => b, _ => '' };
+}
+
+/// What to write so that [to] holds [blocks], in lots the board takes: 16 blocks at most. [to] was just read, so each sector has its own key.
+/// A sector that wants a key reading didn't show gets a lot of its own, with every known key to try. [no] says what can't be written, and why.
+({List<Lot> lots, Map<String, List<int>> no, List<int> same}) lots(Rec to, List<Rec> blocks, {Iterable<String> keys = const []}) {
+  final out = <Lot>[], no = <String, List<int>>{}, same = <int>[], classic = to['block_bytes'] == 16, by = {for (final b in recs(to['read'])) b['block'] as int: b};
+  final all = {...keys, for (final b in by.values) ?b['key'] as String?, ..._usual};
+  void put(List<(String, String)> k, Rec w, {int? alone}) {
+    final l = out.lastOrNull;
+    if (l != null && l.blocks.length < 16 && l.sector == alone && listEquals(l.keys, k)) { l.blocks.add(w); } else { out.add((keys: k, sector: alone, blocks: [w])); }
   }
-  return out;
+  for (final b in blocks) {
+    final n = b['block'] as int, w = {'block': n, 'data': b['data']}, was = by[n];
+    void not(String why) => (no[why] ??= []).add(n);
+    if (b['data'] == null) { not('The copy doesn’t have them, because no key opened them.'); continue; }
+    if (was?['data'] == b['data'] && !(classic && isTrailer(n))) { same.add(n); continue; }
+    if (!classic) { put(const [], w); continue; }
+    final may = mayWrite(to, n), known = {for (final x in by.values) if (x['key'] != null && sectorOf(x['block'] as int) == sectorOf(n)) x['key_type'] as String? ?? 'a': x['key'] as String};
+    if (known.isEmpty) { not('None of the keys opens them.'); continue; }
+    if (may == '') { not('The card’s rules let nobody write them.'); continue; }
+    final t = (may ?? known.keys.first).split('').where(known.containsKey).firstOrNull;
+    t != null ? put([(known[t]!, t)], w) : put([for (final k in all) (k, may!)], w, alone: sectorOf(n));
+  }
+  return (lots: out, no: no, same: same);
+}
+
+/// 1, 2, 5 and 8 to 12.
+String ranges(List<int> l) {
+  final a = [...l]..sort(), out = <String>[];
+  for (var i = 0; i < a.length;) { var j = i; while (j + 1 < a.length && a[j + 1] == a[j] + 1) { j++; } if (j - i < 2) { out.addAll([for (var k = i; k <= j; k++) '${a[k]}']); } else { out.add('${a[i]} to ${a[j]}'); } i = j + 1; }
+  return out.length < 2 ? out.join() : '${out.take(out.length - 1).join(', ')} and ${out.last}';
+}
+String _blocks(List<int> l) => '${l.length == 1 ? 'Block' : 'Blocks'} ${ranges(l)}';
+String _them(String why, int n) => n > 1 ? why : why.replaceAll('them', 'it');
+
+/// A key being typed, with a count of its digits. [add] gets it once all 12 are there.
+class _KeyField extends StatefulWidget {
+  const _KeyField(this.add);
+  final ValueChanged<String> add;
+  @override
+  State<_KeyField> createState() => _KeyFieldState();
+}
+
+class _KeyFieldState extends State<_KeyField> {
+  final c = TextEditingController();
+  @override
+  void dispose() { c.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t, v = c.text.toLowerCase().replaceAll(RegExp(r'[\s:,-]'), ''), odd = v.contains(RegExp('[^0-9a-f]')), ok = !odd && v.length == 12;
+    void go() { if (!ok) return; c.clear(); setState(() {}); widget.add(v); }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(spacing: 8, children: [Expanded(child: Field(controller: c, hint: 'Key', data: true, onChanged: (_) => setState(() {}), onSubmit: (_) => go())), Btn('Add', ok ? go : null, kind: Kind.outline)]),
+      const SizedBox(height: 4), Text(odd ? 'A key has only 0 to 9 and a to f' : '${v.length} of 12 digits', style: sans(12.5, c: odd || v.length > 12 ? t.stop : ok ? t.ok : t.dim)),
+    ]);
+  }
 }
 
 /// The RC522 on the board: watch, read, keep and write cards.
@@ -42,9 +100,8 @@ class _CardsPageState extends State<CardsPage> {
     if (mounted && (ModalRoute.of(context)?.isCurrent ?? false) && e['op'] == 'rfid.read' && f != null && e['result'] == 'done') await context.go(CardPage(f['name'] as String));
   }
   Future<void> addKey() async {
-    final v = await askText(context, 'A key you know', '12 digits, 0 to 9 and a to f', 'Add'), k = v == null ? null : bytesOf(v);
-    if (v == null || !mounted) return;
-    if (k == null || k.length != 12) return context.say('A key has 12 digits, 0 to 9 and a to f');
+    final k = await sheet<String>(context, 'A key you know', (x) => [Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: _KeyField((v) => Navigator.pop(x, v)))]);
+    if (k == null || !mounted) return;
     if (keys.length >= 16) return context.say('The board takes 16 keys at a time');
     setState(() { if (!keys.contains(k)) keys.add(k); });
   }
@@ -205,10 +262,14 @@ class _CardPageState extends State<CardPage> {
       Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Row(children: [Btn('Write it', () { final b = bytesOf(c.text); b == null || b.length != size * 2 ? s.say('This block has exactly $size bytes') : Navigator.pop(s, b); }, icon: LucideIcons.penLine, wide: true)])),
     ]);
     if (v == null || !mounted) return;
-    final lot = lots(k, k['uid'] as String, only: [{...x, 'data': v}]).single;
-    Rec? e;
-    await attempt(context, () async => e = await Bench.it.run('rfid.write', name: k['uid'] as String, args: {'uid': k['uid'], 'blocks': lot.blocks, 'key': ?lot.key, 'key_type': ?lot.type}));
-    if (e?['result'] == 'done' && mounted) await keep({...k, 'read': [for (final b in recs(k['read'])) b['block'] == x['block'] ? {...b, 'data': v} : b]});
+    final n = x['block'] as int, p = lots(k, [{'block': n, 'data': v}]);
+    if (p.same.isNotEmpty) return context.say('The block holds exactly this already');
+    if (p.no.isNotEmpty) return context.say(_them(p.no.keys.first, 1));
+    await attempt(context, () async {
+      final r = await writeLots(k['uid'] as String, p.lots, (_) {}, () => mounted);
+      if (!mounted) return;
+      if (r.wrote.contains(n)) { await keep(written(k, p.lots, r.wrote)); } else { context.say(r.stop ?? 'None of the keys may write this block'); }
+    });
   }
 }
 
@@ -216,7 +277,7 @@ class _CardPageState extends State<CardPage> {
 String onReader(Bench b, String uid) => b.s['stranger'] != null ? 'Another card is on the reader, ${b.s['stranger']}. Lay card $uid on it.'
     : recs(b.s['tags']).any((x) => x['here'] == true) ? 'Leave the card there.' : 'No card seen yet. Lay card $uid on the reader.';
 
-/// Puts a card's contents on a card: this one again, or another.
+/// Puts a card's contents on a card: this one again, or another. The other card is read first, which shows its keys and what it allows.
 class WritePage extends StatefulWidget {
   const WritePage(this.card, {super.key});
   final Rec card;
@@ -226,46 +287,81 @@ class WritePage extends StatefulWidget {
 
 class _WritePageState extends State<WritePage> {
   Rec? to;
-  final key = TextEditingController(text: 'ffffffffffff');
-  int done = 0;
-  bool writes = false;
-  Rec? end;
-  @override
-  void dispose() { key.dispose(); super.dispose(); }
+  /// Keys typed here. They go when the page closes.
+  final keys = <String>{};
+  int done = 0, total = 0;
+  bool reads = false, writes = false, shut = false;
+  String? why, stop;
+  /// Blocks no key could write, after every one was tried.
+  List<int> missed = const [];
 
+  bool get classic => widget.card['block_bytes'] == 16;
   bool get own => to?['uid'] == widget.card['uid'];
-  bool get fits => to != null && to!['size'] == widget.card['block_bytes'] && (to!['type'] == widget.card['type'] || (to!['blocks'] as int) >= (widget.card['blocks'] as int));
-  List<Lot> plan() => lots(widget.card, '${to?['uid']}', key: bytesOf(key.text) ?? '');
-  int get total => plan().fold(0, (n, l) => n + l.blocks.length);
+  bool get fits => to != null && to!['block_bytes'] == widget.card['block_bytes'] && (to!['type'] == widget.card['type'] || (to!['blocks'] as int) >= (widget.card['blocks'] as int));
+  Iterable<String> get known => {...keys, for (final b in recs(widget.card['read'])) ?b['key'] as String?};
 
-  Future<void> find() async { setState(() { to = null; end = null; done = 0; }); await Bench.it.start('rfid.scan'); }
+  Future<void> find() async {
+    setState(() { to = why = stop = null; done = total = 0; missed = const []; shut = false; reads = true; });
+    await attempt(context, () async {
+      // The board tries the usual keys by itself and takes 16 more.
+      final e = await Bench.it.run('rfid.read', args: {if (classic) 'keys': ?_some(known.where((k) => !_usual.contains(k)).take(16).toList())});
+      if (!mounted) return;
+      if (e['result'] != 'done' || e['file'] == null) return setState(() { shut = e['result'] == 'no_key'; why = e['why'] as String? ?? 'No card was read. Lay it on the reader and try again.'; });
+      final s = await Phone.ask<String>('board.card', e['file']);
+      await Bench.it.load();
+      if (mounted && s != null) setState(() => to = Rec.from(jsonDecode(s) as Map));
+    });
+    if (mounted) setState(() => reads = false);
+  }
+  List<String>? _some(List<String> l) => l.isEmpty ? null : l;
 
-  Future<void> write() async {
-    final all = plan(), uid = to!['uid'] as String;
-    if (widget.card['block_bytes'] == 16 && !own && bytesOf(key.text)?.length != 12) return context.say('A key has 12 digits, 0 to 9 and a to f');
-    if (!await sure(context, 'Write $total blocks to card $uid?', 'What those blocks hold now is gone afterwards. Only write cards that are yours or yours to test.', 'Write') || !mounted) return;
-    setState(() { writes = true; done = 0; end = null; });
-    await attempt(context, () async { final (e, d) = await writeLots(uid, all, (d) { if (mounted) setState(() => done = d); }, () => mounted); end = e; done = d; });
+  Future<void> write(List<Lot> all, int left) async {
+    final uid = to!['uid'] as String, n = all.fold(0, (n, l) => n + l.blocks.length);
+    if (!await sure(context, 'Write ${many(n, 'block')} to card $uid?', '${left == 0 ? '' : '${many(left, 'block')} can’t be written and ${left == 1 ? 'stays' : 'stay'} as ${left == 1 ? 'it is' : 'they are'}. '}What the others hold now is gone afterwards. A copy of the card is kept on this phone. Only write cards that are yours or yours to test.', 'Write') || !mounted) return;
+    setState(() { writes = true; done = 0; total = n; stop = null; missed = const []; });
+    await attempt(context, () async {
+      final r = await writeLots(uid, all, (d) { if (mounted) setState(() => done = d); }, () => mounted);
+      // What was written counts as the same from now on, so another try does only the rest.
+      to = written(to!, all, r.wrote); done = r.wrote.length; stop = r.stop; missed = r.shut;
+    });
     if (mounted) setState(() => writes = false);
   }
 
   @override
   Widget build(BuildContext context) => BenchPage(title: 'Write to a card', needs: 'rfid.write', build: (context, chip, b) {
-    final t = context.t, here = b.runsOne({'rfid.scan'}) ? recs(b.s['tags']).where((x) => x['here'] == true).firstOrNull : null, classic = widget.card['block_bytes'] == 16, good = end?['result'] == 'done' && !writes && done > 0;
-    // The first card that is laid down is the one. It's named before anything is written.
-    if (here != null && to == null) { WidgetsBinding.instance.addPostFrameCallback((_) { if (!mounted || to != null) return; setState(() => to = here); Phone.ask('board.stop').ignore(); }); }
+    final t = context.t, k = to, gone = b.parts != null && b.parts!['rfid'] == null, busy = reads || writes, src = recs(widget.card['read']).where((x) => writable(widget.card, x['block'] as int)).toList();
+    final p = k != null && fits ? lots(k, src, keys: known) : null, n = p?.lots.fold(0, (n, l) => n + l.blocks.length) ?? 0, left = p?.no.values.fold(0, (n, l) => n + l.length) ?? 0;
+    final tries = [for (final l in p?.lots ?? const <Lot>[]) if (l.keys.length > 1) l], ended = total > 0 && !writes, good = ended && stop == null && missed.isEmpty;
+    final asks = classic && !busy && (shut || p != null && (p.no.keys.any((w) => w.startsWith('None')) || tries.isNotEmpty));
+    Widget line(String s, {Color? c}) => Padding(padding: const EdgeInsets.only(top: 6), child: Text(s, style: sans(14, c: c ?? t.dim)));
     return Page(
       title: 'Write to a card', actions: [chip],
-      bottom: b.runs || writes ? _bar(context, [Btn('Writing', null, wide: true, busy: true)]) : [if (to == null) _go(context, 'Find the card', find, icon: LucideIcons.nfc) else ...[Btn('Another card', () => attempt(context, find), kind: Kind.outline, wide: true), Btn('Write', fits ? write : null, icon: LucideIcons.penLine, wide: true)]],
+      bottom: b.runs || busy ? _bar(context, [Btn(writes ? 'Writing' : 'Reading', null, wide: true, busy: true)]) : [
+        if (k == null) _go(context, 'Read the card', gone ? null : find, icon: LucideIcons.nfc)
+        else ...[Btn('Another card', gone ? null : find, kind: Kind.outline, wide: true), Btn(ended && n > 0 ? 'Write the rest' : 'Write', n > 0 && !gone ? () => write(p!.lots, left) : null, icon: LucideIcons.penLine, wide: true)],
+      ],
       children: [
+        if (gone) const Note('The RC522 reader isn’t plugged in, or a wire is loose.', state: 'wait', icon: LucideIcons.circleAlert),
         const SizedBox(height: 14),
-        Stage(1, 'The card to write', state: to != null ? 'ok' : 'now', child: Text(to == null ? b.runsOne({'rfid.scan'}) ? 'Lay it on the reader.' : 'Press Find the card, then lay it on the reader.' : '${to!['uid']}, ${cardName(to!['type'])}${own ? '. The same card' : ''}', style: sans(14, c: t.dim))),
-        Stage(2, 'What to write', state: to == null ? 'next' : fits ? good ? 'ok' : 'now' : 'stop', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(to != null && !fits ? 'This card is of another kind or too small.' : '${to == null ? 'Everything that was read' : '$total blocks'}, without the maker’s block${classic ? ' and the keys' : ', locks and passwords'}. Its ID stays its own.', style: sans(14, c: to != null && !fits ? t.stop : t.dim)),
-          if (to != null && fits && classic && !own) ...[const SizedBox(height: 10), Text('Key of the card you write', style: sans(13, w: 500, c: t.dim)), const SizedBox(height: 5), Field(controller: key, data: true, onChanged: (_) => setState(() {})), const SizedBox(height: 4), Text('New cards have ffffffffffff.', style: sans(12.5, c: t.dim))],
+        Stage(1, 'The card to write', state: k != null ? 'ok' : why != null && !reads ? 'stop' : 'now', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(k != null ? '${k['uid']}, ${cardName(k['type'])}${own ? '. The same card' : ''}. A copy of it is kept.' : reads ? 'Lay it on the reader and leave it there.' : why ?? 'It’s read first, to find its keys and see what it allows.', style: sans(14, c: why != null && k == null && !reads ? t.wait : t.dim)),
+          if (shut && asks) ...[const SizedBox(height: 10), _KeyField((v) { keys.add(v); find(); })],
         ])),
-        Stage(3, good ? 'Done' : 'Write and check', last: true, state: good ? 'ok' : writes ? 'now' : end != null && end!['result'] != 'done' ? 'stop' : 'next', child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(good ? '$done blocks written and read back.' : end != null && !writes ? '${end!['why'] ?? 'It stopped.'} $done of $total blocks were written.' : writes ? '${onReader(b, '${to!['uid']}')} $done of $total' : 'Every block is read back after writing.', style: sans(14, c: t.dim)),
+        Stage(2, 'What to write', state: k == null ? 'next' : !fits ? 'stop' : good ? 'ok' : 'now', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(k != null && !fits ? 'This card is of another kind or too small.' : '${p == null ? 'Everything that was read' : n == 0 ? left == 0 ? 'The card holds all of it' : 'Nothing that can be written' : '$n of ${many(src.length, 'block')}'}, without the maker’s block${classic ? ' and the keys' : ', locks and passwords'}. Its ID stays its own.', style: sans(14, c: k != null && !fits ? t.stop : t.dim)),
+          if (p != null && p.same.isNotEmpty && n + left > 0) line('${many(p.same.length, 'block')} already ${p.same.length == 1 ? 'holds' : 'hold'} the same.'),
+          if (p != null) for (final x in p.no.entries) line('${_blocks(x.value)} can’t be written. ${_them(x.key, x.value.length)}', c: t.wait),
+          if (tries.isNotEmpty && !writes && missed.isEmpty) line('${_blocks([for (final l in tries) for (final x in l.blocks) x['block'] as int])} can only be written with the sector’s other key, which reading doesn’t show. The known keys are tried. Without the right one, the rest is still written.', c: t.wait),
+          if (asks && !shut) ...[
+            const SizedBox(height: 10), Text('Another key you know', style: sans(13, w: 500, c: t.dim)), const SizedBox(height: 5),
+            _KeyField((v) { keys.add(v); p!.no.keys.any((w) => w.startsWith('None')) ? find() : setState(() => missed = const []); }),
+            if (keys.isNotEmpty) line('Added: ${keys.join(', ')}'),
+          ],
+        ])),
+        Stage(3, good ? 'Done' : 'Write and check', last: true, state: good ? 'ok' : writes ? 'now' : ended ? 'stop' : 'next', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(writes ? '${onReader(b, '${k!['uid']}')} $done of $total' : good ? '${many(done, 'block')} written and read back.' : ended ? '$done of $total blocks were written and read back.' : 'Every block is read back after writing.', style: sans(14, c: t.dim)),
+          if (ended && stop != null) line(stop!, c: t.stop),
+          if (ended && missed.isNotEmpty) line('${_blocks(missed)} ${missed.length == 1 ? 'stays' : 'stay'} as before. None of the known keys may write there.', c: t.stop),
           if (writes) Padding(padding: const EdgeInsets.only(top: 8), child: LinearProgressIndicator(value: total == 0 ? 0 : done / total, minHeight: 3, color: t.ink, backgroundColor: t.p3)),
         ])),
         if (good && !own) const Note('A door that checks the card’s ID still tells the two apart.'),

@@ -52,8 +52,10 @@ bool _listed(Rec card) {
 ({List<int> bytes, Set<int> blocks})? message(Rec card) {
   final where = <int>[], classic = card['block_bytes'] == 16;
   if (classic) {
-    if (!_listed(card)) return null;
-    final l = [..._at(card, 1)!.skip(2), ..._at(card, 2)!];
+    // Some cards are sold with a wrong check sum in the list. Where sector 0 has the list's public key, the sectors with the NFC key are what counts.
+    final by = {for (final b in recs(card['read'])) b['block']: b['key_type'] == 'a' ? b['key'] : null}, t = _at(card, 3), sure = _listed(card);
+    if (!sure && (t == null || t[9] & 0x80 == 0 || by[3] != _list)) return null;
+    final l = sure ? [..._at(card, 1)!.skip(2), ..._at(card, 2)!] : [for (var s = 1; s < 16; s++) ...by[s * 4] == _nfc ? const [3, 0xe1] : const [0, 0]];
     for (var s = 1; s < 16; s++) { if (l[s * 2 - 2] == 3 && l[s * 2 - 1] == 0xe1) where.addAll([s * 4, s * 4 + 1, s * 4 + 2]); }
   } else {
     final c = _at(card, 3);
