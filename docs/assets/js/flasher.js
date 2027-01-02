@@ -1,8 +1,8 @@
 // The flasher on board/flash.md. Nothing leaves this page: files come from this site or your disk and go to the board.
-import { Link, fits, readImage, revision } from "./board.js";
+import { Link, SPEED, fits, readImage, revision } from "./board.js";
+import { Live } from "./live.js";
 
 const here = (path) => new URL(path, import.meta.url).href;
-const SPEED = 921600;
 const WCH = [{ usbVendorId: 0x1a86 }]; // the serial chip behind the board's USB-C port
 const phone = /Android/i.test(navigator.userAgent);
 const root = document.getElementById("flasher");
@@ -11,34 +11,33 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const button = (text, onclick, main) => { const b = el("button", text, `md-button${main ? " md-button--primary" : ""}`); b.type = "button"; b.onclick = onclick; return b; };
 const mb = (n) => `${(n / 1e6).toFixed(1)} MB`;
 
-let files = [], version = "", port = null, loader = null, transport = null, chip = 0, pick = null, busy = false, lines = [];
+let files = [], version = "", port = null, loader = null, transport = null, chip = 0, pick = null, busy = false, link = null;
 
-const source = el("div"), status = el("p"), bar = el("progress"), actions = el("p", "", "fl-actions"), log = el("details");
-const logText = el("pre");
+const source = el("div"), status = el("p"), bar = el("progress"), actions = el("p", "", "fl-actions");
 status.setAttribute("role", "status");
 bar.max = 100; bar.hidden = true; bar.setAttribute("aria-label", "Progress");
-log.append(el("summary", "Technical log"), logText); log.hidden = true;
 
 function say(text, tone = "") { status.textContent = text; status.className = tone; }
-function note(line) { lines.push(line); if (lines.length > 400) lines.shift(); logText.textContent = lines.join("\n"); log.hidden = false; }
+const note = (text) => live.line(text, "is-raw");
 function progress(percent) { bar.hidden = percent == null; if (percent != null) bar.value = percent; }
 function offer(...buttons) { actions.replaceChildren(...buttons); }
 
 /** Runs one step. Only one at a time, and a failure always ends with the port closed and a way on. */
 async function step(work) {
   if (busy) return;
-  busy = true; offer(); source.inert = true;
+  busy = true; offer(); source.inert = true; live.hold(true);
   let awake = null;
   try { awake = await navigator.wakeLock?.request("screen"); } catch { /* the screen may turn off */ }
   try { await work(); } catch (e) {
     await release();
+    if (link?.lost) await hangUp();
     progress(null);
     note(String(e?.stack || e));
     if (e?.name === "NotFoundError") say("No board chosen.");
     else say(explain(e), "is-stop");
     start();
   } finally {
-    busy = false; source.inert = false;
+    busy = false; source.inert = false; live.hold(false);
     awake?.release().catch(() => {});
   }
 }
@@ -67,8 +66,9 @@ async function choosePort() {
 }
 
 const connect = () => step(async () => {
-  lines = [];
-  port = await choosePort();
+  const chosen = await choosePort();
+  await hangUp();
+  port = chosen;
   say("Connecting…");
   const { ESPLoader, Transport } = await import(here("../vendor/esptool.js"));
   transport = new Transport(port);
@@ -126,58 +126,86 @@ const write = () => step(async () => {
   progress(null);
   say("Written and checked. Starting the board…");
   await restart();
+  await open();
   await ask(true);
 });
 const hold = (e) => e.preventDefault();
 
-async function open() {
-  await port.open({ baudRate: SPEED, bufferSize: 65536 });
+/** Opens the chosen port for the running firmware, and the live view with it. */
+async function open(baudRate = SPEED) {
+  await hangUp();
+  await port.open({ baudRate, bufferSize: 65536 });
   await port.setSignals({ dataTerminalReady: false, requestToSend: false });
-  return new Link(port);
+  link = new Link(port, live.hear);
+  live.speed.value = baudRate;
+  live.attach(link);
 }
 
-/** Asks the running firmware how the board's second chip, the radio, is doing. */
+async function hangUp() {
+  const old = link; link = null;
+  if (!old) return;
+  live.attach(null);
+  await old.close(); // without the page, the board locks itself after 10 seconds
+}
+
+/** Asks the running firmware how the board's second chip, the radio, is doing. The port stays open for the live view. */
 async function ask(fresh) {
-  const link = await open();
-  let hello;
-  try { hello = await link.hello(() => say(`${fresh ? "Written and checked" : "The board runs"}. The radio chip is starting, which can take 30 seconds…`)); } finally { await link.close(); }
+  const hello = await link.hello(() => say(`${fresh ? "Written and checked" : "The board runs"}. The radio chip is starting, which can take 30 seconds…`));
+  if (link.lost) throw link.lost;
   const first = fresh ? "The firmware is written and checked" : "The board runs";
+  const again = () => offer(button("Check the board", check, true), button("Start over", over));
   if (!hello) {
-    say(`${fresh ? `${first}, but the` : "The"} board doesn't answer yet. Unplug it, plug it in, and check it again.`, "is-wait");
-    return offer(button("Check the board", check, true), button("Start over", start));
+    say(`${fresh ? `${first}, but the` : "The"} board doesn't answer yet. Unplug it, plug it in, and check it again. Anything it sends shows in the live view.`, "is-wait");
+    return again();
   }
-  note(`Firmware ${hello.fw}, radio ${hello.radio?.state} ${hello.radio?.fw ?? ""}`);
-  if (hello.radio?.state === "ready") { say(`Firmware ${hello.fw} runs, and the radio chip is ready. You can unplug the board.`, "is-ok"); return offer(button("Start over", start)); }
+  const runs = `${first}${fresh ? "" : ` firmware ${hello.fw}`}`;
+  if (hello.radio?.state === "ready") { say(`Firmware ${hello.fw} runs, and the radio chip is ready. You can unplug the board.`, "is-ok"); return offer(button("Start over", over)); }
   if (hello.radio?.state === "outdated") {
-    say(`${first}${fresh ? "" : ` firmware ${hello.fw}`}. The radio chip still needs its own update.`, "is-wait");
-    return offer(button("Update the radio chip", radio, true), button("Later", start));
+    say(`${runs}. The radio chip still needs its own update.`, "is-wait");
+    return offer(button("Update the radio chip", radio, true), button("Later", over));
   }
-  if (hello.radio?.state !== "offline") {
-    say(`${first}${fresh ? "" : ` firmware ${hello.fw}`}. The radio chip is still busy. Check the board again in a minute.`, "is-wait");
-    return offer(button("Check the board", check, true), button("Start over", start));
-  }
-  say(`${first}${fresh ? "" : ` firmware ${hello.fw}`}, but the radio chip doesn't answer. It may have to be flashed by wire, as described below.`, "is-wait");
-  offer(button("Check the board", check, true), button("Start over", start));
+  if (hello.radio?.state !== "offline") { say(`${runs}. The radio chip is still busy. Check the board again in a minute.`, "is-wait"); return again(); }
+  say(`${runs}, but the radio chip doesn't answer. The live view shows what the board reports about it. It may have to be flashed by wire, as described below.`, "is-wait");
+  again();
 }
 
-const check = () => step(async () => { lines = []; port = await choosePort(); say("Asking the board…"); await ask(false); });
+const check = () => step(async () => {
+  if (!link || link.lost) { port = await choosePort(); await open(); }
+  say("Asking the board…");
+  await ask(false);
+});
 
 const radio = () => step(async () => {
   say("Updating the radio chip. Keep the cable in and this page open.");
-  const link = await open();
   window.addEventListener("beforeunload", hold);
   let now;
   try {
+    if (!link || link.lost) await open();
     if (!(await link.hello())) throw new Error("The board doesn't answer. Unplug it, plug it in, and check it again.");
     now = await link.updateRadio(progress);
-  } finally { window.removeEventListener("beforeunload", hold); await link.close(); }
+  } finally { window.removeEventListener("beforeunload", hold); }
   progress(null);
   say(`Done. Firmware ${now.fw} runs, and the radio chip is ready. You can unplug the board.`, "is-ok");
-  offer(button("Start over", start));
+  offer(button("Start over", over));
 });
 
+const live = new Live({
+  radio,
+  lost: () => { if (!busy) step(async () => { await hangUp(); say("The connection to the board broke off. Plug it in and open the live view again.", "is-wait"); start(); }); },
+  disconnect: () => step(async () => { await hangUp(); say("Disconnected."); start(); }),
+  speed: (baud) => step(async () => { await open(baud); live.line(`Listening at ${baud} baud`, "is-raw"); say(baud === SPEED ? "Connected." : "Listening for start-up text. Restart the board to see it. Commands need the other speed.", baud === SPEED ? "is-ok" : ""); start(); }),
+  restart: () => step(async () => {
+    live.line("Restarting the board", "is-raw");
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true }); // holds the chip's reset line
+    await new Promise((done) => setTimeout(done, 100));
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    say("Restarted. The live view shows what the board sends."); start();
+  }),
+});
+const over = () => step(async () => { await hangUp(); say(""); start(); });
+
 function start() {
-  offer(button("Connect the board", connect, files.length > 0), button("Check a flashed board", check));
+  offer(button("Connect the board", connect, files.length > 0), ...(link ? [] : [button("Open the live view", check)]));
 }
 
 const input = el("input"); input.type = "file"; input.accept = ".bin"; input.multiple = true; input.id = "fl-file"; input.hidden = true;
@@ -211,6 +239,6 @@ async function main() {
     files = list.files.map((f) => ({ ...f, url: here(`../firmware/${encodeURIComponent(f.name)}`) }));
   } catch { /* no release with board files yet */ }
   show(); start();
-  root.replaceChildren(source, status, bar, actions, log);
+  root.replaceChildren(source, status, bar, actions, live.root);
 }
 if (root) main();

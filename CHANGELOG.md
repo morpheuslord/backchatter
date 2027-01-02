@@ -41,7 +41,7 @@ Updating from 1.0.0 needs only the new version number. From `1.0.0-dev1`, every 
 
 For the Waveshare ESP32-P4-NANO. It now carries the same version number as the app and the server.
 
-- **Every release has the firmware files.** You can [flash the board from your browser](https://morpheuslord.github.io/backchatter/board/flash/).
+- **Every release has the firmware files.** You can [flash the board from your browser](https://morpheuslord.github.io/backchatter/board/flash/). The same page shows live what the board sends, as text, hex or binary, and takes commands.
 - **New Wi-Fi tools:** a list of devices in range, a monitor for whole channels, and sending of test frames. The board refuses frames that disconnect others.
 - **Bluetooth LE:** find devices, read what one offers, and send your own broadcast.
 - **RFID with an RC522 reader:** find, read and write 13.56 MHz tags. [Wiring](https://morpheuslord.github.io/backchatter/board/wiring/)

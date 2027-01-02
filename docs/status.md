@@ -52,7 +52,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 |---|---|
 | Message format, commands, locks, frame parsers | <span class="is-ok">Tested in the simulator</span> |
 | Firmware for both chips | <span class="is-wait">The main chip's runs on one board.</span> The radio chip's has never run |
-| [Flashing from the browser](board/flash.md#from-the-browser) | <span class="is-wait">Tested with a simulated board only</span> |
+| [Flashing](board/flash.md#from-the-browser) and [live view](board/flash.md#live-view) in the browser | <span class="is-wait">Tested with a simulated board only</span> |
 | New tools of firmware 1.0.1 | <span class="is-wait">Tested in the simulator.</span> The app's pages for them passed their tests with a simulated board |
 | Reading cards with the RC522 | <span class="is-ok">Works on a real board,</span> with one MIFARE Classic card |
 | Radio, radio update, writing to cards, display, USB test | <span class="is-no">Not seen working on a real board</span> |
