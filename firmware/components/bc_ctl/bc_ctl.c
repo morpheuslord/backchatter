@@ -29,18 +29,22 @@ static const char *const USB_NAME[] = {"keyboard", "storage", "serial"};
 
 // ---- sending ----
 
-static bool send_frame(bc_ctl_t *c, uint8_t type, const void *payload, size_t len)
+static bool send_wire(bc_ctl_t *c, uint8_t type, const void *payload, size_t len, bool droppable)
 {
     size_t n = bc_frame_encode(type, c->seq, payload, len, c->wire, sizeof(c->wire));
     if (!n) {
         return false;
     }
-    bool droppable = type == BC_T_PACKET || type == BC_T_SAMPLES || type == BC_T_LOG;
     if (!c->ops.send(c->ops.ctx, c->wire, n, droppable)) {
         return false;
     }
     c->seq++;
     return true;
+}
+
+static bool send_frame(bc_ctl_t *c, uint8_t type, const void *payload, size_t len)
+{
+    return send_wire(c, type, payload, len, type == BC_T_PACKET || type == BC_T_SAMPLES || type == BC_T_LOG);
 }
 
 static void send_json(bc_ctl_t *c, uint8_t type, cJSON *o)
@@ -198,6 +202,7 @@ static void send_usb(bc_ctl_t *c, const char *phase)
     cJSON *o = event(c, "usb");
     cJSON_AddNumberToObject(o, "job", c->job_id);
     cJSON_AddStringToObject(o, "as", USB_NAME[c->usb.as]);
+    cJSON_AddStringToObject(o, "port", c->usb.pins ? "pins" : "socket");
     snprintf(id, sizeof(id), "0x%04x", c->usb.vid);
     cJSON_AddStringToObject(o, "vid", id);
     snprintf(id, sizeof(id), "0x%04x", c->usb.pid);
@@ -794,6 +799,11 @@ static err_t cmd_usb_test(bc_ctl_t *c, const cJSON *in, cJSON *out)
         return FAIL("bad_request", "as must be keyboard, storage or serial");
     }
     cfg.as = (bc_usb_as_t)i;
+    const cJSON *port = cJSON_GetObjectItemCaseSensitive(in, "port");
+    cfg.pins = cJSON_IsString(port) && !strcmp(port->valuestring, "pins");
+    if (port && !cfg.pins && !(cJSON_IsString(port) && !strcmp(port->valuestring, "socket"))) {
+        return FAIL("bad_request", "port must be socket or pins");
+    }
     if (!get_hex16(in, "vid", 0x303a, &cfg.vid) || !get_hex16(in, "pid", 0x4001 + i, &cfg.pid)) {
         return FAIL("bad_request", "vid and pid must look like 0x1234");
     }
@@ -1167,6 +1177,16 @@ static void report_ap(bc_ctl_t *c, const bc_rec_t *r, const uint8_t *f)
     cJSON_AddNumberToObject(o, "rssi", r->rssi);
     cJSON_AddStringToObject(o, "security", ap.security);
     cJSON_AddBoolToObject(o, "hidden", ap.hidden);
+    cJSON_AddBoolToObject(o, "tkip", (ap.ciphers | ap.group) & BC_CIPHER_TKIP);
+    if (ap.rsn) {
+        cJSON_AddStringToObject(o, "pmf", ap.pmf == 2 ? "required" : ap.pmf ? "optional" : "none");
+    } else {
+        cJSON_AddNullToObject(o, "pmf");
+    }
+    cJSON_AddBoolToObject(o, "wps", ap.wps);
+    if (ap.wps) {
+        cJSON_AddBoolToObject(o, "wps_locked", ap.wps_locked);
+    }
     send_json(c, BC_T_EVENT, o);
 }
 
@@ -1506,8 +1526,9 @@ void bc_ctl_radio_records(bc_ctl_t *c, const uint8_t *data, size_t len)
         if (whole > len || r.len > BC_SNAPLEN) {
             return;
         }
-        // Late frames from a job that is over go nowhere.
-        if (c->lab_open && c->job && c->phase != BC_PHASE_STOPPING) {
+        // Late frames from a job that is over go nowhere, but a capture still
+        // gets those that were on their way when it was stopped.
+        if (c->lab_open && c->job && (c->phase != BC_PHASE_STOPPING || c->job == BC_JOB_WIFI_CAPTURE)) {
             const uint8_t *f = data + sizeof(r);
             if (c->job == BC_JOB_WIFI_SURVEY && r.source == BC_SRC_WIFI) {
                 report_ap(c, &r, f);
@@ -1522,7 +1543,9 @@ void bc_ctl_radio_records(bc_ctl_t *c, const uint8_t *data, size_t len)
                 report_gatt(c, &r, f);
             } else if (((c->job == BC_JOB_WIFI_CAPTURE || c->job == BC_JOB_WIFI_MONITOR || c->job == BC_JOB_WIFI_SEND) && r.source == BC_SRC_WIFI)
                        || (c->job == BC_JOB_ZB_CAPTURE && r.source == BC_SRC_ZIGBEE)) {
-                c->lost += !send_frame(c, BC_T_PACKET, data, whole);
+                bool must = r.source == BC_SRC_WIFI
+                    && bc_wifi_must_keep(c->job == BC_JOB_WIFI_CAPTURE ? BC_MODE_WIFI_CAPTURE : BC_MODE_WIFI_MONITOR, f, r.len);
+                c->lost += !send_wire(c, BC_T_PACKET, data, whole, !must);
             }
         }
         data += whole;

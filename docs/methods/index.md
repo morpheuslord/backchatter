@@ -92,12 +92,12 @@ Server methods were tested in running containers, with made-up data. None of the
 |---|---|---|
 | [Tag reading and writing](hardware.md#tag-reading-and-writing) | What an NFC tag or card says | <span class="is-no">No hardware yet</span> |
 | [USB descriptors](hardware.md#usb-descriptors) | What a stick or cable claims to be | <span class="is-no">No hardware yet</span> |
-| [Wi-Fi survey and capture](hardware.md#wi-fi-survey-and-capture) | Raw 2.4 GHz frames | <span class="is-no">No hardware yet</span> |
+| [Wi-Fi survey and capture](hardware.md#wi-fi-survey-and-capture) | Raw 2.4 GHz frames | <span class="is-ok">The survey works on a real board</span> |
 | [Wi-Fi devices and monitor](hardware.md#wi-fi-devices-and-monitor) | Who is in range, and everything on a channel | <span class="is-no">No hardware yet</span> |
 | [Wi-Fi sending](hardware.md#wi-fi-sending) | How networks and devices answer your frames | <span class="is-no">No hardware yet</span> |
-| [Bluetooth LE on the board](hardware.md#bluetooth-le-on-the-board) | What a device broadcasts and offers | <span class="is-no">No hardware yet</span> |
+| [Bluetooth LE on the board](hardware.md#bluetooth-le-on-the-board) | What a device broadcasts and offers | <span class="is-ok">Scans work on a real board</span> |
 | [RFID with the RC522](hardware.md#rfid-with-the-rc522) | The blocks of a 13.56 MHz tag | <span class="is-ok">Reading works on a real board</span> |
-| [Radio spectrum](hardware.md#radio-spectrum) | Signal strength around 2.4 GHz | <span class="is-no">No hardware yet</span> |
+| [Radio spectrum](hardware.md#radio-spectrum) | Signal strength around 2.4 GHz | <span class="is-wait">Records samples on a real board,</span> not checked |
 | [Zigbee and Thread capture](hardware.md#zigbee-and-thread-capture) | Raw smart home frames | <span class="is-no">No hardware yet</span> |
 | [USB policy test](hardware.md#usb-policy-test) | Whether a computer blocks unknown USB devices | <span class="is-no">No hardware yet</span> |
 

@@ -119,13 +119,27 @@ typedef struct {
     uint8_t channel; // 0 if the network did not say
     bool hidden;
     const char *security;
+    uint8_t ciphers;  // BC_CIPHER_*, between one device and the network
+    uint8_t group;    // BC_CIPHER_*, for everyone at once
+    uint8_t pmf;      // protected management frames: 0 no, 1 offered, 2 required
+    bool rsn;         // pmf means something
+    bool wpa1;        // the old WPA element is there
+    bool wps, wps_locked;
 } bc_ap_t;
+enum { BC_CIPHER_WEP = 1, BC_CIPHER_TKIP = 2, BC_CIPHER_CCMP = 4, BC_CIPHER_GCMP = 8 };
 
 int bc_wifi_kind(const uint8_t *f, size_t len);
 // True for a beacon or probe response that parsed cleanly.
 bool bc_wifi_parse_ap(const uint8_t *f, size_t len, bc_ap_t *out);
 // True if the frame was sent to, by, or inside this network.
 bool bc_wifi_matches(const uint8_t *f, size_t len, const uint8_t bssid[6]);
+
+// True for a message of a login (EAPOL: the 4-way handshake and 802.1X). Only the
+// readable ones. Key changes inside a running connection are encrypted.
+bool bc_wifi_is_login(const uint8_t *f, size_t len);
+// True for what a capture can't do without: logins, and the beacons of the one
+// network it is for. These go first when the link is full.
+bool bc_wifi_must_keep(uint8_t mode, const uint8_t *f, size_t len);
 
 // True if this job hands the frame over. keep is how many bytes of it. own is
 // this board's address. Both the radio chip and the simulator decide with this.

@@ -233,7 +233,8 @@ def test_usb():
     for host, want in (("allow", "accepted"), ("block", "refused"), ("none", "no_host")):
         with Sim("--host", host) as b:
             ok(b.command("lab.open", seconds=600))
-            ok(b.command("usb.test", **{"as": "keyboard"}))
+            assert b.command("usb.test", **{"as": "keyboard", "port": "usb-c"})["err"] == "bad_request"
+            ok(b.command("usb.test", **{"as": "keyboard", **({"port": "pins"} if host == "block" else {})}))
             phases, end = [], time.monotonic() + 8
             while want not in phases:
                 assert time.monotonic() < end, phases
@@ -244,6 +245,7 @@ def test_usb():
                     continue
                 if k == bcctl.EVENT and e["ev"] == "usb":
                     phases.append(e["phase"])
+                    assert e["port"] == ("pins" if host == "block" else "socket")
             assert phases == ["waiting"] + (["reading"] if host != "none" else []) + [want], phases
             typed = b.command("usb.type")
             assert typed["ok"] == (host == "allow")
@@ -269,6 +271,18 @@ def test_radio_update():
     with Sim("--radio", "offline") as b:
         ok(b.command("lab.open", seconds=600))
         assert b.command("wifi.survey")["err"] == "radio_offline"
+
+
+def test_bcctl_radio_update():
+    # Opening the port restarts the board, so its first messages are a hello and
+    # an outdated radio. They must not be taken for the end of the update.
+    sim = subprocess.Popen([SIM, "--fast", "--reset", "--radio", "outdated"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        run = subprocess.run([sys.executable, bcctl.__file__, sim.stdout.readline().strip(), "radio.update"],
+                             capture_output=True, text=True, timeout=30)
+    finally:
+        sim.kill()
+    assert '"phase": "restarting"' in run.stdout and "The radio update worked." in run.stdout, run.stdout + run.stderr
 
 
 def test_noise():

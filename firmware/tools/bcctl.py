@@ -195,6 +195,19 @@ class Pcap:
             self.file.close()
 
 
+def drain(board):
+    """Shows what came in so far, so that it isn't taken for an answer to the next command."""
+    while True:
+        try:
+            kind, body = board.inbox.get_nowait()
+        except queue.Empty:
+            return
+        if kind == EVENT:
+            print(json.dumps(body))
+        elif kind == LOG:
+            print(body.decode(errors="replace").rstrip(), file=sys.stderr)
+
+
 def watch(board, seconds):
     """Shows what the board says about itself. Nothing is started."""
     until = time.monotonic() + seconds
@@ -239,6 +252,7 @@ def main():
             break
         time.sleep(1)
         hello = board.command("hello")
+    drain(board) # its start-up messages, which look just like a restart after the update
     job = args.op not in NO_LAB
     if job:
         print(json.dumps(board.command("lab.open", seconds=seconds + 10)))
@@ -249,7 +263,7 @@ def main():
     tag = {"blocks": {}}
     seen, ended = None, False
     until = time.monotonic() + (seconds if job and reply["ok"] else 300 if args.op == "radio.update" and reply["ok"] else 0)
-    ping_at, asked, restarted = 0, False, False
+    ping_at, asked, restarted, outcome = 0, False, False, None
     try:
         while time.monotonic() < until:
             if job and time.monotonic() >= ping_at:
@@ -272,12 +286,14 @@ def main():
                     break
                 if args.op == "radio.update":
                     if body.get("phase") == "failed":
+                        outcome = "failed"
                         break
                     # The hello after the restart can get lost.
                     state = body.get("radio", {}).get("state")
                     restarted = restarted or body["ev"] == "hello" or (asked and state not in (None, "updating"))
                     asked = asked or body.get("phase") == "restarting"
                     if restarted and state in ("ready", "outdated"):
+                        outcome = state
                         break
             elif kind == PACKET and pcap:
                 pcap.add(parse_packet(body))
@@ -295,6 +311,11 @@ def main():
         if job:
             board.command("lab.close")
         board.close()
+        if args.op == "radio.update" and reply["ok"]:
+            print({"ready": "The radio update worked.",
+                   "outdated": "The radio chip still runs its old firmware. Run radio.update again.",
+                   "failed": "The radio update failed. Run radio.update again."}.get(outcome,
+                  "The update was not seen to finish. Ask for hello in a minute: radio.state should be ready."))
         if args.op.startswith("rfid.") and reply["ok"]:
             if not seen:
                 print("No card was seen. Lay it flat on the reader's antenna and try again.")

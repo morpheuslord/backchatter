@@ -6,7 +6,7 @@ Both parts are optional. The board finds them when they are plugged in, and ever
 
     5 V damages the reader and the board. Go by the names printed on the boards, and check every wire before you connect power.
 
-The pin numbers come from [a published pin list](https://www.espboards.dev/esp32/waveshare-esp32-p4-nano/). P1 is the header with the SDA and SCL pins. The reader works on a real board wired like this. The display hasn't worked on one yet.
+The pin numbers come from [a published pin list](https://www.espboards.dev/esp32/waveshare-esp32-p4-nano/). P1 is the header with the SDA and SCL pins. The reader works on a real board wired like this. The one display connected so far wasn't found, and nobody knows yet whether the display or the wiring is at fault.
 
 ## RC522 reader
 
@@ -50,7 +50,15 @@ In the app, **Aux board** shows both parts under **On its pins**. From a compute
 
 ## USB test cable
 
-The phone takes the USB-C port, so the USB policy test uses a second cable on the header pins.
+The USB rules test uses the board's **USB-A socket**. The USB-C port can't do it, because it leads to the serial chip.
+
+Take a USB-A to USB-A cable and **cut its red (5 V) wire**. White, green and black stay connected. Plug one end into the socket and the other into the computer under test, then start the test.
+
+!!! danger "Never use the cable with its red wire intact"
+
+    The socket always puts out 5 V, and the firmware can't turn that off. With the red wire connected, the board pushes power into the computer's port.
+
+Without such a cable, use the header pins and start the test with `port=pins`:
 
 | Cable | Header |
 |---|---|
@@ -58,7 +66,3 @@ The phone takes the USB-C port, so the USB policy test uses a second cable on th
 | D+ (green) | GPIO27 |
 | Ground (black) | GND |
 | 5 V (red) | Leave unconnected |
-
-!!! danger "Leave the red wire off"
-
-    The phone already powers the board. Connecting the computer's 5 V would tie two power supplies together.

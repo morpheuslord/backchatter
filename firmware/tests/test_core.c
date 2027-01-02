@@ -91,6 +91,37 @@ static void test_wifi(void)
     CHECK(!strcmp(SEC(RSN("\1"), true), "enterprise"));
     CHECK(!strcmp(SEC("\0\1A\x30\x16\1\0\0\x0f\xac\4\1\0\0\x0f\xac\4\2\0\0\x0f\xac\2\0\x0f\xac\x08", true), "wpa2/wpa3"));
     CHECK(!strcmp(SEC("\0\1A\xdd\4\0\x50\xf2\1", true), "wpa"));
+
+    // TKIP for the group only, frame protection offered, WPS there and locked.
+    static const char MIXED[] = "\0\1A\x30\x14\1\0\0\x0f\xac\2\1\0\0\x0f\xac\4\1\0\0\x0f\xac\2\x80\0"
+                                "\xdd\x0e\0\x50\xf2\4\x10\x4a\0\1\x10\x10\x57\0\1\1";
+    n = make_beacon(f, MIXED, sizeof(MIXED) - 1, true);
+    CHECK(bc_wifi_parse_ap(f, n, &ap) && ap.ciphers == BC_CIPHER_CCMP && ap.group == BC_CIPHER_TKIP && ap.pmf == 1);
+    CHECK(ap.rsn && ap.wps && ap.wps_locked && !ap.wpa1);
+    static const char OLD[] = "\0\1A\xdd\x16\0\x50\xf2\1\1\0\0\x50\xf2\2\1\0\0\x50\xf2\0\1\0\0\x50\xf2\2";
+    n = make_beacon(f, OLD, sizeof(OLD) - 1, true); // its devices use the group's cipher
+    CHECK(bc_wifi_parse_ap(f, n, &ap) && ap.wpa1 && !ap.rsn && ap.ciphers == BC_CIPHER_TKIP && !ap.wps);
+
+    // Logins, plain, with a priority, and with the HT field. Encrypted ones don't count.
+    uint8_t login[60] = {0x08, 0x02};
+    memcpy(login + 24, "\xaa\xaa\3\0\0\0\x88\x8e", 8);
+    CHECK(bc_wifi_is_login(login, 32) && !bc_wifi_is_login(login, 31));
+    login[0] = 0x88;
+    CHECK(!bc_wifi_is_login(login, 60));
+    memcpy(login + 26, "\xaa\xaa\3\0\0\0\x88\x8e", 8);
+    login[24] = 0;
+    CHECK(bc_wifi_is_login(login, 60));
+    login[1] |= 0x80;
+    memcpy(login + 30, "\xaa\xaa\3\0\0\0\x88\x8e", 8);
+    CHECK(bc_wifi_is_login(login, 60));
+    login[24] = 0x80; // bundled with other packets
+    CHECK(!bc_wifi_is_login(login, 60));
+    memcpy(login + 44, "\xaa\xaa\3\0\0\0\x88\x8e", 8);
+    CHECK(bc_wifi_is_login(login, 52) && !bc_wifi_is_login(login, 51) && !bc_wifi_is_login(login, 25));
+    login[1] |= 0x40;
+    CHECK(!bc_wifi_is_login(login, 60));
+    CHECK(bc_wifi_must_keep(BC_MODE_WIFI_CAPTURE, f, n) && !bc_wifi_must_keep(BC_MODE_WIFI_MONITOR, f, n));
+
     n = make_beacon(f, "\0\0", 2, false);
     CHECK(bc_wifi_parse_ap(f, n, &ap) && ap.hidden);
     n = make_beacon(f, "\0\x21", 2, false);
@@ -142,6 +173,7 @@ static void test_fuzz_air(void)
         uint16_t pans[2];
         bc_wifi_parse_ap(f, n, &ap);
         bc_wifi_matches(f, n, any);
+        bc_wifi_is_login(f, n);
         bc_zb_pans(f, n, pans);
         bc_zb_matches(f, n, 7);
         bc_sta_t sta;

@@ -36,18 +36,43 @@ bool bc_wifi_matches(const uint8_t *f, size_t len, const uint8_t bssid[6])
 // Bits for the key types a security element offers.
 enum { AKM_PSK = 1, AKM_SAE = 2, AKM_OWE = 4, AKM_ENT = 8 };
 
-static int rsn_akms(const uint8_t *b, size_t len)
+static uint8_t cipher(const uint8_t *b, const uint8_t oui[3])
 {
-    static const uint8_t oui[3] = {0x00, 0x0f, 0xac};
-    size_t at = 2 + 4; // version, group cipher
-    if (at + 2 > len) {
+    if (memcmp(b, oui, 3)) {
         return 0;
     }
-    at += 2 + 4 * (size_t)rd16(b + at); // pairwise ciphers
+    switch (b[3]) {
+    case 1: case 5: return BC_CIPHER_WEP;
+    case 2: return BC_CIPHER_TKIP;
+    case 4: case 10: return BC_CIPHER_CCMP;
+    case 8: case 9: return BC_CIPHER_GCMP;
+    default: return 0;
+    }
+}
+
+// The RSN element, and after its four extra bytes the WPA one, share a layout:
+// version, group cipher, pairwise ciphers, key types, and RSN's capabilities.
+static int parse_suites(const uint8_t *b, size_t len, const uint8_t oui[3], bc_ap_t *out, bool rsn)
+{
+    size_t at = 2 + 4;
+    if (at > len) {
+        return 0;
+    }
+    uint8_t group = cipher(b + 2, oui);
+    out->group |= group;
     if (at + 2 > len) {
         return 0;
     }
     size_t n = rd16(b + at);
+    at += 2;
+    for (; n && at + 4 <= len; n--, at += 4) {
+        bool same = !memcmp(b + at, oui, 3) && b[at + 3] == 0; // "use the group cipher"
+        out->ciphers |= same ? group : cipher(b + at, oui);
+    }
+    if (n || at + 2 > len) {
+        return 0;
+    }
+    n = rd16(b + at);
     at += 2;
     int akms = 0;
     for (; n && at + 4 <= len; n--, at += 4) {
@@ -61,6 +86,10 @@ static int rsn_akms(const uint8_t *b, size_t len)
         default: akms |= AKM_ENT; break;
         }
     }
+    if (rsn && !n && at + 2 <= len) {
+        uint16_t caps = rd16(b + at);
+        out->pmf = caps & 0x40 ? 2 : caps & 0x80 ? 1 : 0;
+    }
     return akms;
 }
 
@@ -72,8 +101,9 @@ bool bc_wifi_parse_ap(const uint8_t *f, size_t len, bc_ap_t *out)
     }
     memset(out, 0, sizeof(*out));
     memcpy(out->bssid, f + 16, 6);
+    static const uint8_t ieee[3] = {0x00, 0x0f, 0xac}, microsoft[3] = {0x00, 0x50, 0xf2};
     bool privacy = rd16(f + 34) & 0x10;
-    bool rsn = false, wpa = false, seen_ssid = false;
+    bool seen_ssid = false;
     int akms = 0;
     for (size_t at = 36; at + 2 <= len;) {
         uint8_t id = f[at];
@@ -98,17 +128,30 @@ bool bc_wifi_parse_ap(const uint8_t *f, size_t len, bc_ap_t *out)
         } else if (id == 3 && n == 1 && b[0] >= 1 && b[0] <= 14) {
             out->channel = b[0];
         } else if (id == 48) {
-            rsn = true;
-            akms = rsn_akms(b, n);
+            out->rsn = true;
+            akms = parse_suites(b, n, ieee, out, true);
         } else if (id == 221 && n >= 4 && !memcmp(b, "\x00\x50\xf2\x01", 4)) {
-            wpa = true;
+            out->wpa1 = true;
+            parse_suites(b + 4, n - 4, microsoft, out, false);
+        } else if (id == 221 && n >= 4 && !memcmp(b, "\x00\x50\xf2\x04", 4)) {
+            out->wps = true;
+            for (size_t i = 4; i + 4 <= n;) { // big-endian: type, length, value
+                size_t k = (size_t)b[i + 2] << 8 | b[i + 3];
+                if (i + 4 + k > n) {
+                    break;
+                }
+                if (b[i] == 0x10 && b[i + 1] == 0x57 && k == 1) {
+                    out->wps_locked = b[i + 4] == 1;
+                }
+                i += 4 + k;
+            }
         }
         at += 2 + n;
     }
     if (!seen_ssid) {
         return false;
     }
-    if (rsn) {
+    if (out->rsn) {
         if (akms & AKM_OWE) {
             out->security = "owe";
         } else if ((akms & AKM_SAE) && (akms & AKM_PSK)) {
@@ -121,7 +164,10 @@ bool bc_wifi_parse_ap(const uint8_t *f, size_t len, bc_ap_t *out)
             out->security = "wpa2";
         }
     } else {
-        out->security = wpa ? "wpa" : privacy ? "wep" : "open";
+        out->security = out->wpa1 ? "wpa" : privacy ? "wep" : "open";
+        if (privacy && !out->wpa1) {
+            out->ciphers = out->group = BC_CIPHER_WEP;
+        }
     }
     return true;
 }
@@ -416,6 +462,29 @@ const char *bc_ble_send_refused(const uint8_t *d, size_t len)
         at += 1 + n;
     }
     return NULL;
+}
+
+bool bc_wifi_is_login(const uint8_t *f, size_t len)
+{
+    static const uint8_t llc[8] = {0xaa, 0xaa, 0x03, 0, 0, 0, 0x88, 0x8e};
+    // Data frames with a body that is not encrypted.
+    if (len < 24 || (f[0] & 0x4c) != 0x08 || (f[1] & 0x40)) {
+        return false;
+    }
+    size_t at = 24 + ((f[1] & 3) == 3 ? 6 : 0);
+    if (f[0] & 0x80) { // with a priority, and then maybe the HT field
+        if (at + 2 > len) {
+            return false;
+        }
+        bool bundled = f[at] & 0x80; // several packets in one frame, each with its own header
+        at += 2 + (f[1] & 0x80 ? 4 : 0) + (bundled ? 14 : 0);
+    }
+    return at + sizeof(llc) <= len && !memcmp(f + at, llc, sizeof(llc));
+}
+
+bool bc_wifi_must_keep(uint8_t mode, const uint8_t *f, size_t len)
+{
+    return bc_wifi_is_login(f, len) || (mode == BC_MODE_WIFI_CAPTURE && len && f[0] == 0x80);
 }
 
 // ---- what a job keeps ----
