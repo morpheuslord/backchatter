@@ -1,6 +1,53 @@
 # Changelog
 
-Dates are in UTC. The app and the server share one version number. The board's firmware counts separately.
+Dates are in UTC. The app, the server and, from 1.0.1 on, the board's firmware share one version number.
+
+## 1.0.1 (2027-01-02)
+
+Fixes for the app and the server, and a much larger board firmware. Update the app and the server in any order.
+
+### App: fixed
+
+- When the phone changed networks while watching, for example from Wi-Fi to mobile data, other apps could lose their internet until you turned watching off and on again.
+- With **Round places** on, exact places still went to your server with Bluetooth, tower and satellite scans. Now all are rounded to about 1 km. Places sent before the update stay exact on the server.
+- The server refused NFC tag reads with unused or unreadable bytes. What the app understood of a tag now arrives too.
+- Live forwarding sent the same records to your server again every few seconds.
+- Live forwarding and whole packets used your domain, even when the phone reached the server at its home address. A device there that never answers no longer holds up sending.
+- Whole packets could get lost without a message: after the first hour of watching, between two watch periods, and when you turned watching off during heavy traffic. The server now always learns how many were lost. Packets that 1.0.0 lost can't be brought back.
+- Whole packets lacked the first packet of every connection, including the question of each DNS lookup.
+- Whole packets went in short bursts, with pauses of up to a minute.
+- Records waited on the phone after you turned watching off during a live recording.
+- The app said **Up to date** while packets were still waiting.
+- The notification of a recording could stay on **Watching connections**, without **Mark** and **Stop**.
+
+### App: changed
+
+- **Send whole packets?** is asked until you answer, and Home shows a note until then. In 1.0.0, closing the question turned packets off without saying so. If you closed it or chose **Keep off** there, the app asks you once more. Nothing is sent before you agree.
+- Waiting packets are also sent while watching is off, every 15 minutes.
+- The phone's key store now has to confirm your fingerprint or PIN before the app or the Lab opens. If the key store fails twice, Android's normal prompt is enough, so a fault can't lock you out. This hasn't been tried on a phone.
+
+### Server
+
+- A backup from an older version, `1.0.0-dev1` included, can be restored into a newer server. A broken backup changes nothing, and the services start again either way.
+- One missing or damaged file no longer stops a backup or a restore. It is skipped, and the backup page says how many files were skipped and names the first five.
+- Pages work again within seconds after the database was away.
+- Records from `1.0.0-dev1` with odd numbers or Wi-Fi ids no longer break pages or the update. Evidence stays as it came.
+- Deleting records also deletes the app and server names beside their packets, and their lines in AI analyses. Removing a phone with its records also deletes the findings about it. Evidence, findings in collections and the AI's written answers stay.
+
+Updating from 1.0.0 needs only the new version number. From `1.0.0-dev1`, every browser signs in once more, and ports 3333 and 3443 are open on all addresses of the machine. `BIND` in `.env` narrows that to one address.
+
+### Board firmware
+
+For the Waveshare ESP32-P4-NANO. It now carries the same version number as the app and the server.
+
+- **Every release has the firmware files.** You can [flash the board from your browser](https://morpheuslord.github.io/backchatter/board/flash/).
+- **New Wi-Fi tools:** a list of devices in range, a monitor for whole channels, and sending of test frames. The board refuses frames that disconnect others.
+- **Bluetooth LE:** find devices, read what one offers, and send your own broadcast.
+- **RFID with an RC522 reader:** find, read and write 13.56 MHz tags. [Wiring](https://morpheuslord.github.io/backchatter/board/wiring/)
+- **Display with knob and buttons,** optional.
+- **Radio spectrum** around 2.4 GHz, experimental and receive only.
+
+Each new tool has a page in the app under **Aux board**, and runs from a computer too. None of this has run on a real board.
 
 ## 1.0.0 (2027-01-01)
 

@@ -38,11 +38,15 @@ You can change the other periods. Cleaning runs every night at 02:30. Records yo
 
 Bluetooth is mostly other people's phones, watches and earbuds. That is why those records are in no backup, search, export, collection or AI analysis either.
 
+## Deleting records
+
+Deleting records also deletes the app and server names beside their packets, and their lines in AI analyses. Removing a phone with its records also deletes the findings about it. Evidence, findings in collections and the AI's written answers stay.
+
 ## Backups
 
 Run `scripts/backup-key.sh`. It makes a key pair, shows you the private half once, and puts the public half in `.env`. Then run `docker compose up -d`.
 
-Every night at 03:00 the server writes the database and its own keys to one file, encrypted to your age key. Radio recordings and other files go into `backups/files`, each encrypted once. Backups older than 30 days are deleted. Whole packets and Bluetooth aren't in them.
+Every night at 03:00 the server writes the database and its own keys to one file, encrypted to your age key. Radio recordings and other files go into `backups/files`, each encrypted once. Backups older than 30 days are deleted. Whole packets and Bluetooth aren't in them. A missing or damaged file is skipped, and the backup page says how many were skipped and names the first five.
 
 Keep the private half off the server. Without it, nobody can open a backup, including you.
 
@@ -52,7 +56,7 @@ Backups land in the `backups` folder next to `compose.yaml`, or in your `DATA_DI
 
 This was tested on running containers: back up, delete everything, restore. Still, try it once with your own key before you need it.
 
-A restore replaces the database, keys and files now on the server. `key.txt` holds the private half of the key.
+A restore replaces the database, keys and files now on the server. Backups from older versions work too. A broken backup changes nothing, and damaged files are skipped and listed. `key.txt` holds the private half of the key.
 
 ```sh
 scripts/restore.sh backups/backchatter-2027-01-01_0300.tar.age key.txt

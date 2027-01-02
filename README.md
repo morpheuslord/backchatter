@@ -16,7 +16,7 @@ Backchatter is an Android app that records which servers every app on your phone
 **[Docs](https://morpheuslord.github.io/backchatter/)** &nbsp; **[Install](docs/app/index.md)** &nbsp; **[Test an app](docs/methodology/index.md)** &nbsp; **[All methods](docs/methods/index.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
 
 > [!NOTE]
-> [Version 1.0.0](https://github.com/morpheuslord/backchatter/releases) is the first release. NFC, the ESP32 board and the option for rooted phones have never been tried on real hardware. [Status](docs/status.md) lists how far each part is tested, and the [changelog](CHANGELOG.md) what it holds. The four phone pictures show the design with sample data.
+> The current version is [1.0.1](https://github.com/morpheuslord/backchatter/releases). NFC, the ESP32 board and the option for rooted phones have never been tried on real hardware. [Status](docs/status.md) lists how far each part is tested, and the [changelog](CHANGELOG.md) what it holds. The four phone pictures show the design with sample data.
 
 <table><tr>
 <td width="25%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/app/today-dark.webp"><img src="docs/assets/shots/app/today-light.webp" alt="Home screen with live network activity and the busiest apps"></picture><br><b>Who is talking</b><br>Live traffic and the busiest apps</td>

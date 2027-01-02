@@ -1,21 +1,13 @@
 # Status
 
-Version 1.0.0, released on 1 January 2027. The [changelog](changelog.md) lists what it holds. [All methods](methods/index.md) has the same for every single check.
+Version 1.0.1, of 2 January 2027. The [changelog](changelog.md) lists what it holds. [All methods](methods/index.md) has the same for every single check.
 
 The app runs in emulators with Android 12 and 15, and test versions have been used on one phone.
 
 !!! bug "Known problems"
 
     - The app could stop responding after longer use. A fix is in, and one phone ran without a freeze for the first 45 minutes. Longer use isn't confirmed yet. If it happens again, **Settings**, then **Why the app last closed**, saves the reason to a file.
-
-    Version 1.0.0 also has the following problems. Version 1.0.1 is meant to fix them.
-
-    - **Internet of other apps:** when the phone changes networks while **Watch connections** is on, for example from Wi-Fi to mobile data, other apps can lose their connection. Turn it off and on again.
-    - **Exact places:** with **Round places** on, exact places still go to your server with Bluetooth, tower and satellite scans.
-    - **NFC:** the server refuses many tag reads. The reads stay on the phone.
-    - **Live forwarding** sends the same records again every few seconds, which uses more data than it should. It also uses your domain when the phone could reach the server at its home address. The records are still encrypted for your server. Turning off **Live forwarding** under **Your server** avoids both. Records then arrive in batches, a little later.
-    - **Whole packets** can get lost without a message, for example after an hour of **Watch connections**. The first packet of every connection is always missing, DNS questions included. The rest goes only through your domain, in short bursts. Connection records aren't affected.
-    - **Backups:** the server can't restore a backup made with `1.0.0-dev1`. The restore stops, and your current data isn't changed. With any backup, one damaged file in `backups/files` also stops the restore. The database and keys are back by then, but the files after it are missing. In both cases, `docker compose up -d` starts the server again.
+    - Update from 1.0.0. It can cut other apps off the internet when the phone changes networks, sends some exact places despite **Round places**, and loses whole packets. The [changelog](changelog.md) lists everything 1.0.1 fixes.
 
 ## App
 
@@ -31,7 +23,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | System certificate on rooted phones | <span class="is-no">Never run on a rooted phone</span> |
 | Wi-Fi, Bluetooth, towers, satellites, maps | <span class="is-wait">Written, being tested</span> |
 | The other tools, findings, sweeps | <span class="is-wait">Written, being tested</span> |
-| Fingerprint lock | <span class="is-wait">Written, being tested</span> |
+| Fingerprint lock | <span class="is-wait">Written, being tested.</span> The check by the key store, new in 1.0.1, hasn't been tried on a phone |
 | Sending to your server | <span class="is-ok">Works with a phone,</span> on a pre-release. Whole packets were tested with a simulated phone only |
 | NFC and RFID | <span class="is-no">Not tried with real tags or readers</span> |
 | USB-C | <span class="is-no">Not tried with real devices</span> |
