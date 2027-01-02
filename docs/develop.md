@@ -92,7 +92,7 @@ Add `tour` to the first one to open every page, or `soak` to look for a freeze. 
 | Server | The server changes | Backend tests on real Postgres and Redis, USB reader tests, web build |
 | Firmware | The firmware changes | Tests in the simulator, then a build for both chips |
 | Security | Every push, and Mondays | See [Security](security.md#what-github-checks) |
-| Docs | Every push | Builds this site and publishes it |
+| Docs | Every push | Builds this site with the board's newest firmware, and publishes it |
 | Release server | A release is published | Builds the containers for Intel and ARM, starts them once, then publishes them on ghcr.io |
 | Release app | A release is published | Builds the signed APK and adds it to the release |
 

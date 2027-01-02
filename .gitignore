@@ -52,3 +52,7 @@ app.*.map.json
 
 # Scan results
 /semgrep.sarif
+
+# Fetched by docs/assets/src/fetch.py
+/docs/assets/vendor/
+/docs/assets/firmware/
