@@ -4,7 +4,7 @@ Turns a Waveshare ESP32-P4-NANO into Backchatter's add-on board. The phone
 plugs into the board's USB-C port, tells it what to do, and gets live status
 and captured frames back.
 
-**On a real board, the connection, reading a card with the RC522, the radio update and recording radio samples have been seen working so far.** See [What is tested](#what-is-tested).
+**On a real board, the connection, reading a card with the RC522, the radio update, the Wi-Fi and Bluetooth scans and recording radio samples have been seen working so far.** See [What is tested](#what-is-tested).
 
 | Tool | What it does |
 |---|---|
@@ -184,10 +184,11 @@ unhappy paths.
   and pretend tags, the display's screens, the spectrum calculation, and the whole protocol between the simulator and a separate
   Python client. The parsers are fuzzed with memory checks on.
 - **On a real Nano (2 January 2027):** the serial port, the RC522 (it read a whole
-  MIFARE Classic card), the link between the two chips, the radio update, and
-  recording radio samples. Whether the samples show real signals is not checked.
-- **Never seen working on a board:** Wi-Fi, Bluetooth, Zigbee, the live spectrum,
-  writing to cards, the display and the USB test.
+  MIFARE Classic card), the link between the two chips, the radio update, the
+  Wi-Fi and Bluetooth scans, and recording radio samples. Whether the samples show real signals is not checked.
+- **Never seen working on a board:** Wi-Fi capture, monitor mode, all sending,
+  reading a Bluetooth device, Zigbee, the live spectrum, writing to cards, the display and
+  the USB test.
 
 First things to check on the board, in order:
 
