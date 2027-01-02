@@ -8,10 +8,10 @@ You need a Linux machine that stays on, Docker with Compose, a domain at Cloudfl
 
 ## Start it
 
-1. Download `backchatter-server-1.0.0.tar.gz` from the [releases page](https://github.com/morpheuslord/backchatter/releases) and unpack it:
+1. Download the newest `backchatter-server-….tar.gz` from the [releases page](https://github.com/morpheuslord/backchatter/releases) and unpack it:
 
     ```sh
-    tar -xzf backchatter-server-1.0.0.tar.gz
+    tar -xzf backchatter-server-*.tar.gz
     cd backchatter-server
     cp .env.example .env
     ```
@@ -157,7 +157,9 @@ Set `VERSION` in `.env` to the new release, then run:
 docker compose pull && docker compose up -d --remove-orphans
 ```
 
-Your data and keys stay. If you come from `v1.0.0-dev1`, everyone signs in once more.
+Your data and keys stay. The app and the server can be updated in any order.
+
+If you come from `v1.0.0-dev1`, every browser signs in once more, and ports 3333 and 3443 open on all addresses of the machine. `BIND` in `.env` narrows that to one address.
 
 ## Other options
 

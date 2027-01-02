@@ -4,7 +4,7 @@ Backchatter is an Android app for security testing and for anyone who wants to k
 
 An optional server keeps the long history. An optional ESP32 board captures raw radio frames.
 
-!!! note "Version 1.0.0 is the first release"
+!!! note "Current version: 1.0.1"
 
     Get it on the [releases page](https://github.com/morpheuslord/backchatter/releases). NFC, the ESP32 board and the option for rooted phones have never been tried on real hardware. [Status](status.md) lists how far each part is tested, and the [changelog](changelog.md) what it holds.
 
