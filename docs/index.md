@@ -12,6 +12,7 @@ An optional server keeps the long history. An optional ESP32 board captures raw 
 
 | You want to | Read |
 |---|---|
+| Get the app, the server and the board running | [Set up everything](setup.md) |
 | Put the app on a phone | [Install](app/index.md) |
 | See what apps do in the background | [First capture](app/captures.md) |
 | Read an app's traffic | [Decryption](app/decryption.md) |

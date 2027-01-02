@@ -66,6 +66,7 @@ validation:
 
 nav:
   - Introduction: index.md
+  - Set up everything: setup.md
   - Status: status.md
   - Using the app:
       - Install: app/index.md
