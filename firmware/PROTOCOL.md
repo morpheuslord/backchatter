@@ -158,6 +158,7 @@ Characteristics belong to the last service before them. `can` lists `broadcast`,
 
 `rfid.tag`, a tag came or went:
 `{"ev":"rfid.tag","t":1,"job":1,"here":true,"uid":"dead1001","type":"mifare-1k","blocks":64,"block_bytes":16,"atqa":"0x0004","sak":"0x08"}`.
+With `"other":true` it is not the tag the job was started for, and is left alone. The job keeps waiting for the right one.
 `type` is `mifare-mini`, `mifare-1k`, `mifare-4k`, `ultralight`, `ultralight-ev1`, `ntag213`, `ntag215`, `ntag216`, `smartcard` or `other`.
 For the last two, `block_bytes` is 0, because the board does not read them.
 

@@ -50,6 +50,7 @@ typedef struct {
     bc_rfid_ev_kind_t kind;
     uint32_t job;
     bc_tag_t tag;       // TAG, GONE
+    bool other;         // TAG: not the one this job is for, left alone
     uint16_t block;     // BLOCK, LOCKED, WROTE
     uint8_t data[16], len;
     uint8_t key[6];
