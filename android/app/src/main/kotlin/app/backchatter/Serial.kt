@@ -58,6 +58,7 @@ class Serial(private val clock: () -> Long = System::currentTimeMillis) {
     }
 
     @Synchronized fun after(from: Long): List<Map<String, Any?>> = rows.dropWhile { it.n <= from }.map { mapOf("n" to it.n, "at" to it.at, "kind" to it.kind, "text" to it.text, "quiet" to it.quiet, "raw" to it.raw) }
+    val last @Synchronized get() = n
     @Synchronized fun clear() { rows.clear() }
 
     /** The same lines to take along, without what opens a card or is on it. */
@@ -73,6 +74,10 @@ class Serial(private val clock: () -> Long = System::currentTimeMillis) {
         private val COLOUR = Regex("\u001B\\[[0-9;]*[A-Za-z]")
         private val CARD = Regex("\"(keys?|blocks|data)\"\\s*:\\s*(\"[^\"]*\"?|\\[.*)")
         private fun plain(s: String) = s.replace(COLOUR, "").filter { it == '\n' || it == '\t' || it >= ' ' && it != '\u007f' }
+
+        private val CHIP = Regex("ESP-ROM:esp32p4-eco(\\d+)")
+        /** A chip that greets again and again can't run what is on it. Names the file made for it, or null if it starts once. */
+        fun loops(lines: List<String>): String? = lines.mapNotNull { CHIP.find(it)?.groupValues?.get(1)?.toIntOrNull() }.takeIf { it.size > 1 }?.let { if (it.last() >= 5) "rev3" else "rev1" }
 
         /** Takes card keys and contents out of a line. */
         fun safe(line: String): String {
