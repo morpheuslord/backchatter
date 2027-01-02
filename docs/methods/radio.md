@@ -21,7 +21,7 @@ Tested
 
 Guesses from the signal strength how far away a Wi-Fi network or Bluetooth device is. Where an access point supports Wi-Fi RTT, the distance is measured. From one spot you get a ring around you. Walk around, and after three separate spots the map shows a probable place with a circle.
 
-For the tower in use, the phone's timing advance gives the distance. Other towers get a guess from at least four places spread over 300 metres, or a position from BeaconDB if you turned that on.
+For the tower in use, the phone's timing advance gives the distance. Other towers get a guess from at least four places spread over 300 metres, or a position from BeaconDB if you turned that on. The map shows every tower heard in the last 3 months. One without a place is a dashed ring at its rough distance.
 
 Needs
 :   Location on and allowed.

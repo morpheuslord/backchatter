@@ -12,7 +12,7 @@ Wi-Fi, Bluetooth, cell towers and satellites scan live until you tap **Stop**.
 | [RFID and radio](nfc.md#rfid-cards) | Scans and records key fobs and cards, and shows which radio bands need extra hardware |
 | Wi-Fi | Networks nearby, and any unprotected network that uses the name of a protected one |
 | Bluetooth | Devices nearby, and whether a tracking tag was near you in several places |
-| Cell towers | The tower you use, and signs that it isn't a normal one |
+| Cell towers | Every tower the phone hears, on a map, with a history of 3 months. Signs that the one you use isn't normal |
 | Satellites | What the phone hears, and signs of a faked position |
 
 Tower checks get better with time, because they compare with what the phone saw before. A new tower alone is no cause for alarm. The app warns when a tower uses a test network number, or when three signs come together.

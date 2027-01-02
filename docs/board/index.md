@@ -4,7 +4,7 @@ A [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) on the 
 
 !!! warning "Only partly tried on a real board"
 
-    On one real board, these work: the radio update, the Wi-Fi and Bluetooth scans, reading a MIFARE Classic card, and recording raw samples. Nobody has checked yet whether the samples show real signals. Capture, monitor mode, sending, reading a Bluetooth device, Zigbee, the live spectrum, writing to cards and the USB test haven't been tried on one. The display wasn't found when it was connected.
+    On one real board, these work: the radio update, the Wi-Fi and Bluetooth scans, reading a MIFARE Classic card, writing text to it, and recording raw samples. Nobody has checked yet whether the samples show real signals. Capture, monitor mode, sending, reading a Bluetooth device, Zigbee, the live spectrum, copying a whole card and the USB test haven't been tried on one. The display wasn't found when it was connected.
 
 | Tool | What it does |
 |---|---|

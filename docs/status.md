@@ -23,6 +23,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | Forwarding to Burp, rebuilt packet file | <span class="is-wait">Written.</span> Code tests only |
 | System certificate on rooted phones | <span class="is-no">Never run on a rooted phone</span> |
 | Wi-Fi, Bluetooth, towers, satellites, maps | <span class="is-wait">Written, being tested</span> |
+| Map and history of cell towers, new in 1.0.1 | <span class="is-wait">Written.</span> Not confirmed on a phone yet |
 | The other tools, findings, sweeps | <span class="is-wait">Written, being tested</span> |
 | Fingerprint lock | <span class="is-wait">Written, being tested.</span> The check by the key store, new in 1.0.1, hasn't been tried on a phone |
 | Sending to your server | <span class="is-ok">Works with a phone,</span> on a pre-release. Whole packets were tested with a simulated phone only |
@@ -54,10 +55,11 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | Message format, commands, locks, frame parsers | <span class="is-ok">Tested in the simulator</span> |
 | Firmware | <span class="is-ok">Runs on one real board,</span> with chip version 3.2. The file for versions before 3.0 hasn't been tried |
 | [Flashing](board/flash.md#from-the-browser) and [live view](board/flash.md#live-view) in the browser | <span class="is-wait">Tested with a simulated board only</span> |
-| Reading cards with the RC522 | <span class="is-ok">Works on a real board,</span> with one MIFARE Classic card |
+| Reading a card with the RC522, and writing text to it | <span class="is-ok">Work on a real board,</span> with one MIFARE Classic 1K |
 | Radio update | <span class="is-ok">Worked on one real board</span> |
 | Recording raw samples | <span class="is-wait">Runs on a real board.</span> Nobody has checked the samples yet |
 | Wi-Fi and Bluetooth scans | <span class="is-ok">Work on a real board</span> |
-| Wi-Fi capture, monitor mode and sending, reading a Bluetooth device, Bluetooth broadcast, Zigbee, live spectrum, writing to cards, USB test | <span class="is-no">Not tried on a real board</span> |
-| Decrypting a Wi-Fi capture, opening recordings, writing NFC data to a card | <span class="is-wait">Written, tested with made-up data only</span> |
+| Wi-Fi capture, monitor mode and sending, reading a Bluetooth device, Bluetooth broadcast, Zigbee, live spectrum, USB test | <span class="is-no">Not tried on a real board</span> |
+| Copying a whole card, and **Write anyway** | <span class="is-wait">Not confirmed on a real card yet</span> |
+| Decrypting a Wi-Fi capture, opening recordings | <span class="is-wait">Written, tested with made-up data only</span> |
 | Display with knob | <span class="is-no">Not found on the one board it was connected to</span> |

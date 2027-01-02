@@ -161,7 +161,7 @@ docker compose pull && docker compose up -d --remove-orphans
 
 Your data and keys stay. The app and the server can be updated in any order.
 
-A server on 1.0.0 takes files only at home, unless you turn on **Accept recordings through the tunnel** under **Cleaning**. After the update, it takes them from anywhere. A phone that was refused can take up to an hour to try again.
+A server on 1.0.0 takes files only at home, unless you turn on **Accept recordings through the tunnel** under **Cleaning**. After the update, it takes them from anywhere. The app asks again every 5 minutes.
 
 If you come from `v1.0.0-dev1`, every browser signs in once more, and ports 3333 and 3443 open on all addresses of the machine. `BIND` in `.env` narrows that to one address.
 
