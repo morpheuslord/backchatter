@@ -1,5 +1,7 @@
 # Use it from a computer
 
+For single commands, the [live view](flash.md#live-view) in the browser needs no installation. The script below can also save captures.
+
 `firmware/tools/bcctl.py` drives the board over USB. It needs `pyserial`. On Windows, use the board's port, such as `COM13`, in place of `/dev/ttyACM0`.
 
 ```sh
