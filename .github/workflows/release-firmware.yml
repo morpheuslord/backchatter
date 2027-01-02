@@ -1,6 +1,7 @@
 name: Release firmware
 
 # Publishing a release on GitHub builds the board's firmware from that release's source and adds it.
+# A push that changes how the files are built only builds them, under the version in bc_version.h, and publishes nothing.
 on:
   release:
     types: [published]
@@ -9,11 +10,15 @@ on:
       tag:
         description: Release to add the firmware to, such as v1.0.1
         required: true
+  push:
+    branches: [main]
+    paths: [.github/workflows/release-firmware.yml, firmware/tools/release.sh, firmware/tools/build.sh, firmware/tools/fetch_deps.sh]
 
 permissions: {}
 
 concurrency:
-  group: release-firmware-${{ github.event.release.tag_name || inputs.tag }}
+  group: release-firmware-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -34,7 +39,11 @@ jobs:
         shell: bash
         run: |
           . "$IDF_PATH/export.sh" >/dev/null
+          [ -n "$TAG" ] || TAG=$(sed -n 's/^#define BC_FW_VERSION "\(.*\)"/\1/p' firmware/components/bc_core/include/bc_version.h)
           firmware/tools/release.sh "$TAG"
+          cd firmware/dist/release
+          ls -l "backchatter-board-${TAG#v}"-{rev1.bin,rev3.bin,SHA256SUMS}
+          sha256sum -c ./*-SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-firmware
@@ -43,6 +52,7 @@ jobs:
           retention-days: 7
 
   attach:
+    if: github.event_name != 'push'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -62,6 +72,7 @@ jobs:
 
   # The docs site offers the newest release's files in its flasher.
   docs:
+    if: github.event_name != 'push'
     needs: attach
     runs-on: ubuntu-latest
     timeout-minutes: 5
