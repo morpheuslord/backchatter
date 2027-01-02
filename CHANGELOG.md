@@ -29,6 +29,7 @@ Fixes for the app and the server, and a much larger board firmware. Update the a
 
 ### Server
 
+- Recordings and other files reach the server from anywhere, also through your domain. In 1.0.0 they waited for your home network. The phone encrypts them for the server first, so Cloudflare sees only their size and time. If you turned off **Accept recordings through the tunnel** under **Cleaning**, it stays off. A phone that was refused can take up to an hour to try again.
 - A backup from an older version, `1.0.0-dev1` included, can be restored into a newer server. A broken backup changes nothing, and the services start again either way.
 - One missing or damaged file no longer stops a backup or a restore. It is skipped, and the backup page says how many files were skipped and names the first five.
 - Pages work again within seconds after the database was away.
