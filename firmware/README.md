@@ -4,7 +4,7 @@ Turns a Waveshare ESP32-P4-NANO into Backchatter's add-on board. The phone
 plugs into the board's USB-C port, tells it what to do, and gets live status
 and captured frames back.
 
-**Nothing here has run on a real board yet.** See [What is tested](#what-is-tested).
+**On a real board, only the connection and reading a card with the RC522 have been seen working so far.** See [What is tested](#what-is-tested).
 
 | Tool | What it does |
 |---|---|
