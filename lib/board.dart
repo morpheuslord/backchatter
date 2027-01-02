@@ -17,6 +17,7 @@ import 'weak.dart';
 import 'words.dart';
 
 part 'board_air.dart';
+part 'board_wifi.dart';
 part 'board_bytes.dart';
 part 'board_cards.dart';
 part 'board_record.dart';
@@ -221,18 +222,9 @@ Widget? _ended(BuildContext context, [Set<String>? ops]) {
 bool _isCard(Rec f) => (f['name'] as String).endsWith('.json');
 Future<void> _file(BuildContext context, Rec f) {
   final name = f['name'] as String;
-  if (_isCard(f)) return context.go(CardPage(name));
+  if (name.endsWith('.pcap')) return context.go(PcapPage(f));
   if (name.endsWith('.cs16')) return context.go(RecordingPage(name));
-  return sheet(context, name, (c) {
-    Future<void> act(String what, [String? said]) async { Navigator.pop(c); if (await attempt(context, () => Phone.ask(what, name)) && context.mounted && said != null) context.say(said); await Bench.it.load(); }
-    return [
-      Facts([('Size', size(f['size'] as num)), ('Made', when(f['at'] as int)), ('Opens in', 'Wireshark')]),
-      const SizedBox(height: 8),
-      Line(icon: LucideIcons.download, title: 'Save to Downloads', onTap: () => act('board.save', 'Saved to Downloads')),
-      Line(icon: LucideIcons.share2, title: 'Share', sub: 'Puts a copy in Downloads first', onTap: () => act('board.share')),
-      Line(icon: LucideIcons.trash2, title: 'Delete', onTap: () => act('board.delete', 'Deleted')),
-    ];
-  });
+  return context.go(CardPage(name));
 }
 List<Widget> _captures(BuildContext context, {String? end, String title = 'Captures'}) {
   final l = [for (final f in Bench.it.files) if (end == null || (f['name'] as String).endsWith(end)) f];
@@ -352,7 +344,7 @@ class _JobPageState extends State<JobPage> {
     final go = await sheet<bool>(context, _called(n), (c) => [
       Facts([(n['wifi'] == true ? 'Address' : 'Network ID', n['key'] as String), ('Channel', '${n['channel']}'), ('Signal', '${n['level']} dBm'), ('Protection', _safe(n['security']))]),
       if (n['wifi'] == true) for (final w in weak(n)) Note(w.says, state: w.bad ? 'wait' : null, icon: w.bad ? LucideIcons.shieldAlert : LucideIcons.info),
-      _say(c, 'A capture keeps every frame to and from this network. Encrypted ones stay encrypted. Only capture a network you own or may test.'),
+      _say(c, 'A capture keeps every frame to and from this network. Afterwards you can open the encrypted ones with the network’s own password. Only capture a network you own or may test.'),
       Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(children: [Btn('Capture it', () => Navigator.pop(c, true), icon: LucideIcons.radar, wide: true)])),
     ]);
     if (go == true && mounted) await context.go(JobPage(n['wifi'] == true ? 'wifi.capture' : 'zigbee.capture', target: n));
@@ -434,6 +426,7 @@ class _JobPageState extends State<JobPage> {
     final lost = (status['lost'] as int? ?? 0) + (p['missed'] as int? ?? 0) + (s['gaps'] as int? ?? 0);
     return [
       Totals([('Frames', '${job['frames'] ?? 0}'), ('Per second', '${p['fps'] ?? 0}'), ('Lost', '$lost')]),
+      if (wifi) ..._shakes(context, s['shakes'], live: true),
       ..._frames(context),
     ];
   }

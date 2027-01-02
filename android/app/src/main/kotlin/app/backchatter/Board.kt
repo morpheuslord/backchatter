@@ -93,6 +93,8 @@ object Board {
             "board.log.text" -> { a.needLab(); serial.text() }
             "board.log.save" -> { a.needLab(); val name = "Board serial${SimpleDateFormat(" yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}.txt"; down(a, name) { it.write(serial.text().toByteArray()) }; name }
             "board.log.clear" -> { a.needLab(); serial.clear(); null }
+            "board.wifi.look" -> { a.needLab(); val f = file(a, call.arguments as String); WifiOpen.look(f, confirmed(f.name)) }
+            "board.wifi.open" -> { a.needLab(); val f = file(a, call.argument<String>("name")!!); WifiOpen.open(f, confirmed(f.name), call.argument<String>("key").orEmpty(), call.argument<String>("ssid"), call.argument<Boolean>("keep") == true) }
             "board.files" -> { a.needLab(); files(a) }
             "board.air" -> { a.needLab(); Recording(file(a, call.argument<String>("name")!!)).run { (if (call.argument<Boolean>("about") == true) about() else emptyMap()) + view(call.argument<Int>("from") ?: 0, call.argument<Int>("to") ?: total, call.argument<Double>("low") ?: 0.0, call.argument<Double>("high") ?: 1.0) } }
             "board.sigmf" -> { a.needLab(); val r = Recording(file(a, call.argument<String>("name")!!)); val to = r.file.name.removeSuffix(".cs16") + ".sigmf"; val uri = down(a, to, r::sigmf); if (call.argument<Boolean>("share") == true) share(a, to, uri); null }
@@ -360,6 +362,7 @@ object Board {
             w.frames++
             val now = System.currentTimeMillis() * 1000
             if (w.base == 0L) w.base = now - h.us
+            if (w.op == "wifi.capture") finds.shakes.heard(h.data, h.whole, now / 1000)
             kinds[h.kind] = (kinds[h.kind] ?: 0) + 1
             rain += listOf(h.kind.code.toLong(), h.whole.toLong(), h.us / 1000); while (rain.size > 160) rain.removeFirst()
             recent += mapOf("kind" to h.kind.toString(), "size" to h.whole, "hex" to h.data.take(16).joinToString(" ") { "%02x".format(it) }, "rssi" to h.rssi, "cut" to h.cut, "sent" to h.sent); while (recent.size > 8) recent.removeFirst()
@@ -388,6 +391,11 @@ object Board {
     // ---- captures on the phone ----
     fun folder(c: Context) = File(c.filesDir, "captures").apply { mkdirs() }
     private fun file(c: Context, name: String): File = files(c).firstOrNull { it["name"] == name }?.let { File(folder(c), name) } ?: throw Cant("That capture is gone")
+
+    /** The network a capture was made for, from the list of past jobs. The owner confirmed it before the job started. */
+    private fun confirmed(name: String): String? = store?.all("SELECT data FROM run WHERE tool = 'aux' AND instr(data, ?) > 0 ORDER BY id DESC LIMIT 20", name).orEmpty().firstNotNullOfOrNull { r ->
+        runCatching { JSONObject(r["data"] as String) }.getOrNull()?.takeIf { it.optString("op") == "wifi.capture" && it.optString("file") == name }?.optJSONObject("args")?.optString("bssid")?.takeIf { it.length == 17 }
+    }
 
     private fun files(c: Context): List<Map<String, Any?>> {
         val old = System.currentTimeMillis() - 90 * 86_400_000L
