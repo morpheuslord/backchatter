@@ -20,6 +20,21 @@ If the board doesn't answer, hold **BOOT**, press and release **RESET**, let go 
 
 The files come from the newest release. You can also choose a `.bin` file from your disk. The page sends nothing anywhere except to the board.
 
+### Live view
+
+**Open the live view** connects to a board that already runs the firmware. It also opens by itself while you flash. It shows what the board sends, as it arrives.
+
+- **Commands:** type `hello`, `radio.update` or `rfid.read`, and add options as `name=value`, such as `wifi.survey channels=[1,6,11]`. [All commands](../reference/phone-board.md#commands). A tool opens the board's 15-minute session by itself.
+- **Hex and binary:** the list below the command line shows every message decoded, with its bytes beside each part. Radio frames are split into addresses, channel and signal.
+- **Every message:** adds the status that comes every second, progress, and captured radio frames.
+- **If the board doesn't answer:** anything that isn't a proper message shows as raw text, with unreadable bytes as `\x1f`. To see the chip's own start-up text, choose 115200 baud and press **Restart the board**.
+
+**Copy** and **Save** take what you see, for a bug report. It can hold network names, addresses and card keys, so look through it first. Nothing leaves the page by itself.
+
+!!! warning "The live view hasn't been tried on a real board yet"
+
+Use the tools only on networks, devices and cards that are yours or that you may test. Press **Disconnect** before you use Backchatter or another program with the board.
+
 ### Which browsers work
 
 | Device | Browser |
@@ -51,6 +66,8 @@ tools/bcctl.py /dev/ttyACM0 radio.update
 The last command updates the radio chip through the board's internal link.
 
 ## Check it
+
+In the live view, or from a computer:
 
 1. `tools/bcctl.py /dev/ttyACM0 hello` answers. Before the radio update, `radio.state` is `starting` for up to 15 seconds, then `outdated`. That means the two chips can talk. If it is `offline`, `tools/bcctl.py /dev/ttyACM0 log --for 40` shows where the connection between them stops.
 2. After the update, `radio.state` is `ready`.
