@@ -1,7 +1,10 @@
-// Radio chip (ESP32-C6). Listens on 2.4 GHz Wi-Fi or 802.15.4 (Zigbee, Thread)
-// and hands frames to the P4. It never transmits: no function that sends a
-// frame is called here, and tools/build.sh fails if one gets linked in.
-#include "bc_air.h"
+// Radio chip (ESP32-C6). Does one thing at a time: Wi-Fi, 802.15.4 (Zigbee,
+// Thread), Bluetooth LE or raw samples, and hands what it hears to the P4.
+//
+// It sends in three cases only: Wi-Fi frames that pass bc_wifi_send_refused,
+// always under its own address; Bluetooth scan questions and one connection to a
+// named device; and broadcasts that pass bc_ble_send_refused.
+#include "radio.h"
 #include "eh_cp.h"
 #include "eh_cp_feat_peer_data.h"
 #include "esp_attr.h"
@@ -9,6 +12,7 @@
 #include "esp_event.h"
 #include "esp_ieee802154.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -17,24 +21,50 @@
 #include "freertos/ringbuf.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include <stdlib.h>
 #include <string.h>
 
 static const char *TAG = "radio";
 
-#define RING_BYTES (64 * 1024)
+#define RING_BYTES SDR_MEMORY // the sample recorder's memory, unused while frames are queued
 #define BATCH_BYTES 4096
 #define STATS_MS 250
 
-typedef struct {
-    bool start;
-    bc_radio_cfg_t cfg;
-} order_t;
+typedef bc_radio_cfg_t *order_t; // NULL: stop
 
 static QueueHandle_t orders;
 static RingbufHandle_t ring;
-static bc_radio_cfg_t cfg;
-static bc_radio_stats_t st;
-static volatile bool listening, sender_idle = true;
+static StaticRingbuffer_t ring_state;
+static volatile bool sender_idle = true;
+static volatile enum { GOING, ENDED_WELL, ENDED_BADLY } ended;
+static uint8_t own[6];
+static int64_t send_at;
+bc_radio_cfg_t cfg;
+bc_radio_stats_t st;
+volatile bool listening;
+
+static bool is_zigbee(void) { return cfg.mode == BC_MODE_ZB_SURVEY || cfg.mode == BC_MODE_ZB_CAPTURE; }
+static bool is_ble(void) { return cfg.mode >= BC_MODE_BLE_SCAN && cfg.mode <= BC_MODE_BLE_ADVERTISE; }
+
+void radio_done(bool failed) { ended = failed ? ENDED_BADLY : ENDED_WELL; }
+
+void radio_hand(const bc_rec_t *head, const void *first, size_t first_len, const void *rest, size_t rest_len)
+{
+    void *slot;
+    if (!listening) {
+        return;
+    }
+    if (xRingbufferSendAcquire(ring, &slot, sizeof(*head) + first_len + rest_len, 0) != pdTRUE) {
+        st.lost++;
+        return;
+    }
+    memcpy(slot, head, sizeof(*head));
+    memcpy((uint8_t *)slot + sizeof(*head), first, first_len);
+    if (rest_len) {
+        memcpy((uint8_t *)slot + sizeof(*head) + first_len, rest, rest_len);
+    }
+    xRingbufferSendComplete(ring, slot);
+}
 
 // ---- hearing frames ----
 
@@ -49,23 +79,17 @@ static void on_wifi(void *buf, wifi_promiscuous_pkt_type_t type)
     int kind = bc_wifi_kind(p->payload, n);
     st.frames[kind]++;
     st.rssi = (int8_t)p->rx_ctrl.rssi;
-    bool beacon = p->payload[0] == 0x80 || p->payload[0] == 0x50;
-    if (cfg.survey ? !beacon : !bc_wifi_matches(p->payload, n, cfg.bssid)) {
+    size_t keep;
+    if (!bc_wifi_wanted(&cfg, own, p->payload, n, &keep)) {
         return;
     }
+    keep = keep > BC_SNAPLEN ? BC_SNAPLEN : keep;
     bc_rec_t r = {
         .source = BC_SRC_WIFI, .channel = (uint8_t)p->rx_ctrl.channel, .rssi = (int8_t)p->rx_ctrl.rssi,
-        .flags = n > BC_SNAPLEN ? BC_REC_TRUNCATED : 0, .t_us = (uint64_t)esp_timer_get_time(),
-        .orig_len = (uint16_t)n, .len = (uint16_t)(n > BC_SNAPLEN ? BC_SNAPLEN : n),
+        .flags = keep < n ? BC_REC_TRUNCATED : 0, .t_us = (uint64_t)esp_timer_get_time(),
+        .orig_len = (uint16_t)n, .len = (uint16_t)keep,
     };
-    void *slot;
-    if (xRingbufferSendAcquire(ring, &slot, sizeof(r) + r.len, 0) != pdTRUE) {
-        st.lost++;
-        return;
-    }
-    memcpy(slot, &r, sizeof(r));
-    memcpy((uint8_t *)slot + sizeof(r), p->payload, r.len);
-    xRingbufferSendComplete(ring, slot);
+    radio_hand(&r, p->payload, keep, NULL, 0);
 }
 
 // Runs in the radio interrupt: copy and leave. Filtering happens in the sender.
@@ -97,9 +121,9 @@ static bool wanted(const bc_rec_t *r, const uint8_t *f)
     if (r->source == BC_SRC_ZIGBEE) {
         st.frames[bc_zb_kind(f, r->len)]++;
         st.rssi = r->rssi;
-        return cfg.survey || bc_zb_matches(f, r->len, cfg.pan);
+        return cfg.mode == BC_MODE_ZB_SURVEY || bc_zb_matches(f, r->len, cfg.pan);
     }
-    return true; // Wi-Fi was filtered on arrival
+    return true; // the others were filtered on arrival
 }
 
 static void sender_task(void *arg)
@@ -143,7 +167,7 @@ static void sender_task(void *arg)
 static esp_err_t tune(uint8_t channel)
 {
     st.channel = channel;
-    if (cfg.source == BC_SRC_WIFI) {
+    if (!is_zigbee()) {
         return esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
     }
     ESP_RETURN_ON_ERROR(esp_ieee802154_set_channel(channel), TAG, "channel");
@@ -152,7 +176,13 @@ static esp_err_t tune(uint8_t channel)
 
 static esp_err_t radio_on(void)
 {
-    if (cfg.source == BC_SRC_ZIGBEE) {
+    if (is_ble()) {
+        return ble_on();
+    }
+    if (cfg.mode == BC_MODE_SDR) {
+        return sdr_on();
+    }
+    if (is_zigbee()) {
         ESP_RETURN_ON_ERROR(esp_ieee802154_enable(), TAG, "802.15.4");
         ESP_RETURN_ON_ERROR(esp_ieee802154_set_promiscuous(true), TAG, "promiscuous");
         return esp_ieee802154_set_rx_when_idle(true);
@@ -160,7 +190,7 @@ static esp_err_t radio_on(void)
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     init.nvs_enable = 0;
     ESP_RETURN_ON_ERROR(esp_wifi_init(&init), TAG, "init");
-    ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_NULL), TAG, "mode");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_mode(cfg.mode == BC_MODE_WIFI_SEND ? WIFI_MODE_STA : WIFI_MODE_NULL), TAG, "mode");
     wifi_country_t india = {.cc = "IN", .schan = 1, .nchan = 13, .policy = WIFI_COUNTRY_POLICY_MANUAL};
     ESP_RETURN_ON_ERROR(esp_wifi_set_country(&india), TAG, "country");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start");
@@ -176,7 +206,11 @@ static esp_err_t radio_on(void)
 static void radio_off(void)
 {
     listening = false;
-    if (cfg.source == BC_SRC_ZIGBEE) {
+    if (is_ble()) {
+        ble_off();
+    } else if (cfg.mode == BC_MODE_SDR) {
+        sdr_off();
+    } else if (is_zigbee()) {
         esp_ieee802154_sleep();
         esp_ieee802154_disable();
     } else {
@@ -186,8 +220,26 @@ static void radio_off(void)
     }
 }
 
+static void send_one(void)
+{
+    if (st.sent + st.unsent >= cfg.count) {
+        radio_done(st.sent == 0);
+        return;
+    }
+    bc_wifi_sign(cfg.data, cfg.len, own);
+    if (bc_wifi_send_refused(cfg.data, cfg.len, cfg.target) || esp_wifi_80211_tx(WIFI_IF_STA, cfg.data, cfg.len, true) != ESP_OK) {
+        st.unsent++;
+        return;
+    }
+    st.sent++;
+    bc_rec_t r = {.source = BC_SRC_WIFI, .channel = st.channel, .flags = BC_REC_SENT, .t_us = (uint64_t)esp_timer_get_time(),
+                  .orig_len = cfg.len, .len = cfg.len};
+    radio_hand(&r, cfg.data, cfg.len, NULL, 0);
+}
+
 static void send_stats(void)
 {
+    st.heap_kb = (uint16_t)(esp_get_minimum_free_heap_size() / 1024);
     bc_radio_stats_t copy = st;
     eh_cp_feat_peer_data_send(BC_RADIO_STATS, (const uint8_t *)&copy, sizeof(copy));
 }
@@ -208,6 +260,30 @@ static void finish(bool failed)
     send_stats();
 }
 
+static bool begin(order_t o)
+{
+    memcpy(&cfg, o, sizeof(cfg));
+    memset(&st, 0, sizeof(st));
+    st.job = cfg.job;
+    st.running = 1;
+    st.step = 1;
+    bool hops = !is_ble() && cfg.mode != BC_MODE_SDR;
+    st.steps = hops ? (uint8_t)__builtin_popcount(cfg.channels) : 1;
+    ended = GOING;
+    send_at = esp_timer_get_time() + 100000; // let the radio settle first
+    if ((hops && !cfg.channels) || (cfg.mode == BC_MODE_WIFI_SEND && cfg.every_ms < 20)) {
+        return false;
+    }
+    UBaseType_t waiting = 0;
+    vRingbufferGetInfo(ring, NULL, NULL, NULL, NULL, &waiting);
+    if (cfg.mode == BC_MODE_SDR && (waiting || !sender_idle)) {
+        return false; // its memory is still in use
+    }
+    listening = true; // a mode may hear something before it has fully started
+    esp_err_t err = radio_on();
+    return err == ESP_OK && (!hops || tune((uint8_t)__builtin_ctz(cfg.channels)) == ESP_OK);
+}
+
 static void radio_task(void *arg)
 {
     int64_t hop_at = 0, stats_at = 0;
@@ -216,20 +292,14 @@ static void radio_task(void *arg)
         if (xQueueReceive(orders, &o, listening ? pdMS_TO_TICKS(10) : portMAX_DELAY)) {
             if (listening) {
                 finish(false);
-            } else if (!o.start) {
+            } else if (!o) {
                 send_stats(); // already stopped: say so again
             }
-            if (o.start) {
-                cfg = o.cfg;
-                memset(&st, 0, sizeof(st));
-                st.job = cfg.job;
-                st.running = 1;
-                st.step = 1;
-                st.steps = (uint8_t)__builtin_popcount(cfg.channels);
-                esp_err_t err = cfg.channels ? radio_on() : ESP_ERR_INVALID_ARG;
-                listening = err == ESP_OK;
-                if (err != ESP_OK || tune((uint8_t)__builtin_ctz(cfg.channels)) != ESP_OK) {
-                    ESP_LOGE(TAG, "could not start listening");
+            if (o) {
+                bool ok = begin(o);
+                free(o);
+                if (!ok) {
+                    ESP_LOGE(TAG, "could not start");
                     finish(true);
                     continue;
                 }
@@ -240,12 +310,22 @@ static void radio_task(void *arg)
         if (!listening) {
             continue;
         }
+        if (ended != GOING) {
+            finish(ended == ENDED_BADLY);
+            continue;
+        }
         int64_t now = esp_timer_get_time();
-        if (cfg.survey && st.steps > 1 && now >= hop_at) {
+        if (st.steps > 1 && now >= hop_at) {
             uint32_t above = cfg.channels & ~((2u << st.channel) - 1);
             st.step = above ? st.step + 1 : 1;
             tune((uint8_t)__builtin_ctz(above ? above : cfg.channels));
             hop_at = now + cfg.dwell_ms * 1000LL;
+        }
+        if (cfg.mode == BC_MODE_WIFI_SEND && now >= send_at) {
+            send_one();
+            send_at = now + cfg.every_ms * 1000LL;
+        } else if (cfg.mode == BC_MODE_SDR) {
+            sdr_poll();
         }
         if (now >= stats_at) {
             send_stats();
@@ -257,16 +337,22 @@ static void radio_task(void *arg)
 // Both run in the link's receive task, so they only pass the order on.
 static void on_start(uint32_t id, const uint8_t *data, size_t len, void *ctx)
 {
-    order_t o = {.start = true};
-    if (len == sizeof(o.cfg)) {
-        memcpy(&o.cfg, data, len);
-        xQueueSend(orders, &o, 0);
+    if (len < BC_RADIO_CFG_HEAD || len > sizeof(bc_radio_cfg_t)) {
+        return;
+    }
+    order_t o = calloc(1, sizeof(*o));
+    if (!o) {
+        return;
+    }
+    memcpy(o, data, len);
+    if (o->len != len - BC_RADIO_CFG_HEAD || !xQueueSend(orders, &o, 0)) {
+        free(o);
     }
 }
 
 static void on_stop(uint32_t id, const uint8_t *data, size_t len, void *ctx)
 {
-    order_t o = {.start = false};
+    order_t o = NULL;
     xQueueSend(orders, &o, 0);
 }
 
@@ -280,7 +366,8 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     orders = xQueueCreate(4, sizeof(order_t));
-    ring = xRingbufferCreate(RING_BYTES, RINGBUF_TYPE_NOSPLIT);
+    ring = xRingbufferCreateStatic(RING_BYTES, RINGBUF_TYPE_NOSPLIT, sdr_memory, &ring_state);
+    ESP_ERROR_CHECK(esp_read_mac(own, ESP_MAC_WIFI_STA));
     ESP_ERROR_CHECK(orders && ring ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(eh_cp_init());
     ESP_ERROR_CHECK(eh_cp_feat_peer_data_register_callback(BC_RADIO_START, on_start, NULL));
@@ -289,5 +376,5 @@ void app_main(void)
     xTaskCreate(radio_task, "radio", 4096, NULL, 7, NULL);
     // If the factory bootloader supports rollback, this keeps the update.
     esp_ota_mark_app_valid_cancel_rollback();
-    ESP_LOGI(TAG, "ready, listening only");
+    ESP_LOGI(TAG, "ready");
 }

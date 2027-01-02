@@ -39,6 +39,11 @@ static void on_records(uint32_t id, const uint8_t *data, size_t len, void *ctx)
     post_radio_records(data, len);
 }
 
+static void on_iq(uint32_t id, const uint8_t *data, size_t len, void *ctx)
+{
+    post_radio_iq(data, len);
+}
+
 static void on_stats(uint32_t id, const uint8_t *data, size_t len, void *ctx)
 {
     bc_radio_stats_t s;
@@ -83,6 +88,7 @@ static bool connect_radio(void)
         return true;
     }
     if (eh_host_peer_data_register(BC_RADIO_RECORDS, on_records, NULL) != ESP_OK
+            || eh_host_peer_data_register(BC_RADIO_IQ, on_iq, NULL) != ESP_OK
             || eh_host_peer_data_register(BC_RADIO_STATS, on_stats, NULL) != ESP_OK) {
         return false;
     }
@@ -152,11 +158,11 @@ static void radio_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(15000));
     }
     for (;;) {
-        order_t o;
+        static order_t o;
         xQueueReceive(orders, &o, portMAX_DELAY);
         switch (o.what) {
         // A failed send needs no handling: the missing stats end the job.
-        case DO_START: eh_host_peer_data_send(BC_RADIO_START, (const uint8_t *)&o.cfg, sizeof(o.cfg)); break;
+        case DO_START: eh_host_peer_data_send(BC_RADIO_START, (const uint8_t *)&o.cfg, BC_RADIO_CFG_HEAD + o.cfg.len); break;
         case DO_STOP: eh_host_peer_data_send(BC_RADIO_STOP, (const uint8_t *)"", 1); break;
         case DO_UPDATE: update(); break;
         }
@@ -165,14 +171,16 @@ static void radio_task(void *arg)
 
 void radio_link_start(void)
 {
-    orders = xQueueCreate(8, sizeof(order_t));
+    orders = xQueueCreate(4, sizeof(order_t));
     ESP_ERROR_CHECK(orders ? ESP_OK : ESP_ERR_NO_MEM);
     xTaskCreatePinnedToCore(radio_task, "radio_link", 8192, NULL, 8, NULL, 0);
 }
 
 bool radio_link_run(const bc_radio_cfg_t *cfg)
 {
-    order_t o = {.what = DO_START, .cfg = *cfg};
+    static order_t o; // only the control task gets here
+    o.what = DO_START;
+    o.cfg = *cfg;
     return xQueueSend(orders, &o, 0) == pdTRUE;
 }
 

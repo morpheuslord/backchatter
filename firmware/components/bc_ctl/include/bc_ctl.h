@@ -4,6 +4,8 @@
 #pragma once
 #include "bc_air.h"
 #include "bc_frame.h"
+#include "bc_rfid.h"
+#include "bc_sdr.h"
 
 #define BC_LAB_MAX_S 900
 #define BC_SILENCE_MS 10000
@@ -32,6 +34,9 @@ typedef struct {
     bool (*usb_start)(void *ctx, const bc_usb_cfg_t *cfg);
     void (*usb_stop)(void *ctx);
     bool (*usb_type)(void *ctx);
+    bool (*rfid_start)(void *ctx, const bc_rfid_cfg_t *cfg);
+    void (*rfid_stop)(void *ctx);
+    bool (*display_chip)(void *ctx, bool sh1106); // remembers which chip the display has
     bool (*temperature)(void *ctx, float *celsius);
     uint32_t (*free_heap)(void *ctx);
     const char *fw;
@@ -39,10 +44,24 @@ typedef struct {
     void *ctx;
 } bc_ops_t;
 
-typedef enum { BC_JOB_NONE, BC_JOB_WIFI_SURVEY, BC_JOB_WIFI_CAPTURE, BC_JOB_ZB_SURVEY, BC_JOB_ZB_CAPTURE, BC_JOB_USB } bc_job_kind_t;
+typedef enum {
+    BC_JOB_NONE, BC_JOB_WIFI_SURVEY, BC_JOB_WIFI_CAPTURE, BC_JOB_ZB_SURVEY, BC_JOB_ZB_CAPTURE, BC_JOB_USB,
+    BC_JOB_WIFI_DEVICES, BC_JOB_WIFI_MONITOR, BC_JOB_WIFI_SEND, BC_JOB_BLE_SCAN, BC_JOB_BLE_READ,
+    BC_JOB_BLE_ADVERTISE, BC_JOB_RFID_SCAN, BC_JOB_RFID_READ, BC_JOB_RFID_WRITE, BC_JOB_SDR_SPECTRUM,
+    BC_JOB_SDR_CAPTURE, BC_JOB_COUNT,
+} bc_job_kind_t;
 typedef enum { BC_PHASE_PREPARING, BC_PHASE_RUNNING, BC_PHASE_STOPPING } bc_phase_t;
 
 #define BC_SEEN_MAX 128
+#define BC_CMD_MAX 3584
+#define BC_NOTES 32
+
+// The latest finds, for the board's own display.
+typedef struct {
+    uint8_t key[8];
+    char text[24];
+    int8_t rssi; // 0 when there is none
+} bc_note_t;
 
 typedef struct {
     bc_ops_t ops;
@@ -79,12 +98,30 @@ typedef struct {
     bool usb_mounted;
 
     struct {
-        uint8_t key[6]; // BSSID, or PAN and channel
+        uint8_t key[8]; // address, or PAN and channel, then which kind of message
         int8_t rssi;
         uint64_t sent;
         uint32_t frames;
     } seen[BC_SEEN_MAX];
     size_t seen_n;
+
+    bc_note_t note[BC_NOTES];
+    size_t notes;
+    uint32_t noted; // goes up with every change
+
+    char cmd[BC_CMD_MAX + 1];
+    bc_radio_cfg_t cfg;
+    bc_rfid_cfg_t rfid;
+    uint8_t rfid_chip;     // version byte, 0 without a reader
+    const char *display;   // NULL without one
+
+    bc_iq16_t iq[BC_IQ_MAX]; // one snapshot
+    uint32_t iq_seq, iq_have, iq_total, iq_sent;
+    uint64_t iq_t;
+    uint16_t iq_bins, iq_left; // spectrum width, and snapshots still to deliver (0: no end)
+    bool iq_busy, iq_gap;
+    uint8_t spectrum[BC_BINS_MAX]; // the latest, for the display
+    uint32_t spectra;
 } bc_ctl_t;
 
 void bc_ctl_init(bc_ctl_t *c, const bc_ops_t *ops, uint64_t now_ms);
@@ -98,3 +135,10 @@ void bc_ctl_radio_records(bc_ctl_t *c, const uint8_t *data, size_t len);
 void bc_ctl_radio_stats(bc_ctl_t *c, const bc_radio_stats_t *s);
 void bc_ctl_update_progress(bc_ctl_t *c, bc_update_phase_t phase, int percent);
 void bc_ctl_usb_event(bc_ctl_t *c, bc_usb_event_t ev);
+void bc_ctl_radio_iq(bc_ctl_t *c, const uint8_t *data, size_t len);
+void bc_ctl_rfid(bc_ctl_t *c, const bc_rfid_ev_t *ev);
+// What is plugged into the header. display is NULL without one.
+void bc_ctl_parts(bc_ctl_t *c, uint8_t rfid_chip, const char *display);
+// Runs a command from the board's own buttons. Returns NULL, or why not.
+const char *bc_ctl_local(bc_ctl_t *c, const char *json);
+const char *bc_ctl_job_name(const bc_ctl_t *c);

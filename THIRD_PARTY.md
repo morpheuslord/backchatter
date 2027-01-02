@@ -49,9 +49,11 @@ The full lists with versions are in [`uv.lock`](https://github.com/morpheuslord/
 
 | Part | Licence |
 |---|---|
-| ESP-IDF, ESP-Hosted | Apache 2.0 |
+| ESP-IDF, ESP-Hosted, Apache NimBLE | Apache 2.0 |
 | Espressif's Wi-Fi and radio libraries | Apache 2.0, given out only as compiled files |
 | FreeRTOS, TinyUSB, cJSON | MIT |
+
+The radio spectrum uses a part of the chip that the [ESP-SDR](https://github.com/ESPARGOS/esp-sdr) project worked out and documented. The code is our own.
 
 Those compiled libraries come without source code. An [extra permission](https://github.com/morpheuslord/backchatter/blob/main/firmware/LICENSE-EXCEPTION.md), for the firmware only, lets you pass on builds that contain them.
 

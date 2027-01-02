@@ -106,6 +106,128 @@ def test_zigbee():
         assert packets and all(p["source"] == 2 and p["data"][3:5] == b"\x62\x1a" for p in packets)
 
 
+def ends(board, timeout=6):
+    got = until(board, lambda e: e["ev"] == "job", timeout)
+    return got, events(got, "job")[0]["result"]
+
+
+def test_wifi_devices():
+    with Sim() as b:
+        ok(b.command("lab.open", seconds=600))
+        ok(b.command("wifi.devices", channels=[6], dwell_ms=300))
+        got = until(b, lambda e: e["ev"] == "progress" and e["kept"] > 400)
+        seen = {e["address"]: e for e in events(got, "wifi.device")}
+        assert set(seen) == {"02:00:00:11:00:00", "02:00:00:11:00:01", "02:00:00:11:00:02", "da:00:00:22:00:07"}, seen
+        assert seen["02:00:00:11:00:00"]["bssid"].startswith("02:00:00:aa") and seen["02:00:00:11:00:00"]["rssi"] is None
+        phone = [e for e in events(got, "wifi.device") if e["address"] == "da:00:00:22:00:07"]
+        assert all(e["random"] and e["bssid"] is None and -70 < e["rssi"] < -55 for e in phone)
+        assert {e["asks_for"] for e in phone} == {"Old office", None}
+        assert events(got, "wifi.ap")
+
+
+def test_wifi_monitor():
+    with Sim() as b:
+        ok(b.command("lab.open", seconds=600))
+        ok(b.command("wifi.monitor", channel=6, kinds=["data", "ctrl"]))
+        got = until(b, lambda e: e["ev"] == "progress" and e["kept"] > 200)
+        kinds = {bcctl.parse_packet(p)["data"][0] for k, p in got if k == bcctl.PACKET}
+        assert kinds == {0x08, 0xD4}, kinds
+        ok(b.command("job.stop"))
+        assert ends(b)[1] == "stopped"
+        ok(b.command("wifi.monitor", channels=[1, 6, 11], dwell_ms=300))
+        got = until(b, lambda e: e["ev"] == "progress" and e["step"] == 3)
+        assert {bcctl.parse_packet(p)["channel"] for k, p in got if k == bcctl.PACKET} == {1, 6, 11}
+
+
+def test_wifi_send():
+    with Sim() as b:
+        ok(b.command("lab.open", seconds=600))
+        ok(b.command("wifi.send", kind="probe", channel=6, count=5, every_ms=50))
+        got, result = ends(b)
+        assert result == "done" and events(got, "progress")[-1]["sent"] == 5
+        packets = [bcctl.parse_packet(p) for k, p in got if k == bcctl.PACKET]
+        sent = [p for p in packets if p["flags"] & 2]
+        assert len(sent) == 5 and len([p for p in packets if p["data"][0] == 0x50]) == 10
+        own = sent[0]["data"][10:16]
+        frame = bytes.fromhex("0801ffff020000aa0001" + "020000aa0001" + "020000aa0001" + "0000") + b"hello"
+        ok(b.command("wifi.send", kind="raw", channel=6, target="02:00:00:aa:00:01", frame=frame.hex()))
+        got, result = ends(b)
+        sent = [p for p in (bcctl.parse_packet(p) for k, p in got if k == bcctl.PACKET) if p["flags"] & 2]
+        # It went out under the board's own address, not the one that was asked for.
+        assert result == "done" and sent[0]["data"][10:16] == own and sent[0]["data"][24:] == b"hello"
+        no = b.command("wifi.send", kind="raw", channel=6, target="02:00:00:aa:00:01", frame=(b"\xa0" + frame[1:]).hex())
+        assert no["err"] == "refused", no
+
+
+def test_ble():
+    with Sim() as b:
+        ok(b.command("lab.open", seconds=600))
+        ok(b.command("ble.scan", active=True))
+        got = events(until(b, lambda e: e["ev"] == "progress" and e["kept"] > 60), "ble.device")
+        names = {(e["address"], e["name"]) for e in got if e["name"]}
+        assert names == {("c1:00:00:00:00:01", "Lab band1"), ("02:00:00:00:00:03", "Thermo1")}, names
+        assert any(e["company"] == "0xffff" for e in got) and any(e["services"] == ["180f"] for e in got)
+        ok(b.command("job.stop"))
+        ends(b)
+        ok(b.command("ble.read", address="c1:00:00:00:00:01", addr_type="random"))
+        got, result = ends(b)
+        tree = events(got, "ble.gatt")
+        assert result == "done" and tree[0]["what"] == "connected" and tree[-1]["what"] == "disconnected"
+        assert bytes.fromhex(next(e for e in tree if e["what"] == "value")["data"]) == b"Lab band1"
+        assert any(e.get("uuid") == "6e400002-b5a3-f393-e0a9-e50e24dcca9e" and e.get("can") == ["read", "write"] for e in tree), tree
+        ok(b.command("ble.read", address="c9:00:00:00:00:09", addr_type="random"))
+        assert ends(b)[1] == "failed"
+        ok(b.command("ble.advertise", name="Backchatter"))
+        ok(b.command("job.stop"))
+        assert ends(b)[1] == "stopped"
+
+
+def test_rfid():
+    with Sim() as b:
+        assert b.command("hello")["parts"] == {"rfid": "0x92", "display": "ssd1306"}
+        ok(b.command("lab.open", seconds=600))
+        ok(b.command("rfid.read", keys=["112233445566"]))
+        got, result = ends(b, 20)
+        tag, blocks = events(got, "rfid.tag")[0], {e["block"]: e for e in events(got, "rfid.block")}
+        assert result == "done" and tag["type"] == "mifare-1k" and tag["uid"] == "dead1001"
+        assert len(blocks) == 64 and bytes.fromhex(blocks[1]["data"]) == b"Door test card 1" and blocks[20]["key"] == "112233445566"
+        ok(b.command("rfid.write", uid=tag["uid"], blocks=[{"block": 1, "data": b"Written by test!".hex()}]))
+        got, result = ends(b, 20)
+        assert result == "done" and events(got, "rfid.wrote")[0]["block"] == 1
+        ok(b.command("rfid.write", uid="01020304", blocks=[{"block": 1, "data": "00" * 16}]))
+        ok(b.command("job.stop"))
+        assert ends(b)[1] == "stopped"
+    with Sim("--tag", "ntag") as b:
+        ok(b.command("lab.open", seconds=600))
+        ok(b.command("rfid.scan"))
+        assert events(until(b, lambda e: e["ev"] == "rfid.tag"), "rfid.tag")[0]["type"] == "ntag213"
+    with Sim("--no-rfid", "--no-display") as b:
+        assert b.command("hello")["parts"] == {"rfid": None, "display": None}
+        ok(b.command("lab.open", seconds=600))
+        ok(b.command("rfid.read"))
+        assert ends(b)[1] == "no_reader"
+        ok(b.command("wifi.survey"))  # the rest carries on
+
+
+def test_sdr():
+    with Sim() as b:
+        ok(b.command("lab.open", seconds=600))
+        ok(b.command("sdr.spectrum", center_hz=2440000000, bins=512, count=4))
+        got, result = ends(b)
+        shots = [bcctl.parse_samples(p) for k, p in got if k == bcctl.SAMPLES]
+        assert result == "done" and len(shots) == 4
+        for s in shots:
+            peak = min(range(512), key=s["data"].__getitem__)
+            assert abs(s["center_hz"] + (peak - 256) * s["rate_hz"] / 512 - 2426e6) < s["rate_hz"] / 512, bcctl.sketch(s)
+        ok(b.command("sdr.capture", center_hz=2426000000, rate_hz=16000000, samples=16380, count=2))
+        got, result = ends(b)
+        shots = [bcctl.parse_samples(p) for k, p in got if k == bcctl.SAMPLES]
+        assert result == "done" and sum(s["count"] for s in shots) == 2 * 16380
+        iq = struct.unpack("<8h", shots[0]["data"][:16])
+        assert all(90 < i < 110 and abs(q) < 10 for i, q in zip(iq[::2], iq[1::2])), iq
+        assert b.gaps == 0
+
+
 def test_usb():
     for host, want in (("allow", "accepted"), ("block", "refused"), ("none", "no_host")):
         with Sim("--host", host) as b:

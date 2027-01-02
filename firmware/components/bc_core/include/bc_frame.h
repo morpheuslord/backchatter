@@ -15,6 +15,7 @@ enum {
     BC_T_REPLY = 0x02,
     BC_T_EVENT = 0x03,
     BC_T_PACKET = 0x10,
+    BC_T_SAMPLES = 0x11,
     BC_T_LOG = 0x7f,
 };
 

@@ -19,9 +19,11 @@ build aux-board build-rev1 esp32p4 "sdkconfig.defaults;sdkconfig.rev1" & b=$!
 build aux-board build-rev3 esp32p4 "sdkconfig.defaults;sdkconfig.rev3" & c=$!
 wait $a && wait $b && wait $c
 
-# The radio chip only listens. Fail if anything that sends, joins or scans got in.
-if riscv32-esp-elf-nm radio/build/backchatter_radio.elf | grep -E ' T (esp_wifi_80211_tx|esp_wifi_connect|esp_wifi_scan_start|esp_now_send|esp_ieee802154_transmit(_at)?|esp_ble_.*|ble_gap_.*)$'; then
-  echo "The radio firmware links a transmit function" >&2
+# The radio chip may send checked Wi-Fi frames and Bluetooth broadcasts, and ask
+# one named Bluetooth device what it offers. Our code must not reach for more:
+# joining networks, writing to devices, pairing, sending Zigbee or test tones.
+if find radio/build/esp-idf/main -name '*.obj' -exec riscv32-esp-elf-nm -u {} + | grep -E ' U (esp_wifi_connect|esp_wifi_scan_start|esp_wifi_set_mac|esp_now_send|esp_ieee802154_transmit.*|ble_gattc_(write|signed).*|ble_gap_(security|pair).*|ble_sm_.*|(ram_|phy_)?start_tx_tone.*|phy_tx_.*)$'; then
+  echo "The radio firmware reaches for something it must not do" >&2
   exit 1
 fi
 
@@ -34,3 +36,16 @@ for rev in rev1 rev3; do
     0x310000 dist/radio_fw.bin >/dev/null
 done
 (cd dist && sha256sum ./*.bin | tee SHA256SUMS)
+
+# Each image must carry the chip versions it is meant for, in the bootloader and
+# the app: whoever flashes it relies on that.
+python3 - <<'PY'
+import struct
+for name, low, high in (("rev1", 0, 299), ("rev3", 300, 399)):
+    data = open(f"dist/aux-board-{name}.bin", "rb").read()
+    for at in (0x2000, 0x10000):
+        magic, chip, least, most = data[at], *struct.unpack_from("<H", data, at + 12), *struct.unpack_from("<HH", data, at + 15)
+        if magic != 0xE9 or chip != 18 or not low <= least <= most <= high:
+            raise SystemExit(f"{name} at {at:#x}: chip {chip}, versions {least} to {most}")
+        print(f"{name} at {at:#x}: for chip versions {least / 100} to {most / 100}")
+PY
