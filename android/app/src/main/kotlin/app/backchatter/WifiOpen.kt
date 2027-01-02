@@ -140,7 +140,8 @@ internal class WifiKey(val key: ByteArray, val tkip: Boolean) {
         if (qos) head += byteArrayOf(f.tid.toByte(), 0)
         val blocks = (n + 15) / 16
         // Counting starts at the block that closes the check value, so 16 zero bytes in front bring that one out.
-        count.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(byteArrayOf(1) + once + byteArrayOf(0, 0)))
+        val start = ByteArray(16); start[0] = 1; once.copyInto(start, 1)
+        count.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(start))
         val all = count.doFinal(ByteArray(16) + d.copyOfRange(h + 8, h + 8 + n)); val out = all.copyOfRange(16, 16 + n)
         val front = (2 + head.size + 15) / 16 * 16
         val b = ByteArray(16 + front + blocks * 16)
