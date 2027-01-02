@@ -70,7 +70,7 @@ Set them in `COMPOSE_PROFILES`, separated by commas, then run `docker compose up
 | Also | How |
 |---|---|
 | Nightly encrypted backups | `scripts/backup-key.sh`, then `docker compose up -d` |
-| Restore | `scripts/restore.sh backups/<file>.tar.age key.txt` |
+| Restore, also from an older version | `scripts/restore.sh backups/<file>.tar.age key.txt` |
 
 ## Maps and orbits
 
@@ -88,6 +88,10 @@ Set `VERSION` in `.env` to the release, then:
 docker compose pull && docker compose up -d --remove-orphans
 ```
 
-Your data, keys and sign-ins stay. Versions before 1.0.0-dev2 had a service called `prepare`, and `--remove-orphans` takes its stopped container away.
+Your data and keys stay, and so do sign-ins. Coming from 1.0.0-dev1, three things are different:
+
+- Every browser signs in once more. The passkeys and paired phones still work.
+- Ports 3333 and 3443 are open on all addresses of the machine, so that the phone and the browsers at home reach the server. `BIND=192.168.x.x` in `.env` opens them on that address only, and `BIND=127.0.0.1` only on the machine itself. Don't forward them to the internet.
+- `--remove-orphans` takes away the stopped container of a service called `prepare`, which is no longer needed.
 
 More in [docs/server](https://github.com/morpheuslord/backchatter/tree/main/docs/server). `PROTOCOL.md` describes what the phone sends.

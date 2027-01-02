@@ -6,6 +6,13 @@
 tools/bcctl.py /dev/ttyACM0 hello
 tools/bcctl.py /dev/ttyACM0 wifi.survey --for 20
 tools/bcctl.py /dev/ttyACM0 wifi.capture bssid=02:00:00:aa:00:01 channel=6 --for 30 --pcap home.pcap
+tools/bcctl.py /dev/ttyACM0 wifi.devices --for 30
+tools/bcctl.py /dev/ttyACM0 wifi.monitor channel=6 --pcap all.pcap
+tools/bcctl.py /dev/ttyACM0 wifi.send kind=probe channel=6 --pcap answers.pcap
+tools/bcctl.py /dev/ttyACM0 ble.scan active=true
+tools/bcctl.py /dev/ttyACM0 ble.read address=c1:00:00:00:00:01 addr_type=random
+tools/bcctl.py /dev/ttyACM0 rfid.read --tag card.json
+tools/bcctl.py /dev/ttyACM0 sdr.spectrum center_hz=2440000000
 tools/bcctl.py /dev/ttyACM0 usb.test as=keyboard --for 15
 ```
 

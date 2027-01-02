@@ -94,6 +94,7 @@ Add `tour` to the first one to open every page, or `soak` to look for a freeze. 
 | Security | Every push, and Mondays | See [Security](security.md#what-github-checks) |
 | Docs | Every push | Builds this site with the board's newest firmware, and publishes it |
 | Release server | A release is published | Builds the containers for Intel and ARM, starts them once, then publishes them on ghcr.io |
+| Release firmware | A release is published | Builds the board's two files from source, adds them to the release, then starts Docs |
 | Release app | A release is published | Builds the signed APK and adds it to the release |
 
 Name release tags like `v1.0.0`. The release build needs two repository secrets: `ANDROID_KEYSTORE_BASE64`, the signing key file as Base64, and `ANDROID_KEYSTORE_PASSWORD`.

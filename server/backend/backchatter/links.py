@@ -58,8 +58,9 @@ def check(body: dict) -> None:
 
 # What the page asks for --------------------------------------------------------
 
-LINK = "coalesce(body->>'link','')"
-NUM = lambda k: f"CASE WHEN jsonb_typeof(body->'{k}')='number' THEN (body->>'{k}')::float8 ELSE 0 END"  # noqa: E731
+# Exactly as in the index of 008_links.sql. What isn't the id of a connection counts as none given.
+LINK = "CASE WHEN body->>'link' ~ '^(mobile|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$' THEN body->>'link' ELSE '' END"
+NUM = lambda k: f"coalesce({db.number(k)},0)"  # noqa: E731
 TILL = f"at + make_interval(secs => least({NUM('ms')}, 2.6e9) / 1000)"
 SUMS = f"""count(*) AS n, count(*) FILTER (WHERE body->>'blocked'='true') AS blocked, coalesce(sum({NUM('out')}),0) AS out,
            coalesce(sum({NUM('in')}),0) AS "in", min(at) AS first, max(at) AS last"""
@@ -104,7 +105,7 @@ async def unsent(device: str | None) -> list[dict]:
               SELECT x.* FROM d, LATERAL (SELECT {LINK} AS link, r.device, r.at FROM records r WHERE kind='flow' AND {LINK}>d.link
                 ORDER BY {LINK}, device, at DESC LIMIT 1) x)
             SELECT * FROM d WHERE link<>'{MOBILE}' AND (%(device)s::text IS NULL OR device=%(device)s)
-              AND NOT EXISTS (SELECT 1 FROM records r WHERE r.id=d.link::uuid AND r.kind='{KIND}')""",
+              AND NOT EXISTS (SELECT 1 FROM records r WHERE r.id=CASE WHEN d.link<>'{MOBILE}' THEN d.link::uuid END AND r.kind='{KIND}')""",
         device=device)
     return [{"key": f"unsent_{r['device']}_{r['link']}", "what": "unsent", "device": r["device"], "link": r["link"], "at": r["at"], "span": EVER} for r in found]
 

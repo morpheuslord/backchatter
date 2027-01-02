@@ -1,2 +1,2 @@
--- Which connection of the phone's own a flow ran over: the id of a wifi.link record, 'mobile', or nothing when the phone didn't say.
-CREATE INDEX records_link ON records ((coalesce(body->>'link','')), device, at DESC) WHERE kind='flow';
+-- Which connection of the phone's own a flow ran over. Its index is in 008_links.sql: the one that was here failed on a very long link.
+SELECT 1;

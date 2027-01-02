@@ -9,6 +9,7 @@ import hashlib
 import itertools
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -448,7 +449,7 @@ async def put_part(sha: str, part: int, size: int, parts: int, request: Request)
         else:
             bad = False
             if done:
-                tmp.rename(path)
+                await asyncio.to_thread(config.settle, tmp, path)
             await c.execute("UPDATE files SET have=%s, complete=%s WHERE sha=%s", (have, done, sha))
     if bad:
         raise HTTPException(422, "The file does not match its name. Send it again.")
@@ -459,6 +460,8 @@ def _write_at(path, offset: int, data: bytes) -> None:
     with open(path, "r+b" if path.exists() else "w+b") as f:
         f.seek(offset)
         f.write(data)
+        f.flush()
+        os.fsync(f.fileno())  # the phone won't send this part again
 
 
 def _sha(path) -> str:

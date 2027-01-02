@@ -18,11 +18,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import (
-    ai_api, auth, ble, cleaning, config, crypto, db, export, keylog, links, packet_store, packets, places, radio, sites, sky, street, taps,
+    ai_api, auth, ble, cleaning, config, crypto, db, export, forget, keylog, links, packets, places, radio, sites, sky, street, taps,
     track,
 )
 from .auth import contents_key, domain_only, proved, signed_in
 from .cleaning import Cleaner
+from .db import whole
 
 
 @asynccontextmanager
@@ -236,8 +237,7 @@ async def delete_record(ident: uuid.UUID, b=Depends(proved)):
     r = await record(ident)
     if r["evidence"]:
         raise HTTPException(409, "This is evidence. Release it first.")
-    await db.run("DELETE FROM records WHERE id=%s", ident)
-    await packet_store.forget(ident)
+    await forget.records([ident])
     await db.audit(b["name"], "Deleted a record", kind=r["kind"], record=str(ident))
     return {"ok": True}
 
@@ -284,7 +284,7 @@ async def apps(device: str | None = None, b=In):
     return await db.rows(
         f"""WITH info AS (SELECT DISTINCT ON (app) app, body, at FROM records WHERE kind='app' {d} ORDER BY app, at DESC),
                  net AS (SELECT app, count(*) AS connections, count(DISTINCT host) AS servers, max(at) AS last, min(at) AS first,
-                                sum((body->>'out')::bigint) AS out, sum((body->>'in')::bigint) AS "in",
+                                sum({whole('out')}) AS out, sum({whole('in')}) AS "in",
                                 count(*) FILTER (WHERE body->>'screen'='false') AS screen_off
                          FROM records WHERE kind='flow' {d} GROUP BY app),
                  f AS (SELECT app, count(*) AS n FROM findings WHERE state IN ('open','suggested') {d} GROUP BY app)
@@ -306,8 +306,8 @@ async def one_app(pkg: str, device: str | None = None, b=In):
     d, a = ("AND device=%s", [device]) if device else ("", [])
     info = await db.row(f"SELECT body,at,device FROM records WHERE kind='app' AND app=%s {d} ORDER BY at DESC LIMIT 1", pkg, *a)
     hosts = await db.rows(
-        f"""SELECT host, count(*) AS n, min(at) AS first, max(at) AS last, sum((body->>'out')::bigint) AS out,
-                   sum((body->>'in')::bigint) AS "in", max(body->>'tracker') AS tracker
+        f"""SELECT host, count(*) AS n, min(at) AS first, max(at) AS last, sum({whole('out')}) AS out,
+                   sum({whole('in')}) AS "in", max(body->>'tracker') AS tracker
             FROM records WHERE kind='flow' AND app=%s AND host IS NOT NULL {d} GROUP BY 1 ORDER BY 2 DESC LIMIT 200""", pkg, *a)
     hours = await db.rows(f"SELECT extract(hour FROM at)::int AS h, count(*) AS n FROM records WHERE kind='flow' AND app=%s {d} GROUP BY 1", pkg, *a)
     if not info and not hosts:
@@ -358,14 +358,14 @@ async def towers(device: str | None = None, since: datetime | None = None, until
         f"""SELECT concat_ws('-', body->>'mcc', body->>'mnc', body->>'tac', body->>'cid') AS cell, body->>'mcc' AS mcc,
               body->>'mnc' AS mnc, body->>'tac' AS tac, body->>'cid' AS cid, max(body->>'radio') AS radio,
               max(body->>'operator') AS operator, count(*) AS n, min(at) AS first, max(at) AS last,
-              max((body->>'dbm')::int) AS best, avg((body->>'dbm')::int)::int AS mean,
+              max({whole('dbm')}) AS best, avg({whole('dbm')})::bigint AS mean,
               (array_agg(id ORDER BY at DESC))[1] AS id, (array_agg(jsonb_build_object('lat', body->'cell_lat', 'lon', body->'cell_lon', 'off', body->'cell_m',
                 'from', body->'cell_from') ORDER BY at DESC) FILTER (WHERE jsonb_typeof(body->'cell_lat')='number' AND jsonb_typeof(body->'cell_lon')='number'))[1] AS known
-            FROM records WHERE kind='tower.seen' AND body->>'dbm' ~ '^-?[0-9]+$' {w} GROUP BY 1,2,3,4,5 ORDER BY n DESC LIMIT 3000""", *a)
+            FROM records WHERE kind='tower.seen' AND {whole('dbm')} IS NOT NULL {w} GROUP BY 1,2,3,4,5 ORDER BY n DESC LIMIT 3000""", *a)
     points = await db.rows(
-        f"""SELECT at, lat, lon, rounded_m, (body->>'dbm')::int AS dbm, body->>'radio' AS radio,
+        f"""SELECT at, lat, lon, rounded_m, {whole('dbm')} AS dbm, body->>'radio' AS radio,
               concat_ws('-', body->>'mcc', body->>'mnc', body->>'tac', body->>'cid') AS cell FROM records
-            WHERE kind='tower.seen' AND lat IS NOT NULL AND body->>'dbm' ~ '^-?[0-9]+$' {w} ORDER BY at DESC LIMIT 5000""", *a)
+            WHERE kind='tower.seen' AND lat IS NOT NULL AND {whole('dbm')} IS NOT NULL {w} ORDER BY at DESC LIMIT 5000""", *a)
     alerts = await db.rows(f"SELECT {COLS} FROM records WHERE kind='tower.alert' {w} ORDER BY at DESC LIMIT 100", *a)
     at = await places.places("tower", device)
     return {"cells": [c | {"place": at.get(c["cell"])} for c in cells], "readings": points, "alerts": alerts}
@@ -377,10 +377,10 @@ async def wifi(device: str | None = None, b=In):
     w = w.replace(" WHERE ", " AND ")
     nets = await db.rows(
         f"""SELECT body->>'bssid' AS bssid, (array_agg(body->>'ssid' ORDER BY at DESC))[1] AS ssid,
-              (array_agg(body->>'security' ORDER BY at DESC))[1] AS security, (array_agg((body->>'channel')::int ORDER BY at DESC))[1] AS channel,
-              max((body->>'dbm')::int) AS best, count(*) AS n, min(at) AS first, max(at) AS last,
+              (array_agg(body->>'security' ORDER BY at DESC))[1] AS security, (array_agg({whole('channel')} ORDER BY at DESC))[1] AS channel,
+              max({whole('dbm')}) AS best, count(*) AS n, min(at) AS first, max(at) AS last,
               (array_agg(id ORDER BY at DESC))[1] AS id
-            FROM records WHERE kind='wifi.seen' AND body->>'channel' ~ '^[0-9]+$' AND body->>'dbm' ~ '^-?[0-9]+$' {w}
+            FROM records WHERE kind='wifi.seen' AND {whole('channel')} IS NOT NULL AND {whole('dbm')} IS NOT NULL {w}
             GROUP BY 1 ORDER BY last DESC LIMIT 2000""", *a)
     at = await places.places("wifi", device)
     return {"networks": [n | {"place": at.get(n["bssid"])} for n in nets], "alerts": await db.rows(f"SELECT {COLS} FROM records WHERE kind='wifi.alert' {w} ORDER BY at DESC LIMIT 100", *a)}
@@ -604,7 +604,7 @@ async def compare(by: Literal["device", "version"], left: str, right: str, app: 
     col = "device" if by == "device" else "body->>'version'"
     extra, a = (" AND app=%s", [app]) if app else ("", [])
     found = await db.rows(
-        f"""SELECT host, app, {col} AS side, count(*) AS n, sum((body->>'out')::bigint) AS out, sum((body->>'in')::bigint) AS "in",
+        f"""SELECT host, app, {col} AS side, count(*) AS n, sum({whole('out')}) AS out, sum({whole('in')}) AS "in",
               max(body->>'tracker') AS tracker, count(*) FILTER (WHERE body->>'screen'='false') AS screen_off
             FROM records WHERE kind='flow' AND host IS NOT NULL AND {col} IN (%s,%s){extra} GROUP BY 1,2,3""", left, right, *a)
     table: dict = {}
@@ -669,10 +669,7 @@ async def change_device(ident: str, d: DeviceIn, request: Request, b=Depends(pro
 async def remove_device(ident: str, records: bool = False, b=Depends(proved)):
     """The device can't send any more. Its records stay, unless asked otherwise. Evidence always stays."""
     await db.run("UPDATE devices SET state='removed' WHERE id=%s", ident)
-    n = await db.run("DELETE FROM records WHERE device=%s AND NOT evidence", ident) if records else 0
-    if records:
-        await packet_store.forget_device(ident)
-    n += await db.run("DELETE FROM ble_rows WHERE device=%s", ident) if records else 0
+    n = await forget.device(ident) if records else 0
     await db.audit(b["name"], "Removed a device", device=ident, deleted=n)
     return {"deleted": n}
 

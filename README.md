@@ -39,7 +39,7 @@ It records through Android's VPN slot, on the phone itself. Your traffic still g
 |---|---|---|
 | **App** | Records connections and captures, keeps app records, blocks what you choose, and runs [checks](docs/app/tools.md) on your phone and what is around it | Android 12 or newer |
 | **[Server](docs/server/index.md)** | Keeps the long history, draws maps, decodes radio recordings, lets a model of your choice look for problems | A machine at home |
-| **[Add-on board](docs/board/index.md)** | Captures 2.4 GHz Wi-Fi and Zigbee, tests whether a computer blocks unknown USB devices | An ESP32-P4-NANO |
+| **[Add-on board](docs/board/index.md)** | Captures 2.4 GHz Wi-Fi, Bluetooth LE and Zigbee, sends Wi-Fi test frames, reads RFID tags, tests whether a computer blocks unknown USB devices | An ESP32-P4-NANO |
 
 You only need the app. It works without the other two.
 
