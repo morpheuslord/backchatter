@@ -113,7 +113,8 @@ Every event has `ev`, and `t`, milliseconds since the board started.
 ```
 
 - `job` is `null` when idle. It can also be one that was started with the board's own knob, when the phone did not ask for it. `phase` is `preparing`, `running` or `stopping`.
-- `radio.state` is `starting`, `ready`, `outdated`, `updating` or `offline`.
+- `radio.state` is `starting`, `ready`, `outdated`, `updating` or `offline`. `starting` can last 15 seconds after power-on.
+- `radio.fw` is `null` until the radio chip is recognised, and `"unknown"` for firmware too old to say its version. That one is `outdated` and can be updated.
 - `link.lost` counts packets dropped because the USB-C link was full.
 - `temp_c` is `null` if it cannot be read.
 
