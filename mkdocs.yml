@@ -100,6 +100,7 @@ nav:
   - Board:
       - Overview: board/index.md
       - Flash the board: board/flash.md
+      - Wire the reader and the display: board/wiring.md
       - Use it from a computer: board/computer.md
   - Reference:
       - Limits: reference/limits.md
