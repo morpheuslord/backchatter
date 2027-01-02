@@ -2,7 +2,7 @@
 
 !!! warning "Only partly tried on a real board"
 
-    The firmware of both chips has started on one real board. Radio tools haven't worked there yet. This page passed its tests with a simulated board only. Writing replaces what is on the main chip.
+    The firmware of both chips runs on one real board. This page passed its tests with a simulated board only. Writing replaces what is on the main chip.
 
 ## From the browser
 
