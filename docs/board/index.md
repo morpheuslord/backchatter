@@ -24,6 +24,16 @@ Start with [Flash the board](flash.md). The reader and a [small display with a k
 
 **On its pins**, on the same page, shows whether the reader and the display are plugged in. A job you start with the display's knob shows in the app too.
 
+## Live serial
+
+**Live serial**, on the same page, shows every message as it arrives: decoded, as hex, binary or text. Tap a line to see its fields and bytes.
+
+- **Commands:** type them as in `wifi.survey channels=[1,6]`. The app asks first before anything that sends, writes, poses as a USB device or updates the radio chip.
+- **If the board doesn't answer:** **Just listen** opens the port at 115200 baud and shows what the chip prints. The menu also has 921600 baud and **Restart the board**.
+- **Copy and Save** leave out card keys and contents. Names of networks and devices can still be in there.
+
+On a computer, the [flasher page](flash.md#live-view) has a similar view. Neither has run on a real board yet.
+
 ## What it refuses
 
 The board enforces these itself, whatever the app or computer asks for.

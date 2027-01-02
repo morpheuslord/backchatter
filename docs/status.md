@@ -30,6 +30,7 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | USB-C | <span class="is-no">Not tried with real devices</span> |
 | Writing or sending outside 13.56 MHz | <span class="is-no">Not built</span> |
 | Getting TLS keys out of an app | <span class="is-no">Planned</span> |
+| [Live serial](board/index.md#live-serial) view of the board | <span class="is-wait">Tested with a simulated board only</span> |
 | Link to the add-on board | <span class="is-ok">Connects to a real board.</span> Its radio tools have only run with a simulated one |
 
 ## Server

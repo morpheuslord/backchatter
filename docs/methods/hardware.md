@@ -94,7 +94,7 @@ Tested
 
 Finds, reads and writes MIFARE Classic, Ultralight and NTAG tags. It tries the keys you give it first, then the usual factory keys, and reads every block back after writing.
 
-The app keeps a card you read for 3 months. You can change one block, write the copy to another card, or save it as an `.mfd` or `.bin` image once every block and key is known.
+The app keeps a card you read for 3 months. You can change one block, write the copy to another card, or save it as an `.mfd` or `.bin` image once every block and key is known. Blocks show as hex, binary or text, and tapping one names its parts: ID, maker's data, keys, access rules and NFC data.
 
 Needs
 :   The board with firmware 1.0.1 or newer, a [wired RC522 reader](../board/wiring.md#rc522-reader), and app 1.0.1 or a computer.
