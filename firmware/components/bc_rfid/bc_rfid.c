@@ -317,11 +317,15 @@ static const char *wait_tag(run_t *r)
 {
     const bc_rfid_cfg_t *c = r->cfg;
     uint64_t until = r->io->now_ms(r->io->ctx) + 30000;
-    bool other = false;
+    bc_tag_t other = {0}; // the last tag that isn't the wanted one
     while (!r->stop(r->ctx) && r->io->now_ms(r->io->ctx) < until) {
         if (pick(r->io, &r->tag)) {
             if (c->uid_len && (c->uid_len != r->tag.uid_len || memcmp(c->uid, r->tag.uid, c->uid_len))) {
-                other = true;
+                if (other.uid_len != r->tag.uid_len || memcmp(other.uid, r->tag.uid, other.uid_len)) {
+                    other = r->tag;
+                    classify(r->io, &other);
+                    say(r, (bc_rfid_ev_t){.kind = BC_RFID_TAG, .tag = other, .other = true});
+                }
                 halt(r->io);
             } else {
                 classify(r->io, &r->tag);
@@ -331,7 +335,7 @@ static const char *wait_tag(run_t *r)
         }
         r->io->sleep_ms(r->io->ctx, 100);
     }
-    return other ? "wrong_tag" : "no_tag";
+    return other.uid_len ? "wrong_tag" : "no_tag";
 }
 
 // The given keys come first, then the factory ones.

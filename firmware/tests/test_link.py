@@ -195,6 +195,7 @@ def test_rfid():
         got, result = ends(b, 20)
         assert result == "done" and events(got, "rfid.wrote")[0]["block"] == 1
         ok(b.command("rfid.write", uid="01020304", blocks=[{"block": 1, "data": "00" * 16}]))
+        assert events(until(b, lambda e: e["ev"] == "rfid.tag"), "rfid.tag")[0]["other"] is True
         ok(b.command("job.stop"))
         assert ends(b)[1] == "stopped"
     with Sim("--tag", "ntag") as b:
