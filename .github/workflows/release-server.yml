@@ -1,7 +1,8 @@
 name: Release server
 
 # Publishing a release on GitHub builds the server's containers and pushes them to ghcr.io under that version.
-# A push that changes how they are built only tries it out: everything is built and started, nothing is published.
+# A push that changes how they are built only builds them, and publishes nothing. The server is started and tested on our own
+# machines before a release, with server/e2e/run.sh and server/e2e/backup.sh.
 on:
   release:
     types: [published]
@@ -12,7 +13,7 @@ on:
         required: true
   push:
     branches: [main]
-    paths: [.github/workflows/release-server.yml, server/compose.yaml, server/.env.example, server/scripts/**, "server/*/Dockerfile", server/caddy/**, server/backend/backchatter/starter/**, server/reader/start.sh]
+    paths: [.github/workflows/release-server.yml, "server/*/Dockerfile", server/caddy/**, server/backend/backchatter/starter/**, server/reader/start.sh]
 
 permissions: {}
 
@@ -53,64 +54,6 @@ jobs:
           path: starter
           retention-days: 5
 
-  # The whole server, started the way the README says, with a throwaway name.
-  start:
-    needs: version
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.TAG || github.sha }}
-          persist-credentials: false
-      - &orbits
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: starter
-          path: server/backend/backchatter/starter
-      - name: Build and start
-        working-directory: server
-        run: |
-          sed 's/^DOMAIN=.*/DOMAIN=backchatter.test/; s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=ai,lab/' .env.example > .env
-          # Now and then something on GitHub's machine already holds port 443, so the test reaches the containers directly.
-          printf 'services: {lab: {ports: !reset []}}\n' > compose.override.yaml
-          COMPOSE_PROFILES=ai,lab,nfc docker compose build
-          docker compose up -d --wait --wait-timeout 180
-      - name: Ask every way in for the sign-in page
-        working-directory: server
-        run: |
-          address() { docker inspect "$(docker compose ps -q "$1")" --format '{{(index .NetworkSettings.Networks "backchatter_edge").IPAddress}}'; }
-          tunnel="http://$(address caddy):8080"
-          ask() { curl -sSf --retry 5 --retry-all-errors "$@"; }
-          ask -H 'Host: backchatter.test' "$tunnel/signin" | grep -qi '<title>'
-          ask -H 'Host: backchatter.test' -H 'X-BC-Route: lab' "$tunnel/api/auth/state" | grep '"route":"tunnel"'
-          ask -o /dev/null -w '%{redirect_url}\n' http://127.0.0.1:3333/signin | grep -x https://127.0.0.1:3443/signin
-          ask -k https://127.0.0.1:3443/api/auth/state | grep '"route":"lan"'
-          for _ in $(seq 20); do docker compose cp lab:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/ca.crt" && break; sleep 1; done
-          ask --cacert "$RUNNER_TEMP/ca.crt" --resolve "backchatter.test:443:$(address lab)" https://backchatter.test/api/auth/state | grep '"route":"lab"'
-      - name: No container has stopped, and the street and orbit sources answer
-        working-directory: server
-        run: |
-          [ -z "$(docker compose ps -a --status exited -q)" ]
-          docker compose exec -T api python -c "import asyncio; from backchatter import db, street
-          async def main():
-              async with db.lifespan(): print(len(await street.fetch(12, 2931, 1899)), 'bytes of streets')
-          asyncio.run(main())"
-          docker compose exec -T postgres psql -U backchatter -c "SELECT name, ok, note FROM jobs" -c "SELECT omm->>'SYSTEM' AS system, count(*), max(epoch) FROM orbits GROUP BY 1"
-      - name: The USB reader helper starts
-        working-directory: server
-        run: |
-          docker compose --profile nfc up -d nfc
-          sleep 8
-          docker compose logs nfc
-          [ "$(docker inspect -f '{{.RestartCount}} {{.State.Running}}' "$(docker compose ps -q nfc)")" = "0 true" ]
-      - name: Logs
-        if: failure()
-        working-directory: server
-        run: docker compose logs --tail 60
-
   build:
     needs: version
     strategy:
@@ -130,7 +73,10 @@ jobs:
         with:
           ref: ${{ env.TAG || github.sha }}
           persist-credentials: false
-      - *orbits
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: starter
+          path: server/backend/backchatter/starter
       - name: Sign in to ghcr.io
         if: needs.version.outputs.name
         env:
@@ -153,9 +99,9 @@ jobs:
           path: digests
           retention-days: 1
 
-  # Versions get their names only when every part was built and the whole server has started.
+  # Versions get their names only when every part was built.
   publish:
-    needs: [version, start, build]
+    needs: [version, build]
     if: needs.version.outputs.name
     runs-on: ubuntu-latest
     timeout-minutes: 10
