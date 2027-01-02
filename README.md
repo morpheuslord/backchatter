@@ -13,7 +13,7 @@ Backchatter is an Android app that records which servers every app on your phone
 [![Security](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/security.yml)
 [![Docs](https://github.com/morpheuslord/backchatter/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/morpheuslord/backchatter/actions/workflows/docs.yml)
 
-**[Docs](https://morpheuslord.github.io/backchatter/)** &nbsp; **[Install](docs/app/index.md)** &nbsp; **[Test an app](docs/methodology/index.md)** &nbsp; **[All methods](docs/methods/index.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
+**[Docs](https://morpheuslord.github.io/backchatter/)** &nbsp; **[Set up everything](docs/setup.md)** &nbsp; **[Install the app](docs/app/index.md)** &nbsp; **[Test an app](docs/methodology/index.md)** &nbsp; **[All methods](docs/methods/index.md)** &nbsp; **[Server](docs/server/index.md)** &nbsp; **[Board](docs/board/index.md)** &nbsp; **[What works today](docs/status.md)**
 
 > [!NOTE]
 > The current version is [1.0.1](https://github.com/morpheuslord/backchatter/releases). NFC and the option for rooted phones have never been tried on real hardware, and the ESP32 board only in part. [Status](docs/status.md) lists how far each part is tested, and the [changelog](CHANGELOG.md) what it holds. The four phone pictures show the design with sample data.
@@ -41,7 +41,7 @@ It records through Android's VPN slot, on the phone itself. Your traffic still g
 | **[Server](docs/server/index.md)** | Keeps the long history, draws maps, decodes radio recordings, lets a model of your choice look for problems | A machine at home |
 | **[Add-on board](docs/board/index.md)** | Captures 2.4 GHz Wi-Fi, Bluetooth LE and Zigbee, sends Wi-Fi test frames, reads RFID tags, tests whether a computer blocks unknown USB devices | An ESP32-P4-NANO |
 
-You only need the app. It works without the other two.
+You only need the app. It works without the other two. [Set up everything](docs/setup.md) lists the parts, accounts and steps for all three.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/server/radio-dark.webp"><img src="docs/assets/shots/server/radio-light.webp" alt="The server's radio page: a recorded Wi-Fi frame, byte by byte, with the meaning of each field" width="100%"></picture>
 

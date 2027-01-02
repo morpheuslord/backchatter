@@ -156,7 +156,7 @@ A file is named by its SHA-256 and goes in parts of 8 MB (8,388,608 bytes, the l
 - `GET /ingest/v1/files/{sha}`, purpose `file:{sha}`: `{"known":true,"complete":false,"missing":[3,4]}`. When `known` is false, send every part.
 - `PUT /ingest/v1/files/{sha}/{part}?size={bytes}&parts={count}`, purpose `part:{sha}:{part}`: `{"complete":false,"missing":[4]}`
 
-403 means files are only accepted on your own network, which includes `lan`. 422 means the finished file doesn't match its name, so start again.
+Files are taken on every way in. 403 means the owner limited them to their own network, which includes `lan`. 422 means the finished file doesn't match its name, so start again.
 
 ## The live copy
 

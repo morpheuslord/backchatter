@@ -224,6 +224,11 @@ class Cleaner:
         return [self.macs(x) for x in v] if isinstance(v, list) else v
 
 
+async def files_anywhere() -> bool:
+    """Whether phones may send files through the tunnel. Yes, unless the owner turned it off."""
+    return await db.setting("files_through_tunnel", True)
+
+
 async def periods() -> dict[str, int | None]:
     saved = await db.setting("keep", {})
     return {name: saved.get(name, days) for name, (_, days) in KEEP_GROUPS.items()}
