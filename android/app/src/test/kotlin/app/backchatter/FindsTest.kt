@@ -45,6 +45,12 @@ class FindsTest {
         for (b in 0 until 20) say("""{"ev":"rfid.block","block":$b,"data":${if (b in gone) null else "\"" + "%02x".format(if (Finds.trailer(b)) 0 else b).repeat(16) + "\""},"key":"${"5a".repeat(6)}","key_type":"$type"}""")
     }
 
+    @Test fun `another card than the wanted one is named but isn't a find`() {
+        say("""{"ev":"rfid.tag","here":true,"uid":"0a0b0c0d","type":"mifare-1k","blocks":64,"block_bytes":16,"other":true}""")
+        assertEquals("0a0b0c0d", f.state()["stranger"]); assertEquals(0, l("tags").size); assertNull(f.card())
+        card(); assertNull(f.state()["stranger"]); assertEquals("dead1001", l("tags").single()["uid"])
+    }
+
     @Test fun `a card becomes an image only when all of it is known`() {
         assertNull(f.card())
         card()

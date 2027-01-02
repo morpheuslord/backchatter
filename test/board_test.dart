@@ -170,6 +170,9 @@ void main() {
     tell({'job': null, 'tags': const []}); await settle(t); await shoot(t, 'write-found');
     expect(find.textContaining('44 blocks, without the maker’s block and the keys'), findsOneWidget);
     await t.tap(find.text('Write')); await settle(t); await t.tap(find.text('Write').last); await settle(t);
+    expect(find.textContaining('No card seen yet. Lay card 0a0b0c0d on the reader.'), findsOneWidget);
+    tell({'stranger': 'dead1001'}); await settle(t); expect(find.textContaining('Another card is on the reader, dead1001.'), findsOneWidget); await shoot(t, 'write-stranger');
+    tell({'stranger': null, 'tags': [blank]}); await settle(t); expect(find.textContaining('Leave the card there.'), findsOneWidget);
     void over(String result, int n) => tell({'job': null, 'wrote': [for (var i = 0; i < n; i++) i], 'ended': {'op': 'rfid.write', 'result': result, 'why': result == 'done' ? null : 'None of the keys opens this card.', 'line': '', 'file': null, 'state': 'ok'}});
     over('done', 16); await settle(t); await shoot(t, 'write-half'); over('no_key', 0); await settle(t);
     final w = [for (final s in starts()) if (s['op'] == 'rfid.write') Rec.from(s['args'] as Map)];
