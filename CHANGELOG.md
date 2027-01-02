@@ -44,6 +44,8 @@ For the Waveshare ESP32-P4-NANO. It now carries the same version number as the a
 
 - **Every release has the firmware files.** You can [flash the board from your browser](https://morpheuslord.github.io/backchatter/board/flash/). The same page shows live what the board sends, as text, hex or binary, and takes commands.
 - **New Wi-Fi tools:** a list of devices in range, a monitor for whole channels, and sending of test frames. The board refuses frames that disconnect others.
+- **Wi-Fi scans** also show old TKIP encryption, WPS and protected management frames. When the air is busy, sign-in (EAPOL) packets are kept first.
+- **The USB rules test** now uses the board's USB-A socket and needs a [cable with its 5 V wire cut](https://morpheuslord.github.io/backchatter/board/wiring/#usb-test-cable). The header pins still work.
 - **Bluetooth LE:** find devices, read what one offers, and send your own broadcast.
 - **RFID with an RC522 reader:** find, read and write 13.56 MHz tags. [Wiring](https://morpheuslord.github.io/backchatter/board/wiring/)
 - **Display with knob and buttons,** optional.

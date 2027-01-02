@@ -16,7 +16,7 @@ A [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) on the 
 | Bluetooth LE | Finds devices, lists what one offers, and sends a broadcast of your own |
 | RFID cards | Finds, reads and writes 13.56 MHz tags. Needs an [RC522 reader](wiring.md#rc522-reader) |
 | Spectrum | Shows signal strength around 2.4 GHz, or records raw samples. Experimental |
-| USB rules test | Poses as a keyboard, drive or serial port, and reports whether your computer allowed it |
+| USB rules test | Poses as a keyboard, drive or serial port, and reports whether your computer allowed it. Needs a [changed cable](wiring.md#usb-test-cable) |
 
 In the app, open **Tools**, then **Aux board**. It is in the Lab, so it asks for your fingerprint first. Wi-Fi devices, monitor mode, sending, Bluetooth, RFID cards and the spectrum need version 1.0.1 of both the app and the firmware. All tools also run [from a computer](computer.md).
 
@@ -53,6 +53,6 @@ The board enforces these itself, whatever the app or computer asks for.
 - It doesn't break unknown tag keys. It names bank and transit cards, but never reads them.
 - The spectrum covers 1.95 to 2.85 GHz, in short snapshots with gaps.
 - Encrypted frames stay encrypted.
-- On a busy network, frames get lost. `link.lost` counts those the USB link couldn't carry, and `lost_radio` those the radio missed.
+- On a busy network, frames get lost. `link.lost` counts those the USB link couldn't carry, and `lost_radio` those the radio missed. Sign-in (EAPOL) frames go first.
 
 Use it only on networks, devices and tags that are yours or that you may test. The monitor hears everyone in range.
