@@ -273,6 +273,18 @@ def test_radio_update():
         assert b.command("wifi.survey")["err"] == "radio_offline"
 
 
+def test_bcctl_radio_update():
+    # Opening the port restarts the board, so its first messages are a hello and
+    # an outdated radio. They must not be taken for the end of the update.
+    sim = subprocess.Popen([SIM, "--fast", "--reset", "--radio", "outdated"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        run = subprocess.run([sys.executable, bcctl.__file__, sim.stdout.readline().strip(), "radio.update"],
+                             capture_output=True, text=True, timeout=30)
+    finally:
+        sim.kill()
+    assert '"phase": "restarting"' in run.stdout and "The radio update worked." in run.stdout, run.stdout + run.stderr
+
+
 def test_noise():
     with Sim() as b:
         b.serial.write(b"\xff" * 9000 + b"\0" + b"hello\0\0\0" + bcctl.encode(1, 0, b"{not json") + bcctl.encode(9, 0, b"?"))
