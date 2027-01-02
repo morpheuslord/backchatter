@@ -51,7 +51,7 @@ For the Waveshare ESP32-P4-NANO. It now carries the same version number as the a
 - **Display with knob and buttons,** optional.
 - **Radio spectrum** around 2.4 GHz, experimental and receive only.
 
-Each new tool has a page in the app under **Aux board**, and runs from a computer too. **Live serial** there shows every message between the phone and the board, decoded, as hex or binary, and takes commands. On a real board, the connection, reading a MIFARE card and the radio update have worked so far. It also records raw samples, but nobody has checked them yet. Wi-Fi, Bluetooth, Zigbee, the live spectrum, writing to cards, the display and the USB test haven't been seen working.
+Each new tool has a page in the app under **Aux board**, and runs from a computer too. **Live serial** there shows every message between the phone and the board, decoded, as hex or binary, and takes commands. On one real board, the radio update, the Wi-Fi and Bluetooth scans, reading a MIFARE Classic card and recording raw samples work. Capture, monitor mode, sending, Zigbee, the live spectrum, writing to cards, the USB test and the browser flasher haven't been tried on one. The display wasn't found there.
 
 ## 1.0.0 (2027-01-01)
 

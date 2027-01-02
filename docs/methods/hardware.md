@@ -1,6 +1,6 @@
 # Tag, USB and board methods
 
-Of these, only reading a card with the board's RC522 and recording raw samples have run on real hardware so far.
+Of these, the board's Wi-Fi and Bluetooth scans, reading a card with its RC522 and recording raw samples have run on real hardware so far.
 
 ## Tag reading and writing
 
@@ -43,7 +43,7 @@ Limits
 :   Contents of protected networks stay encrypted.
 
 Tested
-:   Tests in the simulator. <span class="is-no">No hardware yet</span>
+:   <span class="is-ok">The survey works on a real board.</span> Capture was tested in the simulator only
 
 ## Wi-Fi devices and monitor
 
@@ -88,7 +88,7 @@ Limits
 :   Can't follow a connection between two other devices.
 
 Tested
-:   Tests in the simulator. <span class="is-no">No hardware yet</span>
+:   <span class="is-ok">Finding devices works on a real board.</span> Reading one and broadcasting were tested in the simulator only
 
 ## RFID with the RC522
 
