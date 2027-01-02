@@ -4,7 +4,7 @@ A [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) on the 
 
 !!! warning "Only partly tried on a real board"
 
-    On one board, the main chip runs and the RC522 reader read a whole MIFARE Classic card. The radio chip and its update, writing to cards, the display and the USB test haven't worked on a real board yet.
+    On one board, the main chip runs and the RC522 reader read a whole MIFARE Classic card. The update of the radio chip was written, and the chip started with our firmware. Wi-Fi, Bluetooth, the spectrum, writing to cards, the display and the USB test haven't worked on a real board yet.
 
 | Tool | What it does |
 |---|---|

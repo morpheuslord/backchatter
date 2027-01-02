@@ -225,10 +225,12 @@ export class Link {
 
   /** Installs the radio firmware the main chip carries. Ends with the board's new hello. */
   async updateRadio(onPercent, ms = 300000) {
-    let failed = false, restarted = false;
+    let failed = false, restarting = false, restarted = false;
     this.onEvent = (e) => {
-      if (e.ev === "hello") restarted = true;
+      // The hello after the restart can get lost in the start-up text. A status with a new radio state says the same.
+      if (e.ev === "hello" || (restarting && e.ev === "status" && e.radio?.state !== "updating")) restarted = true;
       if (e.ev !== "radio.update") return;
+      if (e.phase === "restarting") restarting = true;
       if (e.phase === "failed") failed = true;
       if (typeof e.percent === "number") onPercent(e.percent);
     };

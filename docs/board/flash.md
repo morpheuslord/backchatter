@@ -1,8 +1,8 @@
 # Flash the board
 
-!!! warning "The radio update hasn't worked on a real board yet"
+!!! warning "Only partly tried on a real board"
 
-    The main chip's firmware runs on one real board. This page and the radio update passed their tests with a simulated board only. Writing replaces what is on the main chip.
+    The firmware of both chips has started on one real board. Radio tools haven't worked there yet. This page passed its tests with a simulated board only. Writing replaces what is on the main chip.
 
 ## From the browser
 
