@@ -136,6 +136,9 @@ tools/build.sh
 Every GitHub release has both files, built from that release's source by
 `tools/release.sh`. The results of your own build land in `dist/`. There are two board images, because P4 chips before
 v3.0 and from v3.0 need different builds. `flash.sh` reads the chip and picks.
+If you write a file with `esptool` yourself, check the chip version in its output first: `rev3.bin` is for v3.0 and newer,
+`rev1.bin` for older chips. `esptool` doesn't notice the wrong one, and the board then restarts forever. A start-up text
+with `eco5` or higher means v3.0 or newer.
 
 ## Install
 

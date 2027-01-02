@@ -21,6 +21,7 @@ Needs pyserial. See ../PROTOCOL.md for every command.
 import argparse
 import json
 import queue
+import re
 import struct
 import sys
 import threading
@@ -131,7 +132,20 @@ class Board:
                 return self.command("hello", timeout=1)
             except queue.Empty:
                 pass
-        raise SystemExit("The board did not answer. Is this the right port?")
+        raise SystemExit("The board did not answer. " + self.why_silent())
+
+    def why_silent(self):
+        """The chip's own start-up text tells a restart loop from a wrong port."""
+        self.alive = False
+        time.sleep(0.3)
+        self.serial.baudrate = 115200
+        text, until = b"", time.monotonic() + 12
+        while time.monotonic() < until and not (found := re.search(rb"ESP-ROM:esp32p4-eco(\d+)", text)):
+            text += self.serial.read(256)
+        if not found:
+            return "Is this the right port?"
+        fits = "rev3" if int(found[1]) >= 5 else "rev1" # chip version 3.0 is eco5
+        return f"It keeps restarting. This chip needs the file that ends in {fits}.bin, so check that you wrote that one."
 
     def close(self):
         self.alive = False
