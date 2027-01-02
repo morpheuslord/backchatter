@@ -60,5 +60,5 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | Message format, commands, locks, frame parsers | <span class="is-ok">Tested in the simulator</span> |
 | Firmware for both chips | <span class="is-wait">Compiles, never run</span> |
 | [Flashing from the browser](board/flash.md#from-the-browser) | <span class="is-wait">Tested with a simulated board only</span> |
-| New tools of firmware 1.0.1 | <span class="is-wait">Tested in the simulator.</span> Only from a computer, not in the app yet |
+| New tools of firmware 1.0.1 | <span class="is-wait">Tested in the simulator.</span> The app's pages for them passed their tests with a simulated board |
 | Radio, RC522 reader, display, USB test, radio update | <span class="is-no">Never tried on hardware</span> |

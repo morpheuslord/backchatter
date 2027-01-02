@@ -50,7 +50,7 @@ Tested
 Lists the devices in range, the network each one uses, and the networks they ask for. The monitor records everything on one or more channels, sorted by kind or device if you like.
 
 Needs
-:   The board with firmware 1.0.1 or newer, and [a computer](../board/computer.md).
+:   The board with firmware 1.0.1 or newer, and app 1.0.1 or [a computer](../board/computer.md).
 
 Limits
 :   Most phones use made-up addresses and change them.
@@ -65,7 +65,7 @@ Tested
 Sends probes, beacons with a name of your choice, or a frame you wrote yourself, and records the answers.
 
 Needs
-:   The board with firmware 1.0.1 or newer, and a computer.
+:   The board with firmware 1.0.1 or newer, and app 1.0.1 or a computer.
 
 Limits
 :   The board's own address is always the sender.
@@ -77,10 +77,10 @@ Tested
 
 ## Bluetooth LE on the board
 
-Finds devices with what they broadcast. It can connect to one, list its services and read the open values. It can also send a broadcast of your own.
+Finds devices with what they broadcast. It can connect to one, list its services and read the open values. It can also send a broadcast of your own, up to 31 bytes.
 
 Needs
-:   The board with firmware 1.0.1 or newer, and a computer.
+:   The board with firmware 1.0.1 or newer, and app 1.0.1 or a computer.
 
 Limits
 :   Never pairs, and never writes to a device.
@@ -94,12 +94,14 @@ Tested
 
 Finds, reads and writes MIFARE Classic, Ultralight and NTAG tags. It tries the keys you give it first, then the usual factory keys, and reads every block back after writing.
 
+The app keeps a card you read for 3 months. You can change one block, write the copy to another card, or save it as an `.mfd` or `.bin` image once every block and key is known.
+
 Needs
-:   The board with firmware 1.0.1 or newer, a [wired RC522 reader](../board/wiring.md#rc522-reader), and a computer.
+:   The board with firmware 1.0.1 or newer, a [wired RC522 reader](../board/wiring.md#rc522-reader), and app 1.0.1 or a computer.
 
 Limits
 :   13.56 MHz only. Unknown keys aren't broken.
-:   Writes only to the tag whose ID you name, and never to the block with the ID.
+:   Writes only to the tag whose ID you name, and never to the block with the ID. The app doesn't write keys, locks or passwords either.
 :   Bank, transit and other cards with a processor are only named.
 
 Tested
@@ -110,11 +112,11 @@ Tested
 Shows how strong the signals around 2.4 GHz are, or records raw samples. This is experimental, because the chip's maker doesn't document the part it uses.
 
 Needs
-:   The board with firmware 1.0.1 or newer, and a computer.
+:   The board with firmware 1.0.1 or newer, and app 1.0.1 or a computer.
 
 Limits
 :   1.95 to 2.85 GHz, up to about 54 MHz at once. Receives only.
-:   Short snapshots of up to 16,380 samples, with gaps in between.
+:   Short snapshots of up to 16,380 samples, with gaps in between. The app saves recordings as `.cs16`.
 
 Tested
 :   Tests in the simulator. <span class="is-no">No hardware yet</span>
