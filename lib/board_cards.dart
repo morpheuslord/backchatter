@@ -14,8 +14,8 @@ bool writable(Rec card, int block) => card['block_bytes'] == 16 ? block > 0 && !
 
 /// What to write so that [to] holds the same as [card], in lots the board takes: 16 blocks at most, each lot with one key.
 /// On the card it was read from, each sector opens with its own key. Another card opens with [key].
-List<({String? key, String? type, List<Rec> blocks})> lots(Rec card, String to, {String key = 'ffffffffffff', List<Rec>? only}) {
-  final out = <({String? key, String? type, List<Rec> blocks})>[], own = to == card['uid'], classic = card['block_bytes'] == 16;
+List<Lot> lots(Rec card, String to, {String key = 'ffffffffffff', List<Rec>? only}) {
+  final out = <Lot>[], own = to == card['uid'], classic = card['block_bytes'] == 16;
   for (final b in only ?? recs(card['read'])) {
     if (b['data'] == null || !writable(card, b['block'] as int)) continue;
     final k = !classic ? null : own ? b['key'] as String? ?? key : key, t = !classic ? null : own ? b['key_type'] as String? ?? 'a' : 'a', w = {'block': b['block'], 'data': b['data']};
@@ -71,6 +71,7 @@ class _CardsPageState extends State<CardsPage> {
         ] else ...[
           ?_ended(context, {'rfid.read', 'rfid.scan', 'rfid.write'}),
           for (final x in tags) _tag(context, x),
+          Line(icon: LucideIcons.penLine, title: 'Write a card', sub: 'A text or link, one block, or a saved card', onTap: () => context.go(const NewCardPage())),
           Head('Keys you know', link: 'Add', onLink: addKey),
           if (keys.isEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('None yet. The usual factory keys are always tried.', style: sans(14, c: t.ink))),
           for (final k in keys) Line(icon: LucideIcons.keyRound, title: k, data: true, end: Tap(LucideIcons.x, 'Remove', () => setState(() => keys.remove(k)))),
@@ -227,14 +228,14 @@ class _WritePageState extends State<WritePage> {
   Rec? to;
   final key = TextEditingController(text: 'ffffffffffff');
   int done = 0;
-  bool writes = false, stopped = false;
+  bool writes = false;
   Rec? end;
   @override
   void dispose() { key.dispose(); super.dispose(); }
 
   bool get own => to?['uid'] == widget.card['uid'];
   bool get fits => to != null && to!['size'] == widget.card['block_bytes'] && (to!['type'] == widget.card['type'] || (to!['blocks'] as int) >= (widget.card['blocks'] as int));
-  List<({String? key, String? type, List<Rec> blocks})> plan() => lots(widget.card, '${to?['uid']}', key: bytesOf(key.text) ?? '');
+  List<Lot> plan() => lots(widget.card, '${to?['uid']}', key: bytesOf(key.text) ?? '');
   int get total => plan().fold(0, (n, l) => n + l.blocks.length);
 
   Future<void> find() async { setState(() { to = null; end = null; done = 0; }); await Bench.it.start('rfid.scan'); }
@@ -243,19 +244,10 @@ class _WritePageState extends State<WritePage> {
     final all = plan(), uid = to!['uid'] as String;
     if (widget.card['block_bytes'] == 16 && !own && bytesOf(key.text)?.length != 12) return context.say('A key has 12 digits, 0 to 9 and a to f');
     if (!await sure(context, 'Write $total blocks to card $uid?', 'What those blocks hold now is gone afterwards. Only write cards that are yours or yours to test.', 'Write') || !mounted) return;
-    setState(() { writes = true; stopped = false; done = 0; end = null; });
-    await attempt(context, () async {
-      for (final l in all) {
-        if (stopped || !mounted) break;
-        final e = await Bench.it.run('rfid.write', name: uid, args: {'uid': uid, 'blocks': l.blocks, 'key': ?l.key, 'key_type': ?l.type});
-        end = e; done += recs2n(Bench.it.s['wrote']);
-        if (mounted) setState(() {});
-        if (e['result'] != 'done') break;
-      }
-    });
+    setState(() { writes = true; done = 0; end = null; });
+    await attempt(context, () async { final (e, d) = await writeLots(uid, all, (d) { if (mounted) setState(() => done = d); }, () => mounted); end = e; done = d; });
     if (mounted) setState(() => writes = false);
   }
-  static int recs2n(Object? l) => (l as List? ?? const []).length;
 
   @override
   Widget build(BuildContext context) => BenchPage(title: 'Write to a card', needs: 'rfid.write', build: (context, chip, b) {

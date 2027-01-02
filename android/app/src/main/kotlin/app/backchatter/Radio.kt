@@ -143,7 +143,8 @@ object Radio {
             @Suppress("DEPRECATION") val raw = runCatching { wm.scanResults }.getOrNull().orEmpty()
             if (rtt != null) responders = raw.filter { it.is80211mcResponder() }
             val l = raw.map {
-                mapOf("ssid" to (clean(it.SSID) ?: ""), "bssid" to it.BSSID, "level" to it.level, "channel" to channel(it.frequency), "band" to if (it.frequency < 3000) "2.4 GHz" else if (it.frequency < 5925) "5 GHz" else "6 GHz", "security" to security(it.capabilities ?: ""), "seen" to now - (up - it.timestamp / 1000).coerceAtLeast(0))
+                mapOf("ssid" to (clean(it.SSID) ?: ""), "bssid" to it.BSSID, "level" to it.level, "channel" to channel(it.frequency), "band" to if (it.frequency < 3000) "2.4 GHz" else if (it.frequency < 5925) "5 GHz" else "6 GHz", "security" to security(it.capabilities ?: ""), "seen" to now - (up - it.timestamp / 1000).coerceAtLeast(0)) +
+                    Beacon.read(it.informationElements.orEmpty().map { e -> e.id to e.bytes.let { b -> ByteArray(b.remaining()).also(b.duplicate()::get) } })
             }
             if (l.isEmpty()) return
             val first = l.filter { it["bssid"] !in nets }

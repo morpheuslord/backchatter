@@ -15,6 +15,7 @@ import 'tool_screens.dart';
 import 'tools.dart';
 import 'ui.dart';
 import 'usb.dart';
+import 'weak.dart';
 import 'words.dart';
 
 const lab = [
@@ -124,15 +125,16 @@ class _WifiBodyState extends State<WifiBody> with _Rows {
     final t = context.t, copy = n['copy'] != null, mine = n['using'] == true, gone = n['gone'] == true;
     Widget line() => Line(
       lead: Icon(mine ? LucideIcons.wifiHigh : _open(n) ? LucideIcons.lockOpen : LucideIcons.lock, size: 20, color: copy ? t.stop : _open(n) ? t.wait : t.ink), title: _name(n),
-      sub: gone ? 'Last seen ${since(n['seen'] as int)}' : n['copy'] as String? ?? '${mine ? 'You’re on it. ' : ''}${_guard(n['security'] as String)}, channel ${n['channel']}',
-      lines: copy && !gone ? 2 : 1, subColor: gone ? null : copy ? t.stop : _open(n) ? t.wait : null, end: meter(context, n['level'] as num, color: copy ? t.stop : null), onTap: () => _show(n),
+      sub: gone ? 'Last seen ${since(n['seen'] as int)}' : n['copy'] as String? ?? '${mine ? 'You’re on it. ' : ''}${[_guard(n['security'] as String), for (final w in weak(n)) if (w.bad && !_open(n) && w.name != 'old WPA') w.name].join(', ')}, channel ${n['channel']}',
+      lines: copy && !gone ? 2 : 1, subColor: gone ? null : copy ? t.stop : _soft(n) ? t.wait : null, end: meter(context, n['level'] as num, color: copy ? t.stop : null), onTap: () => _show(n),
     );
     return KeyedSubtree(key: ValueKey(n['bssid']), child: faded(gone, gone && live ? Tick((_) => line()) : line()));
   }
 
+  static bool _soft(Rec n) => weak(n).any((w) => w.bad);
   static bool _open(Rec n) => n['security'] == 'Open' || n['security'] == 'WEP';
   static String _name(Rec n) => (n['ssid'] as String).isEmpty ? 'Hidden network' : n['ssid'] as String;
-  static String _guard(String s) => switch (s) { 'Open' => 'No protection', 'WEP' => 'WEP, which is broken', 'Enterprise' => 'Work or school login', 'Enhanced open' => 'No password, but encrypted', _ => s };
+  static String _guard(String s) => switch (s) { 'Open' => 'No protection', 'WEP' => 'WEP, which is broken', 'Enterprise' => 'Work or school login', 'Enhanced open' => 'No password, but encrypted', 'WPA' => 'WPA, which is outdated', _ => s };
 
   void _show(Rec n) {
     final seen = Phone.rows('seen', 'wifi');
@@ -140,6 +142,8 @@ class _WifiBodyState extends State<WifiBody> with _Rows {
       if (live && n['using'] == true) Follow(n['level'] as num, Kit.it.beat, '${n['level']} dBm'),
       if (n['copy'] != null) Note('${n['copy']}. A copy can read and change what you send.', state: 'stop'),
       Facts([('Protection', _guard(n['security'] as String)), ('Strength', '${n['level']} dBm'), ('Channel', '${n['channel']}, ${n['band']}'), ('Address', n['bssid'] as String), ('Last seen', n['seen'] == null ? null : since(n['seen'] as int))]),
+      for (final w in weak(n)) Note(w.says, state: w.bad ? 'wait' : null, icon: w.bad ? LucideIcons.shieldAlert : LucideIcons.info),
+      if (const {'WEP', 'WPA', 'WPA2', 'WPA2/WPA3'}.contains(n['security'])) say(c, 'The phone’s own Wi-Fi can’t record raw frames. Capturing and opening this network’s traffic needs the add-on board.'),
       _place(seen, n['bssid'] as String),
     ]);
   }
