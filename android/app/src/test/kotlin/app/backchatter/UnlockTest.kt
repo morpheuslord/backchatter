@@ -1,6 +1,8 @@
 package app.backchatter
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import javax.crypto.Cipher
@@ -15,5 +17,15 @@ class UnlockTest {
         c.init(Cipher.ENCRYPT_MODE, KeyGenerator.getInstance("AES").generateKey())
         assertTrue(Unlock.done(c))
         assertFalse("not twice", Unlock.done(c))
+    }
+
+    @Test fun `a faulty key store can't lock the owner out for good`() {
+        assertFalse(Unlock.accept(true, null)); assertEquals(1, Unlock.failed)
+        // It worked with the fresh key, so the count starts again.
+        val good = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, KeyGenerator.getInstance("AES").generateKey()) }
+        assertTrue(Unlock.accept(true, good)); assertEquals(0, Unlock.failed)
+        assertFalse(Unlock.accept(true, null)); assertFalse(Unlock.accept(true, null))
+        assertNull("no key is asked for any more", Unlock.begin())
+        assertTrue("the prompt alone lets them in", Unlock.accept(false, null))
     }
 }

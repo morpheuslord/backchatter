@@ -23,6 +23,8 @@ object Board {
     private var talk: Talk? = null
     private var device = ""
     private var store: Store? = null
+    /** Where captures are kept. */
+    private var home: File? = null
     private val lock = Any()
     @Volatile private var dirty = false
 
@@ -33,7 +35,7 @@ object Board {
     private var usb = emptyMap<String, Any?>()
     private var update: Int? = null
     private var updateFailed = false
-    private val found = LinkedHashMap<String, Map<String, Any?>>()
+    private val finds = Finds()
     private val recent = ArrayDeque<Map<String, Any?>>()
     private val rain = ArrayDeque<List<Long>>()
     private val kinds = HashMap<Char, Long>()
@@ -49,15 +51,27 @@ object Board {
         /** Puts the radio's own clock on real time. */
         var base = 0L
         var problem: String? = null
+        /** Frames that arrived on the phone. */
+        var frames = 0L
+        /** Raw samples go here, one snapshot after the other. */
+        var out: java.io.OutputStream? = null
+        var size = 0L
+        /** Started with the board's own knob. */
+        var knob = false
     }
+    /** The board's number of the last job that ended, so a late message doesn't bring it back. */
+    private var last = 0
 
     fun answer(a: MainActivity, store: Store, call: MethodCall): Any? {
-        this.store = store
+        this.store = store; home = folder(a)
         return when (call.method) {
             "board.look" -> { a.needLab(); Usb.watch(a); look(a); state(a) }
             "board.open" -> { a.needLab(); open(a); state(a) }
             "board.start" -> { a.needLab(); start(a, call.argument("op")!!, call.argument<Map<String, Any?>>("args").orEmpty(), call.argument<String>("name").orEmpty()); state(a) }
             "board.stop" -> { ask("job.stop", ms = 4000); null }
+            "board.chip" -> { a.needLab(); ask("display.chip", mapOf("chip" to call.arguments as String)); null }
+            "board.card" -> { a.needLab(); file(a, call.arguments as String).readText() }
+            "board.image" -> { a.needLab(); image(a, call.arguments as String); null }
             "board.type" -> { a.needLab(); ask("usb.type"); null }
             "board.update" -> { a.needLab(); synchronized(lock) { update = 0; updateFailed = false }; try { ask("radio.update", ms = 4000) } catch (e: Cant) { synchronized(lock) { update = null }; throw e }; dirty = true; null }
             "board.close" -> { shut(); null }
@@ -84,7 +98,7 @@ object Board {
         val d = Usb.manager(a).deviceList.values.firstOrNull(Ch343::fits) ?: return
         if (!Usb.allowed(a, d)) { at = "ask"; return }
         at = "opening"; Live.tell("board", state(a))
-        val t = try { Talk(Ch343(Usb.manager(a), d), ::event, ::packet, ::gone) } catch (e: IOException) { at = "plugged"; throw Cant(e.message ?: "The board’s port didn’t open") }
+        val t = try { Talk(Ch343(Usb.manager(a), d), ::event, ::packet, ::gone, ::samples) } catch (e: IOException) { at = "plugged"; throw Cant(e.message ?: "The board’s port didn’t open") }
         synchronized(lock) { clear(); talk = t; device = d.deviceName }
         said(false, "hello")
         val h = t.hello()
@@ -143,7 +157,7 @@ object Board {
 
     private fun clear() {
         hello = emptyMap(); status = emptyMap(); progress = emptyMap(); usb = emptyMap(); update = null; updateFailed = false; ended = null
-        found.clear(); recent.clear(); rain.clear(); kinds.clear(); talked.clear(); job = null
+        finds.clear(); recent.clear(); rain.clear(); kinds.clear(); talked.clear(); job = null; last = 0
     }
 
     // ---- jobs ----
@@ -161,13 +175,14 @@ object Board {
         val args = given.filterKeys { it in ARGS }
         val w = Work(op, Claims.clean(name).orEmpty(), System.currentTimeMillis(), args)
         if ((status["lab"] as? Map<*, *>)?.get("open") != true) unlock(a)
-        if (op.endsWith("capture")) {
-            talk?.faster()
-            w.file = File(folder(a), (w.name.ifEmpty { op.substringBefore('.') }.replace(Regex("[^A-Za-z0-9 _-]"), "-").take(40).trim() + SimpleDateFormat(" yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())).trim() + ".pcap")
-            w.pcap = Pcap(if (op.startsWith("wifi")) Pcap.WIFI else Pcap.ZIGBEE).apply { open(w.file!!) }
+        val frames = op in FRAMES
+        if (frames || op.startsWith("sdr.")) talk?.faster()
+        if (frames || op == "sdr.capture") {
+            w.file = File(folder(a), (w.name.ifEmpty { op.substringBefore('.') }.replace(Regex("[^A-Za-z0-9 _-]"), "-").take(40).trim() + SimpleDateFormat(" yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())).trim() + if (frames) ".pcap" else ".cs16")
+            if (frames) w.pcap = Pcap(if (op.startsWith("wifi")) Pcap.WIFI else Pcap.ZIGBEE).apply { open(w.file!!) } else w.out = w.file!!.outputStream().buffered(65536)
         }
-        synchronized(lock) { progress = emptyMap(); usb = emptyMap(); ended = null; found.clear(); recent.clear(); rain.clear(); kinds.clear(); job = w }
-        try { w.id = ask(op, args, 4000).optInt("job") } catch (e: Cant) { synchronized(lock) { job = null }; w.pcap?.close(); w.file?.delete(); throw e }
+        synchronized(lock) { progress = emptyMap(); usb = emptyMap(); ended = null; finds.clear(); recent.clear(); rain.clear(); kinds.clear(); job = w }
+        try { w.id = ask(op, args, 4000).optInt("job") } catch (e: Cant) { synchronized(lock) { job = null }; w.pcap?.close(); runCatching { w.out?.close() }; w.file?.delete(); throw e }
         dirty = true
     }
 
@@ -177,17 +192,20 @@ object Board {
         synchronized(lock) {
             w = job ?: return
             job = null
-            runCatching { w.pcap?.close() }
-            val n = w.pcap?.count ?: 0
-            if (w.pcap != null && n == 0L) { w.file?.delete(); w.file = null }
+            last = w.id
+            runCatching { w.pcap?.close() }; runCatching { w.out?.close() }
+            val n = w.pcap?.count ?: w.frames
+            if (w.pcap != null && n == 0L || w.out != null && w.size == 0L) { w.file?.delete(); w.file = null }
+            if (w.problem == null) w.problem = Finds.ENDS[result]
+            if (w.op == "rfid.read" && !w.knob) finds.card()?.let { c -> home?.let { h -> runCatching { w.file = File(h, "Card ${c.optString("uid")}${SimpleDateFormat(" yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}.json").apply { writeText(c.put("at", System.currentTimeMillis()).toString()) } } } }
             val verdict = usb["verdict"]
             line = when {
                 w.op == "usb.test" -> "A test ${POSE[w.args["as"]]} was " + when (verdict) { "allowed" -> { state = "wait"; "let in" }; "blocked" -> "kept out"; else -> { state = "none"; "not looked at" } }
-                w.op.endsWith("survey") -> "${found.size} network${if (found.size == 1) "" else "s"} found"
-                else -> "$n frame${if (n == 1L) "" else "s"} from ${w.name.ifEmpty { "one network" }}"
+                else -> finds.line(w.op, w.name, n, progress)
             }
+            if (result in Finds.ENDS) state = "wait"
             if (result == "failed") state = "stop"
-            data = mapOf("op" to w.op, "name" to w.name, "result" to result, "why" to w.problem, "ms" to System.currentTimeMillis() - w.at, "found" to found.values.toList(), "usb" to usb, "file" to w.file?.name, "frames" to n, "args" to w.args)
+            data = mapOf("op" to w.op, "name" to w.name, "result" to result, "why" to w.problem, "ms" to System.currentTimeMillis() - w.at, "usb" to usb, "file" to w.file?.name?.takeIf { w.pcap != null }, "kept" to w.file?.name, "frames" to n, "args" to w.args.filterKeys { it !in SECRET }) + finds.kept()
             ended = mapOf("op" to w.op, "result" to result, "why" to w.problem, "line" to line, "file" to w.file?.name, "state" to state)
         }
         store?.let { s -> runCatching { Tools.save(s, "aux", Outcome(state, line, data)) } }
@@ -204,48 +222,78 @@ object Board {
                 status = mapOf(
                     "lab" to mapOf("open" to (l?.optBoolean("open") == true), "left" to l?.optInt("left_s")), "radio" to radio(r),
                     "job" to e.optJSONObject("job")?.let { j -> mapOf("op" to Claims.clean(j.optString("op")), "phase" to Claims.clean(j.optString("phase")), "ms" to j.optLong("ran_ms")) },
-                    "lost" to k?.optLong("lost"), "baud" to k?.optInt("baud"), "temp" to if (e.isNull("temp_c")) null else e.optDouble("temp_c").takeIf { it.isFinite() }, "heap" to e.optInt("heap_kb"),
+                    "lost" to k?.optLong("lost"), "baud" to k?.optInt("baud"), "temp" to if (e.isNull("temp_c")) null else e.optDouble("temp_c").takeIf { it.isFinite() }, "heap" to e.optInt("heap_kb"), "parts" to parts(e),
                 )
+                adopt(e.optJSONObject("job"))
                 if (update != null && r?.optString("state") == "ready") update = null
             }
                 // The message that ends a job can get lost. The board being idle says the same.
                 if (e.isNull("job")) job?.let { if (it.id != 0 && System.currentTimeMillis() - it.at > 5000) finish("done") }
             }
-            "job" -> { said(true, "job ${s("result")}"); finish(s("result") ?: "done") }
+            "job" -> { said(true, "job ${s("result")}"); val w = job; if (w == null || w.id == 0 || w.id == e.optInt("id")) finish(s("result") ?: "done"); last = e.optInt("id") }
             "progress" -> synchronized(lock) {
                 val f = e.optJSONObject("frames")
-                progress = mapOf("channel" to e.optInt("channel"), "step" to e.optInt("step"), "steps" to e.optInt("steps"), "heard" to listOf("mgmt", "data", "ctrl", "other").sumOf { f?.optLong(it) ?: 0 }, "kept" to e.optLong("kept"), "bytes" to e.optLong("bytes"), "missed" to e.optLong("lost_radio"), "fps" to e.optInt("fps"), "rssi" to e.optInt("rssi"))
-            }
-            "wifi.ap", "zigbee.pan" -> synchronized(lock) {
-                val key = s(if (ev == "wifi.ap") "bssid" else "pan") ?: return
-                if (!KEY.matches(key)) return
-                if (key !in found) { if (found.size >= 300) return; said(true, "$ev $key") }
-                found[key] = mapOf("key" to key, "wifi" to (ev == "wifi.ap"), "name" to s("ssid"), "hidden" to e.optBoolean("hidden"), "channel" to e.optInt("channel"), "level" to e.optInt("rssi"), "security" to s("security"), "frames" to e.optLong("frames"))
+                progress = mapOf("channel" to e.optInt("channel"), "step" to e.optInt("step"), "steps" to e.optInt("steps"), "heard" to listOf("mgmt", "data", "ctrl", "other").sumOf { f?.optLong(it) ?: 0 }, "kept" to e.optLong("kept"), "bytes" to e.optLong("bytes"), "missed" to e.optLong("lost_radio"), "fps" to e.optInt("fps"), "rssi" to e.optInt("rssi"), "sent" to e.optLong("sent"), "unsent" to e.optLong("unsent"))
             }
             "usb" -> { said(true, "usb ${s("phase")}"); synchronized(lock) { usb = mapOf("as" to s("as"), "vid" to s("vid"), "pid" to s("pid"), "phase" to s("phase"), "verdict" to (if (e.has("verdict")) s("verdict") else usb["verdict"]), "reads" to e.optInt("reads")) } }
             "radio.update" -> synchronized(lock) { if (s("phase") == "failed") { update = null; updateFailed = true } else update = e.optInt("percent").coerceIn(0, 100) }
+            else -> synchronized(lock) { finds.event(e) }?.let { said(true, it) }
         }
         dirty = true
     }
 
+    /** Takes over a job that was started with the board's own knob, so the screens show it. Nothing of it is kept in a file. */
+    private fun adopt(j: JSONObject?) {
+        val id = j?.optInt("id") ?: return; val op = Claims.clean(j.optString("op")) ?: return
+        if (job != null || id == 0 || id == last || op !in OPS || j.optString("phase") == "stopping") return
+        progress = emptyMap(); usb = emptyMap(); ended = null; finds.clear(); recent.clear(); rain.clear(); kinds.clear()
+        job = Work(op, "", System.currentTimeMillis() - j.optLong("ran_ms"), emptyMap()).apply { this.id = id; knob = true }
+    }
+
+    /** What is plugged into the board's pins. Null when its firmware is too old to say. */
+    private fun parts(e: JSONObject) = e.optJSONObject("parts")?.let { p -> listOf("rfid", "display").associateWith { k -> if (p.isNull(k)) null else Claims.clean(p.optString(k)) } }
+
     private fun radio(r: JSONObject?) = mapOf("state" to Claims.clean(r?.optString("state")), "fw" to Claims.clean(r?.optString("fw")))
     private fun greeted(e: JSONObject) {
         val o = e.optJSONArray("ops")
-        hello = mapOf("board" to Claims.clean(e.optString("board")), "fw" to Claims.clean(e.optString("fw")), "simulated" to e.optBoolean("simulated"), "ops" to List(minOf(o?.length() ?: 0, 32)) { Claims.clean(o!!.optString(it)) })
-        status = mapOf("radio" to radio(e.optJSONObject("radio")))
+        hello = mapOf("board" to Claims.clean(e.optString("board")), "fw" to Claims.clean(e.optString("fw")), "simulated" to e.optBoolean("simulated"), "ops" to List(minOf(o?.length() ?: 0, 64)) { Claims.clean(o!!.optString(it)) }, "sdr" to sources(e.optJSONArray("sdr")))
+        status = mapOf("radio" to radio(e.optJSONObject("radio")), "parts" to parts(e))
+    }
+
+    /** What can show the board the air: its own radio today, a separate module one day. */
+    private fun sources(l: org.json.JSONArray?) = (0 until minOf(l?.length() ?: 0, 8)).mapNotNull { l!!.optJSONObject(it) }.map { o ->
+        val r = o.optJSONArray("rates_hz")
+        mapOf("id" to o.optInt("id"), "name" to Claims.clean(o.optString("name")), "from" to o.optLong("min_hz"), "to" to o.optLong("max_hz"), "rates" to List(minOf(r?.length() ?: 0, 16)) { r!!.optLong(it) }.filter { it > 0 }, "most" to o.optInt("max_samples"))
+    }.filter { (it["from"] as Long) in 1..(it["to"] as Long) && (it["rates"] as List<*>).isNotEmpty() }
+
+    private fun samples(s: Samples) {
+        var stop = false
+        synchronized(lock) {
+            val w = job ?: return
+            if (!w.op.startsWith("sdr.")) return
+            val whole = finds.samples(s)
+            if (whole != null && w.out != null && w.problem == null) {
+                if (w.size + whole.size > BIG) w.problem = "The file reached its limit of 64 MB, so the recording ended."
+                else try { w.out!!.write(whole); w.size += whole.size } catch (_: IOException) { w.problem = "The phone couldn’t write the file. Its storage may be full." }
+                stop = w.problem != null
+            }
+            dirty = true
+        }
+        if (stop) thread(name = "board stop") { runCatching { talk?.ask("job.stop", ms = 4000) } }
     }
 
     private fun packet(h: Heard) {
         var stop: String? = null
         synchronized(lock) {
             val w = job ?: return
-            if (w.pcap == null || h.wifi != w.op.startsWith("wifi")) return
+            if (w.op !in FRAMES || h.wifi != w.op.startsWith("wifi")) return
+            w.frames++
             val now = System.currentTimeMillis() * 1000
             if (w.base == 0L) w.base = now - h.us
             kinds[h.kind] = (kinds[h.kind] ?: 0) + 1
             rain += listOf(h.kind.code.toLong(), h.whole.toLong(), h.us / 1000); while (rain.size > 160) rain.removeFirst()
-            recent += mapOf("kind" to h.kind.toString(), "size" to h.whole, "hex" to h.data.take(16).joinToString(" ") { "%02x".format(it) }, "rssi" to h.rssi, "cut" to h.cut); while (recent.size > 8) recent.removeFirst()
-            if (w.problem == null) {
+            recent += mapOf("kind" to h.kind.toString(), "size" to h.whole, "hex" to h.data.take(16).joinToString(" ") { "%02x".format(it) }, "rssi" to h.rssi, "cut" to h.cut, "sent" to h.sent); while (recent.size > 8) recent.removeFirst()
+            if (w.pcap != null && w.problem == null) {
                 val ok = try { w.pcap!!.packet(h.data, h.data.size, w.base + h.us, h.whole) } catch (_: IOException) { w.problem = "The phone couldn’t write the file. Its storage may be full."; false }
                 if (!ok) { stop = w.problem ?: "The file reached its limit of 64 MB, so the capture ended."; w.problem = stop }
             }
@@ -261,10 +309,10 @@ object Board {
         val w = job
         mapOf(
             "at" to at, "lab" to a.lab, "hello" to hello, "status" to status, "progress" to progress, "usb" to usb, "update" to update, "updateFailed" to updateFailed,
-            "found" to found.values.sortedByDescending { it["level"] as Int }, "recent" to recent.reversed(), "rain" to rain.toList(), "kinds" to listOf('n', 'a', 'd').map { kinds[it] ?: 0 },
+            "recent" to recent.reversed(), "rain" to rain.toList(), "kinds" to listOf('n', 'a', 'd').map { kinds[it] ?: 0 },
             "talked" to synchronized(talked) { talked.reversed() }, "ended" to ended, "gaps" to talk?.lost,
-            "job" to w?.let { mapOf("op" to it.op, "name" to it.name, "at" to it.at, "as" to it.args["as"], "frames" to it.pcap?.count, "size" to it.pcap?.size) },
-        )
+            "job" to w?.let { mapOf("op" to it.op, "name" to it.name, "at" to it.at, "as" to it.args["as"], "knob" to it.knob, "frames" to it.frames, "size" to (it.pcap?.size ?: it.size.takeIf { _ -> it.out != null })) },
+        ) + finds.state()
     }
 
     // ---- captures on the phone ----
@@ -279,23 +327,40 @@ object Board {
     }
 
     /** Copies a capture to Downloads, where other apps can open it. */
-    private fun save(c: Context, name: String): Uri {
-        val f = file(c, name)
-        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, TYPE); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS) }
+    private fun save(c: Context, name: String): Uri { val f = file(c, name); return down(c, name) { o -> f.inputStream().use { it.copyTo(o) } } }
+
+    private fun down(c: Context, name: String, write: (java.io.OutputStream) -> Unit): Uri {
+        val v = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, type(name)); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS) }
         val to = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw Cant("Android didn’t allow the file")
-        try { c.contentResolver.openOutputStream(to)!!.use { o -> f.inputStream().use { it.copyTo(o) } } } catch (_: IOException) { c.contentResolver.delete(to, null, null); throw Cant("The file didn’t fit in Downloads") }
+        try { c.contentResolver.openOutputStream(to)!!.use(write) } catch (_: IOException) { c.contentResolver.delete(to, null, null); throw Cant("The file didn’t fit in Downloads") }
         return to
     }
 
+    /** A card's plain image in Downloads, for other tools. */
+    private fun image(c: Context, name: String) {
+        val card = JSONObject(file(c, name).readText()); val b = Finds.image(card) ?: throw Cant("Not every block and key of this card is known, so an image would be wrong")
+        down(c, name.removeSuffix(".json") + if (card.optInt("block_bytes") == 16) ".mfd" else ".bin") { it.write(b) }
+    }
+
     private fun share(a: MainActivity, name: String) {
-        val i = Intent(Intent.ACTION_SEND).setType(TYPE).putExtra(Intent.EXTRA_STREAM, save(a, name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val i = Intent(Intent.ACTION_SEND).setType(type(name)).putExtra(Intent.EXTRA_STREAM, save(a, name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         a.runOnUiThread { a.startActivity(Intent.createChooser(i, name)) }
     }
 
-    private const val TYPE = "application/vnd.tcpdump.pcap"
-    private val OPS = setOf("wifi.survey", "wifi.capture", "zigbee.survey", "zigbee.capture", "usb.test")
-    private val ARGS = setOf("bssid", "channel", "pan", "as", "vid", "pid", "product")
-    private val KEY = Regex("([0-9a-f]{2}:){5}[0-9a-f]{2}|0x[0-9a-f]{4}")
+    private fun type(name: String) = when (name.substringAfterLast('.')) { "pcap" -> "application/vnd.tcpdump.pcap"; "json" -> "application/json"; else -> "application/octet-stream" }
+    private const val BIG = 64L shl 20
+    private val OPS = setOf(
+        "wifi.survey", "wifi.capture", "wifi.devices", "wifi.monitor", "wifi.send", "ble.scan", "ble.read", "ble.advertise", "rfid.scan", "rfid.read", "rfid.write", "sdr.spectrum", "sdr.capture",
+        "zigbee.survey", "zigbee.capture", "usb.test",
+    )
+    /** The jobs that send radio frames to the phone, which go into a file. */
+    private val FRAMES = setOf("wifi.capture", "wifi.monitor", "wifi.send", "zigbee.capture")
+    private val ARGS = setOf(
+        "bssid", "channel", "pan", "as", "vid", "pid", "product", "channels", "dwell_ms", "kinds", "address", "kind", "count", "every_ms", "ssid", "target", "frame", "active", "addr_type",
+        "name", "services", "data", "company", "raw", "uid", "keys", "blocks", "key", "key_type", "trailers", "center_hz", "source", "rate_hz", "bins", "average", "gain", "samples",
+    )
+    /** What opens a card or is on it stays out of the list of past runs, which can go to the server. */
+    private val SECRET = setOf("keys", "key", "blocks")
     private val POSE = mapOf("keyboard" to "keyboard", "storage" to "drive", "serial" to "serial port")
     private val WHY = mapOf(
         "lab_closed" to "The board locked itself. Start again.", "busy" to "The board does one job at a time. Stop this one first.", "no_job" to "The board isn’t doing anything",

@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 class Frame(val type: Int, val seq: Int, val payload: ByteArray)
 
 object Frames {
-    const val COMMAND = 0x01; const val REPLY = 0x02; const val EVENT = 0x03; const val PACKET = 0x10
+    const val COMMAND = 0x01; const val REPLY = 0x02; const val EVENT = 0x03; const val PACKET = 0x10; const val SAMPLES = 0x11
     const val VERSION = 1
     const val MOST = 4096
     private const val RAW = MOST + 8
@@ -93,7 +93,7 @@ class FrameReader {
 }
 
 /** One radio frame the board heard. */
-class Heard(val wifi: Boolean, val channel: Int, val rssi: Int, val cut: Boolean, val us: Long, val whole: Int, val data: ByteArray) {
+class Heard(val wifi: Boolean, val channel: Int, val rssi: Int, val cut: Boolean, val us: Long, val whole: Int, val data: ByteArray, /** True when the board sent this one itself. */ val sent: Boolean = false) {
     /** n for network upkeep, a for acknowledgements, d for data. */
     val kind: Char get() {
         val b = data.firstOrNull()?.toInt() ?: return 'n'
@@ -106,7 +106,7 @@ class Heard(val wifi: Boolean, val channel: Int, val rssi: Int, val cut: Boolean
             fun u(i: Int) = p[i].toInt() and 255
             val n = u(14) or (u(15) shl 8)
             if (u(0) !in 1..2 || n != p.size - 16) return null
-            return Heard(u(0) == 1, u(1), p[2].toInt(), u(3) and 1 == 1, (0..7).fold(0L) { a, i -> a or (u(4 + i).toLong() shl (8 * i)) }, maxOf(u(12) or (u(13) shl 8), n), p.copyOfRange(16, p.size))
+            return Heard(u(0) == 1, u(1), p[2].toInt(), u(3) and 1 == 1, (0..7).fold(0L) { a, i -> a or (u(4 + i).toLong() shl (8 * i)) }, maxOf(u(12) or (u(13) shl 8), n), p.copyOfRange(16, p.size), u(3) and 2 == 2)
         }
     }
 }
@@ -120,8 +120,8 @@ interface Wire {
     fun close()
 }
 
-/** Questions and answers over a [Wire]. [event] and [packet] run on the reading thread and must not ask anything. */
-class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, private val packet: (Heard) -> Unit, private val gone: () -> Unit) {
+/** Questions and answers over a [Wire]. [event], [packet] and [samples] run on the reading thread and must not ask anything. */
+class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, private val packet: (Heard) -> Unit, private val gone: () -> Unit, private val samples: (Samples) -> Unit = {}) {
     private val reader = FrameReader()
     private val waiting = ConcurrentHashMap<Int, ArrayBlockingQueue<JSONObject>>()
     private val id = AtomicInteger()
@@ -155,6 +155,7 @@ class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, priv
                 Frames.REPLY -> JSONObject(String(f.payload)).let { waiting[it.getInt("id")]?.offer(it) }
                 Frames.EVENT -> event(JSONObject(String(f.payload)))
                 Frames.PACKET -> Heard.of(f.payload)?.let(packet)
+                Frames.SAMPLES -> Samples.of(f.payload)?.let(samples)
             }
         }
     }

@@ -21,7 +21,7 @@ class Band {
   final bool phone;
 }
 
-const _sdr = 'Backchatter 1.0.0 recognises an RTL-SDR, HackRF or Airspy on the USB-C port, but can’t use one yet.';
+const _sdr = 'Backchatter recognises an RTL-SDR, HackRF or Airspy on the USB-C port, but can’t use one yet.';
 const bands = [
   Band('typed', 'RFID door cards', '125 and 134 kHz', .125, .134, phone: false, needs: 'a USB reader'),
   Band('nfc', 'NFC and HF RFID', '13.56 MHz', 13.3, 13.9),
@@ -79,7 +79,7 @@ class _BandsPageState extends State<BandsPage> {
         final there = recs(d['plugged']).where((p) => p['kind'] == 'sdr').firstOrNull;
         sheet(context, '${b.name}, ${b.at}', (c) => [
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text(b.about, style: sans(14.5, c: c.t.ink))),
-          if (b.id == 'sdr') Note(there == null ? _sdr : '${there['name']} is plugged in. Backchatter 1.0.0 can’t use it yet.', state: there == null ? null : 'wait')
+          if (b.id == 'sdr') Note(there == null ? _sdr : '${there['name']} is plugged in. Backchatter can’t use it yet.', state: there == null ? null : 'wait')
           else Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 0), child: Row(children: [Btn('Open USB reader', () { Navigator.pop(c); context.go(const UsbReaderPage()); }, icon: LucideIcons.keyboard, wide: true)])),
         ]);
       default: openTool(context, toolOf('wifi'));
@@ -113,7 +113,7 @@ class _BandsPageState extends State<BandsPage> {
       }(),
       const Head('On the USB-C port'),
       for (final p in plugged) Line(icon: p['kind'] == 'sdr' ? LucideIcons.radio : p['kind'] == 'ccid' ? LucideIcons.creditCard : LucideIcons.keyboard, title: p['name'] as String, lines: 2,
-        sub: switch (p['kind']) { 'sdr' => 'A software radio. Backchatter 1.0.0 can’t use it yet', 'ccid' => 'A smart card reader. Hold cards to the phone itself instead', _ => 'Types like a keyboard. Open it to read cards with it' }, onTap: p['kind'] == 'keys' ? () => context.go(const UsbReaderPage()) : null),
+        sub: switch (p['kind']) { 'sdr' => 'A software radio. Backchatter can’t use it yet', 'ccid' => 'A smart card reader. Hold cards to the phone itself instead', _ => 'Types like a keyboard. Open it to read cards with it' }, onTap: p['kind'] == 'keys' ? () => context.go(const UsbReaderPage()) : null),
       if (plugged.isEmpty) Line(icon: LucideIcons.keyboard, title: 'No reader is plugged in', lines: 2, sub: 'A cheap USB reader that types card numbers works. Plug it in and open this', onTap: () => context.go(const UsbReaderPage())),
       const Note('The phone only listens. To read a tag it does send the small field that wakes the tag up.'),
     ]);
@@ -212,7 +212,7 @@ class _UsbReaderPageState extends State<UsbReaderPage> {
       if (typed.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 6), child: Text(typed, textAlign: TextAlign.center, style: mono(20, w: 600, c: t.ink))),
       const Head('Which readers work'),
       const Line(icon: LucideIcons.check, title: 'Readers that act as a keyboard', lines: 2, sub: 'They type a number and Enter, into any text field. Most cheap 125 kHz EM4100 readers do, and many for 13.56 MHz and UHF'),
-      const Line(icon: LucideIcons.x, title: 'Readers that need a driver', lines: 2, sub: 'Smart card readers and software radios. Not in 1.0.0'),
+      const Line(icon: LucideIcons.x, title: 'Readers that need a driver', lines: 2, sub: 'Smart card readers and software radios. Not yet'),
       const Note('While this page is open it takes everything a plugged-in keyboard types and keeps it as a number. Don’t type a password here.'),
       const Note('This hasn’t been tried with a real reader yet.'),
     ]);
