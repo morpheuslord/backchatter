@@ -5,11 +5,14 @@
 #include "bc_frame.h"
 #include "eh_host.h"
 #include "eh_host_core.h"
+#include "eh_host_event.h"
 #include "eh_host_feat_peer_data.h"
 #include "eh_host_mcu_transport_state.h"
+#include "esp_event.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -28,13 +31,21 @@ typedef struct {
 _Static_assert(sizeof(bundle_t) == 32, "shared with tools/pack_radio.py");
 
 typedef struct {
-    enum { DO_START, DO_STOP, DO_UPDATE } what;
+    enum { DO_START, DO_STOP, DO_UPDATE, DO_RECONNECT } what;
     bc_radio_cfg_t cfg;
 } order_t;
 
 static QueueHandle_t orders;
 static uint32_t running_major, running_minor;
 static const char *problem; // why the last connection failed
+static bool update_unproven; // an update restarted us, and the radio has not come back with the new firmware yet
+
+// The app waits for the outcome of an update, also across the restart.
+static void update_failed(void)
+{
+    update_unproven = false;
+    post_update(BC_UPDATE_FAILED, 0);
+}
 
 static void on_records(uint32_t id, const uint8_t *data, size_t len, void *ctx)
 {
@@ -68,6 +79,7 @@ static const esp_partition_t *find_bundle(bundle_t *b)
 static bool connect_radio(void)
 {
     problem = "the link did not start";
+    xQueueReset(orders); // they were meant for the connection before this one
     if (eh_host_init(NULL) != 0) {
         return false;
     }
@@ -95,6 +107,10 @@ static bool connect_radio(void)
     }
     ESP_LOGI(TAG, "it runs %s%s", ours ? "our firmware " : "other firmware, version ", running);
     if (!ours || strcmp(running, BC_FW_VERSION)) {
+        if (update_unproven) {
+            ESP_LOGE(TAG, "the update did not take, the radio chip still runs its old firmware");
+            update_failed();
+        }
         post_radio_state(BC_RADIO_OUTDATED, running);
         return true;
     }
@@ -104,6 +120,7 @@ static bool connect_radio(void)
         problem = "our message channel did not open";
         return false;
     }
+    update_unproven = false;
     post_radio_state(BC_RADIO_READY, running);
     return true;
 }
@@ -123,7 +140,9 @@ static bool write_image(const esp_partition_t *p, const bundle_t *b)
         ESP_LOGE(TAG, "stored radio firmware is damaged");
         return false;
     }
-    esp_err_t err = eh_host_cp_ota_begin(); // erases the slot, which takes seconds
+    post_update(BC_UPDATE_WRITING, 0);
+    ESP_LOGI(TAG, "the radio chip clears its memory for the update, up to 30 s");
+    esp_err_t err = eh_host_cp_ota_begin();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "the radio chip did not start the update: %s", esp_err_to_name(err));
         return false;
@@ -152,37 +171,78 @@ static bool write_image(const esp_partition_t *p, const bundle_t *b)
     return !has_activate || eh_host_cp_ota_activate() == ESP_OK;
 }
 
-static void update(void)
+static void took_too_long(void *arg)
 {
-    bundle_t b;
-    const esp_partition_t *p = find_bundle(&b);
-    if (!p || !write_image(p, &b)) {
-        post_update(BC_UPDATE_FAILED, 0);
-        return;
-    }
-    post_update(BC_UPDATE_RESTARTING, 100);
-    vTaskDelay(pdMS_TO_TICKS(2500)); // the C6 needs about 600 ms to come back
+    ESP_LOGE(TAG, "the radio update hangs, restarting the board");
     esp_restart();
 }
 
-static void radio_task(void *arg)
+// Returns only if it failed. Each step has its own time limit in ESP-Hosted.
+// The timer is for a hang nobody foresaw, and ends before the tools give up.
+static void update(void)
 {
-    while (!connect_radio()) {
+    bundle_t b;
+    esp_timer_handle_t limit = NULL;
+    const esp_timer_create_args_t args = {.callback = took_too_long, .name = "update_limit"};
+    if (esp_timer_create(&args, &limit) == ESP_OK) {
+        esp_timer_start_once(limit, 240 * 1000000ULL);
+    }
+    const esp_partition_t *p = find_bundle(&b);
+    if (p && write_image(p, &b)) {
+        ESP_LOGI(TAG, "radio update written, restarting the board");
+        post_update(BC_UPDATE_RESTARTING, 100);
+        vTaskDelay(pdMS_TO_TICKS(2500)); // the C6 needs about 600 ms to come back
+        esp_restart();
+    }
+    if (limit) {
+        esp_timer_stop(limit);
+        esp_timer_delete(limit);
+    }
+    update_failed();
+}
+
+static void on_link_lost(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    order_t o = {.what = DO_RECONNECT};
+    xQueueSend(orders, &o, 0);
+}
+
+static void connect_until_it_works(void)
+{
+    for (int tries = 1; !connect_radio(); tries++) { // resets the C6 each time
+        if (update_unproven && tries == 2) {
+            ESP_LOGE(TAG, "the radio chip has not come back after the update");
+            update_failed();
+        }
         post_radio_state(BC_RADIO_OFFLINE, NULL);
         eh_host_deinit();
         vTaskDelay(pdMS_TO_TICKS(100)); // let the lines before this one out
         ESP_LOGW(TAG, "%s, trying again in 15 s", problem);
         vTaskDelay(pdMS_TO_TICKS(15000));
     }
+}
+
+static void radio_task(void *arg)
+{
+    // Only the radio update restarts the board from software.
+    update_unproven = esp_reset_reason() == ESP_RST_SW;
+    esp_event_loop_create_default(); // may exist already
+    esp_event_handler_register(EH_HOST_EVENT, EH_HOST_EVENT_TRANSPORT_FAILURE, on_link_lost, NULL);
     for (;;) {
-        static order_t o;
-        xQueueReceive(orders, &o, portMAX_DELAY);
-        switch (o.what) {
-        // A failed send needs no handling: the missing stats end the job.
-        case DO_START: eh_host_peer_data_send(BC_RADIO_START, (const uint8_t *)&o.cfg, BC_RADIO_CFG_HEAD + o.cfg.len); break;
-        case DO_STOP: eh_host_peer_data_send(BC_RADIO_STOP, (const uint8_t *)"", 1); break;
-        case DO_UPDATE: update(); break;
+        connect_until_it_works();
+        for (bool up = true; up;) {
+            static order_t o;
+            xQueueReceive(orders, &o, portMAX_DELAY);
+            switch (o.what) {
+            // A failed send needs no handling: the missing stats end the job.
+            case DO_START: eh_host_peer_data_send(BC_RADIO_START, (const uint8_t *)&o.cfg, BC_RADIO_CFG_HEAD + o.cfg.len); break;
+            case DO_STOP: eh_host_peer_data_send(BC_RADIO_STOP, (const uint8_t *)"", 1); break;
+            case DO_UPDATE: update(); up = false; break;
+            case DO_RECONNECT: ESP_LOGE(TAG, "lost the link to the radio chip"); up = false; break;
+            }
         }
+        post_radio_state(BC_RADIO_STARTING, NULL);
+        eh_host_deinit();
     }
 }
 

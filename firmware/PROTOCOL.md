@@ -188,8 +188,10 @@ The board keeps nothing. Saving a tag means keeping these events.
 `reads` counts identity requests from the computer. `accepted` can still follow `refused`, for example when someone approves the device by hand.
 
 `radio.update`: `{"ev":"radio.update","t":1,"percent":40,"phase":"writing"}`. `phase` is
-`writing`, `restarting` or `failed`. The board restarts itself after `restarting`, so a new `hello` follows, and the update
-worked if `radio.state` then becomes `ready`.
+`writing`, `restarting` or `failed`. It stays at 0 percent for up to 30 seconds while the radio chip clears its memory.
+The board restarts itself after `restarting`, so a new `hello` follows, and the update worked if `radio.state` then
+becomes `ready`. If the radio chip doesn't come back with the new firmware, `failed` follows after the restart. `failed`
+can therefore arrive after a `hello`. An update that hangs is cut off after 4 minutes and also ends in `failed`.
 
 ## Packets
 
