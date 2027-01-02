@@ -27,7 +27,7 @@ An optional server keeps the long history. An optional ESP32 board captures raw 
 | Apps | Their own servers | Their normal traffic. Backchatter passes it on and notes each connection |
 | Backchatter | Encrypted store on the phone | Connections, decrypted requests, app records, tool results |
 | Backchatter | Your server, if you set one up | An encrypted copy of the records |
-| Add-on board | Backchatter, over USB-C | Raw Wi-Fi and Zigbee frames |
+| Add-on board | Backchatter, over USB-C | Raw Wi-Fi, Bluetooth and Zigbee, and RFID tags |
 
 ## What needs what
 
@@ -36,6 +36,6 @@ An optional server keeps the long history. An optional ESP32 board captures raw 
 | Connections, blocking, captures | The app, on Android 12 or newer |
 | Contents of an app's traffic | An app that [accepts your certificate](methods/certificates.md#readable-apps), or a copy of it that does |
 | Maps over years, comparison, AI analysis | The server |
-| Raw Wi-Fi and Zigbee frames, USB test | The board |
+| Raw Wi-Fi, Bluetooth and Zigbee, RFID with a reader, USB test | The board |
 
 Test only apps, devices and networks that are yours or that you have permission to test. [Limits](reference/limits.md) has the details.

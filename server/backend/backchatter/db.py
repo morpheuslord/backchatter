@@ -11,7 +11,9 @@ from psycopg_pool import AsyncConnectionPool
 from . import config
 
 pool = AsyncConnectionPool(
-    config.DATABASE_URL, open=False, min_size=1, max_size=12, kwargs={"row_factory": dict_row}
+    config.DATABASE_URL, open=False, min_size=1, max_size=12, kwargs={"row_factory": dict_row, "connect_timeout": 5},
+    # After Postgres was away: look again within seconds instead of minutes, and never hand out a connection that died meanwhile.
+    reconnect_timeout=5, check=AsyncConnectionPool.check_connection,
 )
 redis = redis_async.from_url(config.REDIS_URL)
 
@@ -53,6 +55,17 @@ async def row(sql: str, *args) -> dict | None:
 async def run(sql: str, *args) -> int:
     async with pool.connection() as c:
         return (await c.execute(sql, args or None)).rowcount
+
+
+def number(k: str, to: str = "float8") -> str:
+    """SQL for a number in a record. New ones are checked on arrival. Whatever else an older version let in counts as missing.
+    The length comes first, because a number with hundreds of digits fits no type. Trying the pattern on each would take five times as long."""
+    v = f"body->>'{k}'"
+    return f"CASE WHEN length({v})>18 THEN NULL WHEN jsonb_typeof(body->'{k}')='number' OR {v} ~ '^-?[0-9]+$' THEN ({v})::numeric::{to} END"
+
+
+def whole(k: str) -> str:
+    return number(k, "bigint")
 
 
 async def setting(key: str, default=None):

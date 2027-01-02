@@ -92,7 +92,7 @@ async def edit(sha: str, e: Edit):
         to = config.FILES / new[:2] / new
         to.parent.mkdir(parents=True, exist_ok=True)
         if not to.exists():
-            tmp.rename(to)
+            await asyncio.to_thread(config.settle, tmp, to)
     finally:
         tmp.unlink(missing_ok=True)
     if new != sha:

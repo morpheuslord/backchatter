@@ -52,6 +52,18 @@ MAP = DATA / "map"
 TRACKERS = os.environ.get("TRACKERS_FILE", "")
 
 
+def settle(tmp: Path, path: Path) -> None:
+    """Give a finished file its name, once it is really on the disk. Otherwise a power cut could leave an empty one behind."""
+    with open(tmp, "rb") as f:
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
 def file_path(sha: str) -> Path | None:
     """Where a phone's file is kept. None unless the name is a SHA-256, so that no name can lead out of FILES."""
     if not re.fullmatch(r"[0-9a-f]{64}", sha):

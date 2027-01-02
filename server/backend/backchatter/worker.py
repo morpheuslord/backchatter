@@ -2,6 +2,7 @@
 
 import asyncio
 import csv
+import hashlib
 import io
 import logging
 import os
@@ -119,6 +120,11 @@ async def sh(*args, env=None, stdout=None) -> None:
         raise RuntimeError(f"{args[0]} failed: {err.decode()[-300:]}")
 
 
+def sha256_of(path: Path) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
 async def backup() -> str:
     """A database dump and the server's keys, encrypted to a key you keep elsewhere. Files are added once, each on its own."""
     to = os.environ.get("BACKUP_RECIPIENT", "")
@@ -149,12 +155,19 @@ async def backup() -> str:
     finally:
         shutil.rmtree(work, ignore_errors=True)
     (config.BACKUPS / "files").mkdir(exist_ok=True)
-    have = {f["sha"] for f in await db.rows("SELECT sha FROM files WHERE complete")}
-    for sha in have:
-        out = config.BACKUPS / "files" / f"{sha}.age"
-        if not out.exists():
-            await sh("age", "-r", to, "-o", f"{out}.part", str(config.FILES / sha[:2] / sha))
+    have, left = {f["sha"] for f in await db.rows("SELECT sha FROM files WHERE complete")}, []
+    for sha in sorted(have):
+        out, file = config.BACKUPS / "files" / f"{sha}.age", config.FILES / sha[:2] / sha
+        if out.exists():
+            continue
+        try:  # one file that can't be saved doesn't keep the others out
+            if await asyncio.to_thread(sha256_of, file) != sha:
+                raise RuntimeError("it is damaged")
+            await sh("age", "-r", to, "-o", f"{out}.part", str(file))
             os.replace(f"{out}.part", out)
+        except (OSError, RuntimeError) as e:
+            log.warning("file %s is not in the backup: %s", sha, e)
+            left.append(sha[:12])
     old = time.time() - 30 * 86400
     for f in config.BACKUPS.glob("backchatter-*.tar.age"):
         if f.stat().st_mtime < old:
@@ -162,6 +175,9 @@ async def backup() -> str:
     for f in (config.BACKUPS / "files").glob("*.age"):
         if f.stem not in have and f.stat().st_mtime < old:
             f.unlink()
+    if left:
+        raise RuntimeError(f"backchatter-{stamp}.tar.age is saved, but {len(left)} of {len(have)} files are missing or damaged on this server and not in the backup: "
+                           + ", ".join(left[:5]) + (" and more" if len(left) > 5 else ""))
     return f"backchatter-{stamp}.tar.age"
 
 
