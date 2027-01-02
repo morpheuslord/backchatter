@@ -12,6 +12,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,22 +42,25 @@ static temperature_sensor_handle_t thermometer;
 static bc_ctl_t ctl;
 static bc_ui_t ui;
 static uint8_t rfid_chip;
+static atomic_uint missed; // frames that came in while the inbox was full
 
 static bool post(const msg_t *m, TickType_t wait)
 {
     return xQueueSend(inbox, m, xTaskGetCurrentTaskHandle() == ctl_task ? 0 : wait) == pdTRUE;
 }
 
-static void post_blob(int type, const void *data, size_t len, TickType_t wait)
+static bool post_blob(int type, const void *data, size_t len, TickType_t wait)
 {
     msg_t m = {.type = type, .blob = {malloc(len), len}};
     if (!m.blob.data) {
-        return;
+        return false;
     }
     memcpy(m.blob.data, data, len);
     if (!post(&m, wait)) {
         free(m.blob.data);
+        return false;
     }
+    return true;
 }
 
 void post_radio_state(bc_radio_state_t state, const char *fw)
@@ -68,7 +72,18 @@ void post_radio_state(bc_radio_state_t state, const char *fw)
 
 void post_radio_records(const uint8_t *data, size_t len)
 {
-    post_blob(M_RECORDS, data, len, pdMS_TO_TICKS(50));
+    uint32_t records = 0;
+    bool login = false; // worth waiting for
+    for (size_t at = 0; at + sizeof(bc_rec_t) <= len; records++) {
+        bc_rec_t r;
+        memcpy(&r, data + at, sizeof(r));
+        at += sizeof(r);
+        login |= r.source == BC_SRC_WIFI && at + r.len <= len && bc_wifi_is_login(data + at, r.len);
+        at += r.len;
+    }
+    if (!post_blob(M_RECORDS, data, len, pdMS_TO_TICKS(login ? 1000 : 50))) {
+        atomic_fetch_add(&missed, records);
+    }
 }
 
 void post_radio_iq(const uint8_t *data, size_t len)
@@ -151,6 +166,7 @@ static uint32_t op_heap(void *ctx) { return esp_get_free_heap_size(); }
 
 static void handle(msg_t *m)
 {
+    ctl.lost += atomic_exchange(&missed, 0);
     switch (m->type) {
     case M_STATE: bc_ctl_radio_state(&ctl, m->radio.state, m->radio.fw); break;
     case M_RECORDS: bc_ctl_radio_records(&ctl, m->blob.data, m->blob.len); free(m->blob.data); break;

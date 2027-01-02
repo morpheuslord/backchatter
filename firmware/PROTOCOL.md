@@ -66,7 +66,7 @@ Each frame is COBS-encoded and ends with one `00` byte. Decoded, little-endian:
 | `display.chip` | `chip`: `ssd1306` or `sh1106` | no | remembers which chip the display has |
 | `zigbee.survey` | `channels`: list of 11 to 26, default all. `dwell_ms`: 100 to 5000, default 500 | yes | finds Zigbee and Thread networks |
 | `zigbee.capture` | `pan`: such as `"0x1a62"`, `channel` | yes | captures that one network |
-| `usb.test` | `as`: `keyboard`, `storage` or `serial`. Optional `vid`, `pid` (`"0x1234"`), `maker`, `product`, `serial` (up to 31 plain characters) | yes | presents that USB device to the computer under test |
+| `usb.test` | `as`: `keyboard`, `storage` or `serial`. Optional `port`: `socket` (default, the USB-A socket) or `pins` (GPIO26 and GPIO27). Optional `vid`, `pid` (`"0x1234"`), `maker`, `product`, `serial` (up to 31 plain characters) | yes | presents that USB device to the computer under test |
 | `usb.type` | | yes | keyboard test only: types the fixed line `BACKCHATTER USB TEST`, without Enter |
 | `radio.update` | | no | installs the bundled radio firmware on the C6 chip |
 
@@ -139,8 +139,11 @@ Every event has `ev`, and `t`, milliseconds since the board started.
 - `wifi.send` adds `sent` and `unsent`. `radio_heap_kb` is the radio chip's lowest free memory, for developers.
 
 `wifi.ap`, a network seen in a survey, again at most once a second when its signal changes:
-`{"ev":"wifi.ap","t":1,"job":1,"bssid":"02:00:00:aa:00:01","ssid":"Homelab","ssid_hex":"486f6d656c6162","channel":6,"rssi":-48,"security":"wpa2","hidden":false}`.
+`{"ev":"wifi.ap","t":1,"job":1,"bssid":"02:00:00:aa:00:01","ssid":"Homelab","ssid_hex":"486f6d656c6162","channel":6,"rssi":-48,"security":"wpa2","hidden":false,"tkip":false,"pmf":"optional","wps":true,"wps_locked":false}`.
 `security` is `open`, `wep`, `wpa`, `wpa2`, `wpa2/wpa3`, `wpa3`, `enterprise` or `owe`. `ssid` has unprintable bytes replaced with `?`, so use `ssid_hex` to compare names.
+Since 1.0.1: `tkip` is true if the network still uses TKIP, alone or beside newer encryption. `pmf` says whether management
+frames are protected: `none`, `optional`, `required`, or null for a network without WPA2 or WPA3. `wps` is true if the
+network offers WPS, and only then `wps_locked` is there.
 
 `wifi.device`, a device seen by `wifi.devices`, again at most once a second:
 `{"ev":"wifi.device","t":1,"job":1,"address":"da:00:00:22:00:07","bssid":null,"channel":6,"rssi":-63,"random":true,"asks_for":"Old office","frames":2}`.
@@ -184,7 +187,7 @@ The board keeps nothing. Saving a tag means keeping these events.
 | `typed` | the marker line went out | `allowed` |
 | `unplugged` | the computer went away or to sleep after accepting | |
 
-`{"ev":"usb","t":1,"job":4,"as":"keyboard","vid":"0x303a","pid":"0x4001","phase":"accepted","verdict":"allowed","reads":5}`.
+`{"ev":"usb","t":1,"job":4,"as":"keyboard","port":"socket","vid":"0x303a","pid":"0x4001","phase":"accepted","verdict":"allowed","reads":5}`.
 `reads` counts identity requests from the computer. `accepted` can still follow `refused`, for example when someone approves the device by hand.
 
 `radio.update`: `{"ev":"radio.update","t":1,"percent":40,"phase":"writing"}`. `phase` is
@@ -207,6 +210,10 @@ Sent by `wifi.capture`, `wifi.monitor`, `wifi.send` and `zigbee.capture`, one fr
 | 2 | original length |
 | 2 | bytes that follow |
 | n | the frame, without its checksum |
+
+Frames up to 2,400 bytes arrive whole. Longer ones are cut and carry flag bit 0. When more is heard than the link can carry,
+frames are left out and counted, but login messages (EAPOL) go first, and so do the beacons of the network `wifi.capture`
+is for. The radio hears 2.4 GHz only.
 
 PCAP link types: Wi-Fi is `105`, Zigbee and Thread is `230`.
 
