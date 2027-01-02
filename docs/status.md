@@ -52,12 +52,11 @@ The app runs in emulators with Android 12 and 15, and test versions have been us
 | Feature | State |
 |---|---|
 | Message format, commands, locks, frame parsers | <span class="is-ok">Tested in the simulator</span> |
-| Firmware for both chips | <span class="is-ok">Runs on one real board</span> |
+| Firmware | <span class="is-ok">Runs on one real board,</span> with chip version 3.2. The file for versions before 3.0 hasn't been tried |
 | [Flashing](board/flash.md#from-the-browser) and [live view](board/flash.md#live-view) in the browser | <span class="is-wait">Tested with a simulated board only</span> |
-| New tools of firmware 1.0.1 | <span class="is-wait">Tested in the simulator.</span> The app's pages for them passed their tests with a simulated board |
 | Reading cards with the RC522 | <span class="is-ok">Works on a real board,</span> with one MIFARE Classic card |
 | Radio update | <span class="is-ok">Worked on one real board</span> |
 | Recording raw samples | <span class="is-wait">Runs on a real board.</span> Nobody has checked the samples yet |
 | Wi-Fi and Bluetooth scans | <span class="is-ok">Work on a real board</span> |
-| Wi-Fi capture, monitor mode and sending, Zigbee, live spectrum, writing to cards, USB test | <span class="is-no">Not tried on a real board</span> |
+| Wi-Fi capture, monitor mode and sending, reading a Bluetooth device, Bluetooth broadcast, Zigbee, live spectrum, writing to cards, USB test | <span class="is-no">Not tried on a real board</span> |
 | Display with knob | <span class="is-no">Not found on the one board it was connected to</span> |
