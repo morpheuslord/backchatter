@@ -111,18 +111,26 @@ Tested
 
 Finds, reads and writes MIFARE Classic, Ultralight and NTAG tags. It tries the keys you give it first, then the usual factory keys, and reads every block back after writing.
 
-The app keeps a card you read for 3 months. You can change one block, write the copy to another card, or put a text or link on a card as NFC data. Before it writes, the app reads the card and keeps a copy. A new MIFARE Classic card needs the public NFC keys for that, and the app warns you first. You can also save a card as an `.mfd` or `.bin` image once every block and key is known. Blocks show as hex, binary or text, and tapping one names its parts: ID, maker's data, keys, access rules and NFC data.
+The app keeps a card you read for 3 months. You can change one block, write the copy to another card, or put a text or link on a card as NFC data. Before it writes, the app reads the card, keeps a copy, and picks the key that fits each sector. You can add keys of your own. It names the blocks it can't write and why, writes the rest, and says at which block a write stopped. A new MIFARE Classic card needs the public NFC keys for text or a link, and the app warns you first.
+
+To put text or a link on a MIFARE Classic card that is in use, or has keys of its own, use **Write anyway**. It first shows which blocks and keys will change.
+
+!!! danger "Write anyway can ruin a card"
+
+    The old contents are overwritten. A wrong key or access rule can lock a sector for good.
+
+You can also save a card as an `.mfd` or `.bin` image once every block and key is known. Blocks show as hex, binary or text, and tapping one names its parts: ID, maker's data, keys, access rules and NFC data.
 
 Needs
 :   The board with firmware 1.0.1 or newer, a [wired RC522 reader](../board/wiring.md#rc522-reader), and app 1.0.1 or a computer.
 
 Limits
 :   13.56 MHz only. Unknown keys aren't broken.
-:   Writes only to the tag whose ID you name, and never to the block with the ID. The app doesn't write keys, locks or passwords either.
+:   Writes only to the tag whose ID you name, and never to the block with the ID. Copying a card leaves out keys, locks and passwords. Only setting up a MIFARE Classic card for text or a link changes keys.
 :   Bank, transit and other cards with a processor are only named.
 
 Tested
-:   <span class="is-ok">Reading works on a real board,</span> with one MIFARE Classic card. Writing and the other tags were tested with a simulated reader only
+:   <span class="is-ok">Reading a card and writing text to it work on a real board,</span> with one MIFARE Classic 1K. Copying a whole card, **Write anyway** and the other tags were tested with a simulated reader only
 
 ## Radio spectrum
 

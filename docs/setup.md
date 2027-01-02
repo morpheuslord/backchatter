@@ -91,8 +91,10 @@ If the board stays silent, the [live view](board/flash.md#live-view) shows what 
 
 - Reading and writing tags with the phone's own NFC
 - The option for rooted phones
+- The map and history of cell towers, and the fingerprint check by the phone's key store
 - The server on an ARM machine, its USB NFC reader, and AI analysis with a real model
-- The board's Wi-Fi capture, monitor mode and sending, Zigbee, live spectrum, writing to cards, and USB rules test
+- The board's Wi-Fi capture, monitor mode and sending, Zigbee, live spectrum, and USB rules test
+- Copying a whole RFID card, and **Write anyway**
 - Flashing from the browser. The firmware on the one real board was written with `esptool`
 - The firmware file for chips before version 3.0
 
