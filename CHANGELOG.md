@@ -32,6 +32,7 @@ Fixes for the app and the server, and a much larger board firmware. Update the a
 - One missing or damaged file no longer stops a backup or a restore. It is skipped, and the backup page says how many files were skipped and names the first five.
 - Pages work again within seconds after the database was away.
 - Records from `1.0.0-dev1` with odd numbers or Wi-Fi ids no longer break pages or the update. Evidence stays as it came.
+- The server's images hold far fewer parts with known security problems. The main image and the USB reader's are now built on Alpine instead of Debian, Caddy and age with updated parts, and PDF reports without ReportLab and Pillow. The new USB reader image hasn't been tried with a real reader.
 - Deleting records also deletes the app and server names beside their packets, and their lines in AI analyses. Removing a phone with its records also deletes the findings about it. Evidence, findings in collections and the AI's written answers stay.
 
 Updating from 1.0.0 needs only the new version number. From `1.0.0-dev1`, every browser signs in once more, and ports 3333 and 3443 are open on all addresses of the machine. `BIND` in `.env` narrows that to one address.
