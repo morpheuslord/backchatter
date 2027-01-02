@@ -1449,6 +1449,9 @@ void bc_ctl_rfid(bc_ctl_t *c, const bc_rfid_ev_t *ev)
         cJSON_AddStringToObject(o, "atqa", text);
         snprintf(text, sizeof(text), "0x%02x", ev->tag.sak);
         cJSON_AddStringToObject(o, "sak", text);
+        if (ev->other) {
+            cJSON_AddBoolToObject(o, "other", true);
+        }
         send_json(c, BC_T_EVENT, o);
         return;
     }

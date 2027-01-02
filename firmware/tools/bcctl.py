@@ -209,7 +209,7 @@ def main():
     for item in args.params:
         key, _, value = item.partition("=")
         try:
-            params[key] = json.loads(value)
+            params[key] = value if key in ("uid", "key") else json.loads(value) # 12345678 is a uid, not a number
         except ValueError:
             params[key] = value
     seconds = min(args.seconds, 890)
@@ -233,6 +233,7 @@ def main():
     pcap = Pcap(args.pcap) if args.pcap else None
     iq = open(args.iq, "wb") if args.iq else None
     tag = {"blocks": {}}
+    seen, ended = None, False
     until = time.monotonic() + (seconds if job and reply["ok"] else 300 if args.op == "radio.update" and reply["ok"] else 0)
     ping_at, restarted = 0, False
     try:
@@ -247,10 +248,13 @@ def main():
             if kind == EVENT:
                 print(json.dumps(body))
                 if body["ev"] == "rfid.tag" and body["here"]:
+                    seen = body
+                if body["ev"] == "rfid.tag" and body["here"] and not body.get("other"):
                     tag.update({k: body[k] for k in ("uid", "type", "atqa", "sak", "block_bytes")})
                 elif body["ev"] == "rfid.block":
                     tag["blocks"][body["block"]] = {k: body[k] for k in ("data", "key", "key_type") if k in body}
                 elif body["ev"] == "job":
+                    ended = True
                     break
                 if args.op == "radio.update":
                     if body.get("phase") == "failed":
@@ -274,6 +278,13 @@ def main():
         if job:
             board.command("lab.close")
         board.close()
+        if args.op.startswith("rfid.") and reply["ok"]:
+            if not seen:
+                print("No card was seen. Lay it flat on the reader's antenna and try again.")
+            elif seen.get("other"):
+                print(f"Only another card was seen, uid {seen['uid']}. It was left alone.")
+            elif not ended and args.op != "rfid.scan":
+                print("The time was up before the job finished. Give it more with --for 30.")
         if iq:
             iq.close()
         if args.tag and "uid" in tag:
