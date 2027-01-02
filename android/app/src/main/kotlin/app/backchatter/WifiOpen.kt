@@ -17,8 +17,8 @@ import javax.crypto.spec.SecretKeySpec
 /** The arithmetic behind WEP, WPA and WPA2, as the Wi-Fi standard describes it. */
 internal object WifiMath {
     private fun mac(kind: String, key: ByteArray) = Mac.getInstance(kind).apply { init(SecretKeySpec(key, kind)) }
-    // The Wi-Fi standard builds CCMP and key wrap from bare AES blocks. Nothing of our own is protected with it.
-    fun aes(key: ByteArray, mode: Int = Cipher.ENCRYPT_MODE): Cipher = Cipher.getInstance("AES/ECB/NoPadding").apply { init(mode, SecretKeySpec(key, "AES")) } // nosemgrep: kotlin-weak-crypto (the standard fixes it, and this only opens)
+    /** AES in a chain that starts at zero. Every doFinal starts a new chain, so a single block comes out as plain AES. */
+    fun chain(key: ByteArray, mode: Int = Cipher.ENCRYPT_MODE): Cipher = Cipher.getInstance("AES/CBC/NoPadding").apply { init(mode, SecretKeySpec(key, "AES"), IvParameterSpec(ByteArray(16))) }
 
     /** The network's own secret, from its password and name (PBKDF2). 64 hex digits already are that secret. */
     fun secret(password: String, ssid: ByteArray): ByteArray {
@@ -43,27 +43,26 @@ internal object WifiMath {
         return out.copyOf(size)
     }
 
-    /** The check value a key message must have. */
+    /** The check value a key message must have. Null for version 1 (WPA with TKIP), which is checked by what its keys open instead. */
     fun check(m: KeyMessage, key: ByteArray): ByteArray? {
         val b = m.all.copyOf().also { it.fill(0, 81, 97) }
-        return when (m.version) { 1 -> mac("HmacMD5", key).doFinal(b); 2 -> mac("HmacSHA1", key).doFinal(b).copyOf(16); 3 -> cmac(key, b); else -> null }
+        return when (m.version) { 2 -> mac("HmacSHA1", key).doFinal(b).copyOf(16); 3 -> cmac(key, b); else -> null }
     }
 
     fun cmac(key: ByteArray, b: ByteArray): ByteArray {
-        val c = aes(key)
+        val c = chain(key)
         fun twice(x: ByteArray) = ByteArray(16) { i -> ((x[i].toInt() shl 1) xor (if (i < 15) x[i + 1].toInt() and 255 shr 7 else if (x[0] < 0) 0x87 else 0)).toByte() }
         val one = twice(c.doFinal(ByteArray(16))); val n = maxOf(1, (b.size + 15) / 16); val whole = b.isNotEmpty() && b.size % 16 == 0
         val p = b.copyOf(n * 16); if (!whole) p[b.size] = -128
         val k = if (whole) one else twice(one)
-        var x = ByteArray(16)
-        for (j in 0 until n) { for (i in 0..15) x[i] = (x[i].toInt() xor p[j * 16 + i].toInt() xor (if (j == n - 1) k[i].toInt() else 0)).toByte(); x = c.doFinal(x) }
-        return x
+        for (i in 0..15) { val at = p.size - 16 + i; p[at] = (p[at].toInt() xor k[i].toInt()).toByte() }
+        return c.doFinal(p).copyOfRange(p.size - 16, p.size)
     }
 
     /** Opens a wrapped key (AES key wrap). Null when it doesn't fit. */
     fun unwrap(key: ByteArray, b: ByteArray): ByteArray? {
         if (b.size < 24 || b.size % 8 != 0) return null
-        val c = aes(key, Cipher.DECRYPT_MODE); val n = b.size / 8 - 1; val a = b.copyOf(8); val r = b.copyOfRange(8, b.size)
+        val c = chain(key, Cipher.DECRYPT_MODE); val n = b.size / 8 - 1; val a = b.copyOf(8); val r = b.copyOfRange(8, b.size)
         for (j in 5 downTo 0) for (i in n downTo 1) {
             var t = n * j + i; var at = 7
             while (t > 0) { a[at] = (a[at].toInt() xor t).toByte(); t = t shr 8; at-- }
@@ -119,8 +118,8 @@ internal object WifiMath {
 
 /** A key that opens traffic. WPA2 uses CCMP, WPA mostly TKIP. */
 internal class WifiKey(val key: ByteArray, val tkip: Boolean) {
-    private val ecb by lazy { WifiMath.aes(key) }
-    private val cbc by lazy { Cipher.getInstance("AES/CBC/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(ByteArray(16))) } }
+    private val chain by lazy { WifiMath.chain(key) }
+    private val count by lazy { Cipher.getInstance("AES/CTR/NoPadding") }
 
     /** What is inside, or null when this isn't the key. */
     fun open(f: WifiFrame): ByteArray? = if (tkip) tkip(f) else ccmp(f)
@@ -140,16 +139,15 @@ internal class WifiKey(val key: ByteArray, val tkip: Boolean) {
         if (f.up && f.down) head += d.copyOfRange(24, 30)
         if (qos) head += byteArrayOf(f.tid.toByte(), 0)
         val blocks = (n + 15) / 16
-        val pad = ByteArray(16 * (blocks + 1))
-        for (i in 0..blocks) { val at = i * 16; pad[at] = 1; once.copyInto(pad, at + 1); pad[at + 14] = (i shr 8).toByte(); pad[at + 15] = i.toByte() }
-        val mask = ecb.doFinal(pad)
-        val out = ByteArray(n) { (d[h + 8 + it].toInt() xor mask[16 + it].toInt()).toByte() }
+        // Counting starts at the block that closes the check value, so 16 zero bytes in front bring that one out.
+        count.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(byteArrayOf(1) + once + byteArrayOf(0, 0)))
+        val all = count.doFinal(ByteArray(16) + d.copyOfRange(h + 8, h + 8 + n)); val out = all.copyOfRange(16, 16 + n)
         val front = (2 + head.size + 15) / 16 * 16
         val b = ByteArray(16 + front + blocks * 16)
         b[0] = 0x59; once.copyInto(b, 1); b[14] = (n shr 8).toByte(); b[15] = n.toByte()
         b[17] = head.size.toByte(); head.copyInto(b, 18); out.copyInto(b, 16 + front)
-        val sum = cbc.doFinal(b); val at = sum.size - 16
-        return out.takeIf { (0..7).all { (sum[at + it].toInt() xor mask[it].toInt()).toByte() == d[h + 8 + n + it] } }
+        val sum = chain.doFinal(b); val at = sum.size - 16
+        return out.takeIf { (0..7).all { (sum[at + it].toInt() xor all[it].toInt()).toByte() == d[h + 8 + n + it] } }
     }
 }
 
@@ -271,8 +269,12 @@ object WifiOpen {
     }
 
     /** One device of the network, or everyone for broadcasts. */
-    private class Peer { val shake = Shake(); var keys = emptyList<Keys>(); var sealed = 0; var opened = 0; var early = 0; var cut = 0; var bad = 0; var wrong = 0; var sets = 0; var how: String? = null; var got = sortedSetOf<Int>() }
-    private class Keys(val check: ByteArray, val wrap: ByteArray, val traffic: WifiKey, val theirs: ByteArray)
+    private class Peer { val shake = Shake(); var keys = emptyList<Keys>(); var sealed = 0; var opened = 0; var early = 0; var cut = 0; var bad = 0; var wrong = 0; var sets = 0; var how: String? = null; var got = sortedSetOf<Int>()
+        val fits get() = keys.any { it.fits }
+        /** Its handshake was made with another password. */
+        val missed get() = !fits && (wrong > 0 || keys.isNotEmpty() && bad > 0)
+    }
+    private class Keys(val check: ByteArray, val wrap: ByteArray, val traffic: WifiKey, val theirs: ByteArray, /** False until something proves the password. */ var fits: Boolean)
     private class Parts(val line: Long, val number: Int, var next: Int, var b: ByteArray)
 
     private class Run(val net: Long, val secret: ByteArray?, val wep: ByteArray?, val all: HashMap<Int, List<WifiKey>>, val dry: Boolean, val inside: Heads, val out: Pcap?) {
@@ -298,9 +300,10 @@ object WifiOpen {
                 if (wep == null) { p.bad++; return }
                 WifiMath.summed(WifiMath.rc4(d.copyOfRange(f.head, f.head + 3) + wep, d, f.head + 4))
             } else {
-                val l = if (WifiFrame.everyone(who)) all[f.u(f.head + 3) shr 6].orEmpty() else p.keys.map { it.traffic }
+                val mine = if (WifiFrame.everyone(who)) emptyList() else p.keys
+                val l = if (WifiFrame.everyone(who)) all[f.u(f.head + 3) shr 6].orEmpty() else mine.map { it.traffic }
                 if (l.isEmpty()) { p.early++; return }
-                l.firstNotNullOfOrNull { k -> k.open(f)?.let { x -> whole(f, x, k.tkip) } }
+                l.firstNotNullOfOrNull { k -> k.open(f)?.let { x -> mine.firstOrNull { it.traffic === k }?.fits = true; whole(f, x, k.tkip) } }
             }
             if (b == null) { p.bad++; return }
             opened++; p.opened++
@@ -347,14 +350,14 @@ object WifiOpen {
             if (WifiFrame.everyone(device)) return
             val p = peer(device); if (m.n == 1) p.got.clear(); p.got += m.n
             p.shake.add(m)?.let { s -> made(p, device, s) }
-            val k = p.keys.firstOrNull { (m.n != 3 || it.theirs.contentEquals(m.nonce)) && m.n in setOf(3, 5) && WifiMath.check(m, it.check).contentEquals(m.mic) } ?: return
+            val k = p.keys.firstOrNull { (m.n != 3 || it.theirs.contentEquals(m.nonce)) && m.n in setOf(3, 5) && (m.version == 1 && (m.n == 3 || it.fits) || WifiMath.check(m, it.check)?.contentEquals(m.mic) == true) } ?: return
             if (m.data.isEmpty() || !m.sealed && !m.old) return
             val d = (if (m.version == 1) WifiMath.rc4(m.iv + k.wrap, m.data, skip = 256) else WifiMath.unwrap(k.wrap, m.data)) ?: return
             if (m.old) return keep(m.info shr 4 and 3, d.copyOf(minOf(d.size, m.size)))
             var i = 0
             while (i + 6 <= d.size) {
                 val n = d[i + 1].toInt() and 255; if (n == 0 || i + 2 + n > d.size) break
-                if (n > 6 && d[i].toInt() == -35 && d[i + 2].toInt() == 0 && d[i + 3].toInt() == 15 && d[i + 4].toInt() == -84 && d[i + 5].toInt() == 1) keep(d[i + 6].toInt() and 3, d.copyOfRange(i + 8, i + 2 + n))
+                if (n > 6 && d[i].toInt() == -35 && d[i + 2].toInt() == 0 && d[i + 3].toInt() == 15 && d[i + 4].toInt() == -84 && d[i + 5].toInt() == 1) { k.fits = true; keep(d[i + 6].toInt() and 3, d.copyOfRange(i + 8, i + 2 + n)) }
                 i += 2 + n
             }
         }
@@ -373,8 +376,9 @@ object WifiOpen {
             if (cipher != 2 && cipher != 4) { p.how = "cipher"; return }
             p.sets++
             val k = WifiMath.keys(secret, net, device, s.theirs, s.two.nonce, v == 3, if (cipher == 2) 64 else 48)
-            if (!WifiMath.check(s.two, k.copyOf(16)).contentEquals(s.two.mic)) { p.wrong++; return }
-            p.keys = (listOf(Keys(k.copyOf(16), k.copyOfRange(16, 32), WifiKey(k.copyOfRange(32, 48), cipher == 2), s.theirs)) + p.keys).take(4)
+            val sure = WifiMath.check(s.two, k.copyOf(16))
+            if (sure != null && !sure.contentEquals(s.two.mic)) { p.wrong++; return }
+            p.keys = (listOf(Keys(k.copyOf(16), k.copyOfRange(16, 32), WifiKey(k.copyOfRange(32, 48), cipher == 2), s.theirs, sure != null)) + p.keys).take(4)
         }
     }
 
@@ -402,7 +406,7 @@ object WifiOpen {
         val r = Run(n, secret, wep, all, false, inside, out)
         try { read(f, r::frame) } catch (e: Exception) { out?.close(); if (keep) to.delete(); throw if (e is java.io.IOException) Cant("The phone couldn’t write the file. Its storage may be full") else e }
         val count = out?.count ?: 0; out?.close(); if (keep && count == 0L) to.delete()
-        val fits = r.peers.values.any { it.keys.isNotEmpty() } || wep != null && r.opened > 0; val wrong = !fits && (r.peers.values.any { it.wrong > 0 } || wep != null && r.sealed > r.cut)
+        val fits = r.peers.values.any { it.fits } || wep != null && r.opened > 0; val wrong = !fits && (r.peers.values.any { it.missed } || wep != null && r.sealed > r.cut)
         return mapOf(
             "kind" to kind, "fits" to fits, "wrong" to wrong, "opened" to r.opened, "sealed" to r.sealed, "plain" to r.plain, "cut" to r.cut, "twice" to r.twice, "inside" to inside.rows(), "over" to inside.over,
             "file" to to.name.takeIf { count > 0 }, "full" to (out?.full == true),
@@ -414,12 +418,13 @@ object WifiOpen {
 
     /** Why some of a device's frames stayed closed. The worst reason wins, and null means none did. */
     private fun why(all: Boolean, p: Peer, fits: Boolean, wep: Boolean): String? = when {
+        p.keys.isNotEmpty() && !p.fits && p.bad == 0 && p.wrong == 0 && p.cut == 0 -> "unsure"
         p.opened + p.cut >= p.sealed && (p.opened > 0 || p.sealed > 0 || p.keys.isNotEmpty()) -> if (p.cut > 0) "cut" else null
         wep -> if (fits) "other" else "wrong"
         all -> if (p.opened > 0) "early" else "group"
-        p.keys.isNotEmpty() -> if (p.early > 0) "early" else "bad"
+        p.fits -> if (p.early > 0) "early" else "bad"
         p.how != null -> p.how
-        p.wrong > 0 -> if (fits) "other" else "wrong"
+        p.missed -> if (fits) "other" else "wrong"
         p.got.isNotEmpty() -> "half"
         else -> "none"
     }

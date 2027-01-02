@@ -59,7 +59,7 @@ final held = [
 Rec device(int i, String? why, {int sealed = 40, int opened = 0}) => {'address': i == 0 ? null : '02:00:00:11:00:0$i', 'sealed': sealed, 'opened': opened, 'cut': 1, 'early': 12, 'bad': 2, 'why': why};
 Rec result({int opened = 300, bool fits = true, bool wrong = false, String kind = 'psk', String? file, List<Rec>? devices}) => {
   'kind': kind, 'fits': fits, 'wrong': wrong, 'opened': opened, 'sealed': 390, 'plain': 10, 'cut': 3, 'twice': 5, 'inside': opened == 0 ? const [] : held, 'over': false, 'file': file, 'full': false,
-  'devices': devices ?? [device(1, null, opened: 40), for (final (i, w) in const ['cut', 'early', 'bad', 'other', 'none', 'half', 'wpa3', 'enterprise', 'fast', 'cipher', 'owe'].indexed) device(i + 2, w), device(0, 'group')],
+  'devices': devices ?? [device(1, null, opened: 40), for (final (i, w) in const ['cut', 'early', 'bad', 'other', 'none', 'half', 'unsure', 'wpa3', 'enterprise', 'fast', 'cipher', 'owe'].indexed) device(i + 2, w), device(0, 'group')],
 };
 Rec looked = capture(), answered = result();
 
@@ -336,7 +336,7 @@ void main() {
     Rec sent() => Rec.from(calls.lastWhere((c) => c.$1 == 'board.wifi.open').$2 as Map);
     expect([sent()['key'], sent()['keep']], [word, false]);
     answered = result(file: kept); files = [file, {...file, 'name': kept}];
-    await t.scrollUntilVisible(find.text('Keep a decrypted file'), 300, scrollable: list, maxScrolls: 100); await t.drag(list, const Offset(0, -120)); await t.pump(); await t.tap(find.text('Keep a decrypted file')); await settle(t); expect(sent()['keep'], true);
+    await t.scrollUntilVisible(find.text('Keep a decrypted file'), 300, scrollable: list, maxScrolls: 100); await Scrollable.ensureVisible(t.element(find.text('Keep a decrypted file')), alignment: .5); await t.pump(); await t.tap(find.text('Keep a decrypted file')); await settle(t); expect(sent()['keep'], true);
     looked = capture(link: 'opened', inside: held); await t.scrollUntilVisible(find.text(kept), 100, scrollable: list); await t.tap(find.text(kept)); await settle(t); await settle(t); expect(find.text('Decrypted capture'), findsOneWidget); expect(find.byType(TextField), findsNothing);
     // Only the phone's own answer to this one question ever had it.
     expect(calls.where((c) => '${c.$2}'.contains(word)).every((c) => c.$1 == 'board.wifi.open'), isTrue);

@@ -5,6 +5,7 @@ String _closed(Object? why, Rec d) => switch (why) {
   'none' => 'No handshake in this capture. It was already on the network. Capture again while it joins.',
   'half' => 'Its handshake isn’t complete. Capture again while it joins.',
   'wrong' => 'Its handshake doesn’t fit this password.',
+  'unsure' => 'With TKIP, only frames after the handshake show whether the password fits. There are none that can be opened here.',
   'other' => 'It used another password or key.',
   'early' => '${many(d['early'] as int, 'frame')} came before the key was known.',
   'group' => 'No key for broadcasts. It comes in message 3 of a handshake.',
