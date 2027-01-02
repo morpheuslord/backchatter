@@ -106,6 +106,7 @@ void main() {
     'serial': (ready(), const SerialPage()),
     'serial-blank': ({'at': 'blank', 'ended': null}, const SerialPage()),
     'silent': ({'at': 'silent', 'ended': null}, const BoardPage()),
+    'loop': ({'at': 'loop', 'needs': 'rev3', 'ended': null}, const BoardPage()),
     'update': (ready(more: {'update': 40, 'updateAt': 'writing'}), const BoardPage()),
     'update-back': (ready(more: {'update': 100, 'updateAt': 'waiting'}), const BoardPage()),
     'update-failed': (ready(more: {'updateAt': 'failed', 'updateFailed': true, 'updateWhy': 'The board restarted, but the radio chip still runs its old firmware. You can try again.'}), const BoardPage()),
