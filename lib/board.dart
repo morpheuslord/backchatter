@@ -16,6 +16,7 @@ import 'usb.dart';
 import 'words.dart';
 
 part 'board_air.dart';
+part 'board_wifi.dart';
 part 'board_bytes.dart';
 part 'board_cards.dart';
 part 'board_serial.dart';
@@ -216,6 +217,7 @@ Widget? _ended(BuildContext context, [Set<String>? ops]) {
 bool _isCard(Rec f) => (f['name'] as String).endsWith('.json');
 Future<void> _file(BuildContext context, Rec f) {
   final name = f['name'] as String;
+  if (name.endsWith('.pcap')) return context.go(PcapPage(f));
   if (_isCard(f)) return context.go(CardPage(name));
   return sheet(context, name, (c) {
     Future<void> act(String what, [String? said]) async { Navigator.pop(c); if (await attempt(context, () => Phone.ask(what, name)) && context.mounted && said != null) context.say(said); await Bench.it.load(); }
@@ -420,6 +422,7 @@ class _JobPageState extends State<JobPage> {
     final lost = (status['lost'] as int? ?? 0) + (p['missed'] as int? ?? 0) + (s['gaps'] as int? ?? 0);
     return [
       Totals([('Frames', '${job['frames'] ?? 0}'), ('Per second', '${p['fps'] ?? 0}'), ('Lost', '$lost')]),
+      if (wifi) ..._shakes(context, s['shakes'], live: true),
       ..._frames(context),
     ];
   }
