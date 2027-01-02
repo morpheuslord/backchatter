@@ -45,3 +45,6 @@ runs:
         ~/flutter/bin/flutter config --no-analytics >/dev/null
         .github/patient.sh ~/flutter/bin/flutter pub get --enforce-lockfile
         echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+    - if: inputs.gradle != ''
+      shell: bash
+      run: .github/ndk.sh
