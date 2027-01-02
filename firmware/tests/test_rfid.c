@@ -83,6 +83,7 @@ int main(void)
     IS(run(&w, -1), "not_supported");
     w.uid[0] ^= 1;
     IS(run(&w, -1), "wrong_tag");
+    CHECK(n == 2 && ev[0].kind == BC_RFID_TAG && ev[0].other); // said once, then left alone
     CHECK(!memcmp(&before, &card, sizeof(card)));
     w.uid[0] ^= 1;
     w.nwrite = 1;
