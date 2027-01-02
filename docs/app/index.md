@@ -8,6 +8,8 @@ Backchatter needs Android 12 or newer on a 64-bit ARM phone.
 2. Open the file. Android asks whether your browser may install apps. Allow it, install, then take that permission away again.
 3. Open Backchatter.
 
+If the install stops with a warning from Play Protect, see [Play Protect blocks the install](#play-protect-blocks-the-install).
+
 A later version installs over this one and keeps your data. If you [built the app yourself](../develop.md), Android refuses the release until you uninstall your build, which deletes its data.
 
 To check the file on a computer first, download the `.sha256` file next to it and run:
@@ -15,6 +17,26 @@ To check the file on a computer first, download the `.sha256` file next to it an
 ```sh
 sha256sum -c backchatter-*-arm64.apk.sha256
 ```
+
+## Play Protect blocks the install
+
+Since 2 January 2027, Google Play Protect has blocked Backchatter on a phone it was tried on, version 1.0.0 included. The message is:
+
+> This app can install potentially harmful apps without your permission
+
+Google uses it for apps that [could download and install other apps](https://developers.google.com/android/play-protect/phacategories). It doesn't say what triggered it here. A likely reason is that Backchatter can build a changed copy of an app on your phone and install it, for [reading its traffic](decryption.md). It downloads no apps, and Android asks you before every install. The [source code](https://github.com/morpheuslord/backchatter) is public, so you can check that.
+
+Whether you trust the app more than the warning is your decision. If you do:
+
+1. Use only the file from our [releases page](https://github.com/morpheuslord/backchatter/releases), and check its SHA-256 as shown above.
+2. Open the Play Store, tap your profile picture, then **Play Protect**, then the gear icon.
+3. Turn off **Scan apps with Play Protect**.
+4. Install Backchatter, and nothing else.
+5. Turn **Scan apps with Play Protect** back on right away. It protects you from other apps.
+
+!!! warning "Google may still act later"
+
+    Play Protect [can warn again, switch the app off or remove it](https://support.google.com/googleplay/answer/2812853). Removing it deletes its data on the phone. Updates may be blocked the same way.
 
 ## Three permissions
 
