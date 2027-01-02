@@ -9,7 +9,6 @@
 #include "eh_cp_feat_peer_data.h"
 #include "esp_attr.h"
 #include "esp_check.h"
-#include "esp_event.h"
 #include "esp_ieee802154.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -356,24 +355,32 @@ static void on_stop(uint32_t id, const uint8_t *data, size_t len, void *ctx)
     xQueueSend(orders, &o, 0);
 }
 
+// The link comes first and nothing before or after it may stop the chip: as long
+// as the link runs, a faulty build can be replaced over it. Without it, only a
+// wire helps.
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
+        nvs_flash_erase();
         err = nvs_flash_init();
     }
-    ESP_ERROR_CHECK(err);
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "no settings storage: %s", esp_err_to_name(err));
+    }
+    if ((err = eh_cp_init()) != ESP_OK) { // creates the event loop too
+        ESP_LOGE(TAG, "link: %s", esp_err_to_name(err));
+    }
     orders = xQueueCreate(4, sizeof(order_t));
     ring = xRingbufferCreateStatic(RING_BYTES, RINGBUF_TYPE_NOSPLIT, sdr_memory, &ring_state);
-    ESP_ERROR_CHECK(esp_read_mac(own, ESP_MAC_WIFI_STA));
-    ESP_ERROR_CHECK(orders && ring ? ESP_OK : ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(eh_cp_init());
-    ESP_ERROR_CHECK(eh_cp_feat_peer_data_register_callback(BC_RADIO_START, on_start, NULL));
-    ESP_ERROR_CHECK(eh_cp_feat_peer_data_register_callback(BC_RADIO_STOP, on_stop, NULL));
-    xTaskCreate(sender_task, "sender", 4096, NULL, 6, NULL);
-    xTaskCreate(radio_task, "radio", 4096, NULL, 7, NULL);
+    if (!orders || !ring || esp_read_mac(own, ESP_MAC_WIFI_STA) != ESP_OK
+            || xTaskCreate(sender_task, "sender", 4096, NULL, 6, NULL) != pdPASS
+            || xTaskCreate(radio_task, "radio", 4096, NULL, 7, NULL) != pdPASS
+            || eh_cp_feat_peer_data_register_callback(BC_RADIO_START, on_start, NULL) != ESP_OK
+            || eh_cp_feat_peer_data_register_callback(BC_RADIO_STOP, on_stop, NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "the radio part did not start, updates still work");
+        return;
+    }
     // If the factory bootloader supports rollback, this keeps the update.
     esp_ota_mark_app_valid_cancel_rollback();
     ESP_LOGI(TAG, "ready");
