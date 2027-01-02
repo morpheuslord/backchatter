@@ -28,6 +28,25 @@ object Advert {
     private fun be16(b: ByteArray, i: Int) = (u(b, i) shl 8) or u(b, i + 1)
     private fun be32(b: ByteArray, i: Int) = (u(b, i).toLong() shl 24) or (u(b, i + 1).toLong() shl 16) or (u(b, i + 2).toLong() shl 8) or u(b, i + 3).toLong()
 
+    /** Reads whole broadcasts: length, kind and contents, one after the other. */
+    fun read(broadcasts: List<ByteArray>): Decoded {
+        val makers = HashMap<Int, ByteArray>(); val data = HashMap<String, ByteArray>(); val ids = ArrayList<String>()
+        for (b in broadcasts) {
+            var i = 0
+            while (i + 1 < b.size) {
+                val n = u(b, i); if (n == 0 || i + 1 + n > b.size) break
+                val v = b.copyOfRange(i + 2, i + 1 + n)
+                when (u(b, i + 1)) {
+                    0x02, 0x03 -> for (k in 0 until v.size / 2) ids += "%02x%02x".format(u(v, k * 2 + 1), u(v, k * 2))
+                    0x16 -> if (v.size >= 2) data["%02x%02x".format(u(v, 1), u(v, 0))] = v.copyOfRange(2, v.size)
+                    0xff -> if (v.size >= 2) makers[u(v, 0) or (u(v, 1) shl 8)] = v.copyOfRange(2, v.size)
+                }
+                i += 1 + n
+            }
+        }
+        return read(makers, data, ids)
+    }
+
     /**
      * [manufacturer] maps a company id to its bytes, [serviceData] maps a 16-bit service UUID (4 lowercase hex chars)
      * to its bytes, [serviceUuids] lists the 16-bit UUIDs advertised without data.

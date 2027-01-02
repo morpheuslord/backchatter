@@ -1,5 +1,6 @@
 package app.backchatter
 
+import android.hardware.biometrics.BiometricPrompt as Prompt
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -122,15 +123,18 @@ class MainActivity : FlutterActivity() {
         val work = Unlock.begin()
         val heard = object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(r: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
-                val ok = work == null || Unlock.done(r.cryptoObject?.cipher)
-                if (!ok) Unlock.forget() // a fresh key for the next try
-                then(ok)
+                then(Unlock.accept(work != null, r.cryptoObject?.cipher))
             }
-            override fun onAuthenticationError(code: Int, why: CharSequence) = then(false)
+            override fun onAuthenticationError(code: Int, why: CharSequence) {
+                // The reader or the key failed, rather than the owner pressing Back or being told to wait.
+                if (work != null && code in BROKEN) Unlock.refused()
+                then(false)
+            }
         }
         val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(title).setAllowedAuthenticators(Unlock.WHO).build()
-        if (work != null) prompt.authenticate(android.hardware.biometrics.BiometricPrompt.CryptoObject(work), android.os.CancellationSignal(), mainExecutor, heard)
-        else prompt.authenticate(android.os.CancellationSignal(), mainExecutor, heard)
+        val keyed = work != null && try { prompt.authenticate(android.hardware.biometrics.BiometricPrompt.CryptoObject(work), android.os.CancellationSignal(), mainExecutor, heard); true }
+            catch (_: IllegalArgumentException) { Unlock.refused(); return then(false) }
+        if (!keyed) prompt.authenticate(android.os.CancellationSignal(), mainExecutor, heard)
     }
 
     override fun onDestroy() { unregisterReceiver(dark); worker.shutdown(); tools.shutdown(); super.onDestroy() }
@@ -430,6 +434,8 @@ class MainActivity : FlutterActivity() {
         /** The live recording page gets connections and screen use from no further back than this. */
         const val LIVE_TAIL = 30 * 60_000L
         /** What works before the fingerprint. None of it shows anything recorded. */
+        /** Hardware not there, can't work with it, no space, nothing enrolled, a maker's own fault, no strong way in. */
+        private val BROKEN = setOf(Prompt.BIOMETRIC_ERROR_HW_UNAVAILABLE, Prompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS, Prompt.BIOMETRIC_ERROR_NO_SPACE, Prompt.BIOMETRIC_ERROR_VENDOR, Prompt.BIOMETRIC_ERROR_NO_BIOMETRICS, Prompt.BIOMETRIC_ERROR_HW_NOT_PRESENT)
         val OPEN = setOf("locked", "unlock", "prefs", "trackers", "minute")
     }
 }

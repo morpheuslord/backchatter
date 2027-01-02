@@ -87,12 +87,12 @@ class FramesTest {
         val sim = listOfNotNull(System.getenv("BCSIM"), "../../firmware/out/bcsim").map(::File).firstOrNull { it.canExecute() }
         assumeTrue("No simulator", sim != null)
         val p = ProcessBuilder(sim!!.path, "--fast").redirectError(File("/dev/null")).start()
-        val events = CopyOnWriteArrayList<JSONObject>(); val heard = CopyOnWriteArrayList<Heard>()
+        val events = CopyOnWriteArrayList<JSONObject>(); val heard = CopyOnWriteArrayList<Heard>(); val finds = Finds(); val whole = CopyOnWriteArrayList<ByteArray>()
         fun until(ok: () -> Boolean) { val end = System.currentTimeMillis() + 8000; while (!ok()) { assertTrue("Never came: ${events.takeLast(3)}", System.currentTimeMillis() < end); Thread.sleep(10) } }
         try {
-            val t = Talk(Port(p.inputStream.bufferedReader().readLine()), { events += it }, { heard += it }, {})
+            val t = Talk(Port(p.inputStream.bufferedReader().readLine()), { events += it; synchronized(finds) { finds.event(it) } }, { heard += it }, {}, { s -> synchronized(finds) { finds.samples(s) }?.let { whole += it } })
             val hello = t.hello()!!
-            assertTrue(hello.getBoolean("simulated")); assertEquals(5, hello.getJSONArray("ops").length())
+            assertTrue(hello.getBoolean("simulated")); assertTrue(hello.getJSONArray("ops").length() >= 16)
             assertEquals("lab_closed", t.ask("wifi.survey")!!.getString("err"))
             assertTrue(t.ask("lab.open", mapOf("seconds" to 600))!!.getBoolean("ok"))
             assertTrue(t.faster())
@@ -103,6 +103,30 @@ class FramesTest {
             until { events.any { it.getString("ev") == "job" && it.getString("result") == "stopped" } }
             assertTrue(t.ask("usb.test", mapOf("as" to "storage", "vid" to "0x1234"))!!.getBoolean("ok"))
             until { t.ask("ping"); events.any { it.optString("verdict") == "allowed" && it.getString("vid") == "0x1234" } }
+            assertTrue(t.ask("job.stop")!!.getBoolean("ok"))
+
+            @Suppress("UNCHECKED_CAST") fun l(k: String) = synchronized(finds) { finds.state()[k] } as List<Map<String, Any?>>
+            /** Runs one job to its end, or until [ok], in the way the screens ask for it. */
+            fun run(op: String, args: Map<String, Any?> = emptyMap(), ok: (() -> Boolean)? = null): String {
+                until { t.ask("status"); events.lastOrNull { it.getString("ev") == "status" }?.isNull("job") == true }
+                synchronized(finds) { finds.clear() }; heard.clear(); events.clear()
+                val r = t.ask(op, args)!!; assertTrue("$op: $r", r.getBoolean("ok"))
+                if (ok != null) { until { t.ask("ping"); ok() }; t.ask("job.stop") }
+                until { t.ask("ping"); events.any { it.getString("ev") == "job" } }
+                return events.first { it.getString("ev") == "job" }.getString("result")
+            }
+            run("wifi.devices", mapOf("channels" to listOf(6), "dwell_ms" to 300)) { l("devices").size == 4 && l("found").isNotEmpty() && l("devices").any { "Old office" in it["asks"] as List<*> } }
+            run("wifi.monitor", mapOf("channel" to 6, "kinds" to listOf("data"))) { heard.size > 50 }; assertEquals(setOf('d'), heard.map { it.kind }.toSet())
+            assertEquals("done", run("wifi.send", mapOf("kind" to "probe", "channel" to 6, "count" to 5, "every_ms" to 50))); assertEquals(5, heard.count { it.sent })
+            run("ble.scan", mapOf("active" to true)) { l("ble").count { it["name"] != null } == 2 }
+            assertEquals("done", run("ble.read", mapOf("address" to "c1:00:00:00:00:01", "addr_type" to "random"))); assertEquals("4c61622062616e6431", l("gatt").first { it["what"] == "value" }["data"])
+            run("ble.advertise", mapOf("name" to "Backchatter", "services" to listOf("180f"))) { true }
+            assertEquals("done", run("rfid.read", mapOf("keys" to listOf("112233445566")))); assertEquals(64, l("blocks").size)
+            val card = finds.card()!!; assertEquals("dead1001", card.getString("uid"))
+            assertEquals("done", run("rfid.write", mapOf("uid" to "dead1001", "blocks" to listOf(mapOf("block" to 1, "data" to "00".repeat(16)), mapOf("block" to 2, "data" to "11".repeat(16)))))); assertEquals("2 blocks written to card dead1001", finds.line("rfid.write", "", 0, emptyMap()))
+            val sdr = hello.getJSONArray("sdr").getJSONObject(0)
+            assertEquals("done", run("sdr.spectrum", mapOf("source" to sdr.getInt("id"), "center_hz" to 2_440_000_000, "bins" to 512, "count" to 3))); assertEquals(3, finds.shots)
+            assertEquals("done", run("sdr.capture", mapOf("center_hz" to 2_426_000_000, "rate_hz" to 16_000_000, "samples" to 16380, "count" to 2))); assertEquals(listOf(65520, 65520), whole.map { it.size })
             assertEquals(0, t.lost)
             t.close()
         } finally { p.destroyForcibly() }

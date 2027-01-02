@@ -1,5 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
 
 import 'captures.dart';
 import 'iso.dart';
@@ -11,127 +15,333 @@ import 'ui.dart';
 import 'usb.dart';
 import 'words.dart';
 
-/// What the board can do: its own name for it, ours, and whether it needs one network to listen to.
-const _jobs = <(String, String, IconData, bool)>[
-  ('wifi.survey', 'Find Wi-Fi networks', LucideIcons.wifi, false), ('wifi.capture', 'Capture one Wi-Fi network', LucideIcons.radar, true),
-  ('zigbee.survey', 'Find Zigbee and Thread', LucideIcons.hexagon, false), ('zigbee.capture', 'Capture one Zigbee network', LucideIcons.hexagon, true),
-  ('usb.test', 'Test a computer’s USB rules', LucideIcons.usb, false),
-];
+part 'board_air.dart';
+part 'board_cards.dart';
+
 const _poses = {'keyboard': 'Keyboard', 'storage': 'Drive', 'serial': 'Serial'};
 const _untried = 'This hasn’t been tried on a real board yet, only on a simulated one.';
+const _yours = 'Only for devices and networks you own or may test.';
 String _pose(Object? as) => switch (as) { 'storage' => 'drive', 'serial' => 'serial port', _ => 'keyboard' };
 String _safe(Object? s) => switch (s) { 'open' => 'open', 'enterprise' => 'company login', 'owe' => 'open, encrypted', null || '' => '', _ => '$s'.toUpperCase() };
 String _called(Rec n) => n['name'] as String? ?? (n['wifi'] == true ? 'Hidden network' : 'Network ${n['key']}');
 
-class BoardPage extends StatelessWidget {
-  const BoardPage({super.key});
-  @override
-  Widget build(BuildContext context) => LabGate(title: 'Aux board', why: 'The board listens to radio and poses as USB devices.', build: (chip) => _Board(chip));
-}
+/// What the board is doing, in a few words.
+String _doing(Rec job) => switch (job['op']) {
+  'wifi.survey' => 'Finding Wi-Fi networks', 'wifi.devices' => 'Finding Wi-Fi devices', 'wifi.monitor' => 'Listening to all Wi-Fi', 'wifi.send' => 'Sending over Wi-Fi', 'zigbee.survey' => 'Finding Zigbee and Thread',
+  'wifi.capture' || 'zigbee.capture' => 'Listening to ${'${job['name'] ?? ''}'.isEmpty ? 'one network' : job['name']}', 'ble.scan' => 'Finding Bluetooth devices', 'ble.read' => 'Reading ${'${job['name'] ?? ''}'.isEmpty ? 'a device' : job['name']}', 'ble.advertise' => 'Broadcasting over Bluetooth',
+  'rfid.scan' => 'Watching for cards', 'rfid.read' => 'Reading a card', 'rfid.write' => 'Writing a card', 'sdr.spectrum' => 'Watching the air', 'sdr.capture' => 'Recording the air', 'usb.test' => 'Posing as a ${_pose(job['as'])}', _ => 'Working',
+};
 
-class _Board extends StatefulWidget {
-  const _Board(this.chip);
-  final Widget chip;
-  @override
-  State<_Board> createState() => _BoardState();
-}
-
-class _BoardState extends State<_Board> {
+/// The board as the screens see it. One for all of them, because it does one job at a time.
+class Bench extends ChangeNotifier {
+  Bench._();
+  static final it = Bench._();
   Rec s = const {};
   List<Rec> files = const [];
-  final nets = <String, Rec>{};
-  int op = 0, tab = 0;
-  Rec? target;
-  String as = 'keyboard', vid = '', pid = '', product = '';
-  bool tried = false, busy = false, later = false;
+  /// Kept between jobs, because finding something comes before using it.
+  final nets = <String, Rec>{}, devices = <String, Rec>{}, ble = <String, Rec>{};
+  /// The newest spectra, and the strongest each frequency has been.
+  final rows = <Uint8List>[];
+  Uint8List? top;
+  int ended = 0;
+  bool tried = false, busy = false;
   StreamSubscription? _sub;
+  int _row = -1;
 
+  bool get on => s['at'] == 'ready';
   Rec get job => Rec.from(s['job'] as Map? ?? const {});
   bool get runs => s['job'] != null;
+  bool runsOne(Set<String> ops) => runs && ops.contains(job['op']);
   Rec get status => Rec.from(s['status'] as Map? ?? const {});
+  Rec get hello => Rec.from(s['hello'] as Map? ?? const {});
+  Rec get progress => Rec.from(s['progress'] as Map? ?? const {});
   String get radio => (status['radio'] as Map?)?['state'] as String? ?? 'starting';
+  bool knows(String op) => (hello['ops'] as List? ?? const []).contains(op);
+  /// Null when the firmware is too old to say.
+  Map? get parts => status['parts'] as Map?;
+  List<Rec> get sources => recs(hello['sdr']);
 
-  @override
-  void initState() {
-    super.initState();
-    _sub = Phone.it.said.stream.listen((m) { if (m['new'] == 'board') { take({...s, ...m}); } else if (m['new'] == 'usb') { look(); } });
-    look();
-  }
-  @override
-  void dispose() { _sub?.cancel(); super.dispose(); }
+  void listen() => _sub ??= Phone.it.said.stream.listen((m) { if (m['new'] == 'board') { take({...s, ...m}); } else if (m['new'] == 'usb' && hasListeners) { look(); } });
 
   void take(Rec m) {
-    if (!mounted) return;
-    for (final n in recs(m['found'])) { if (nets.length < 600 || nets.containsKey(n['key'])) nets[n['key'] as String] = n; }
-    if (m['at'] == 'none') { tried = false; later = false; }
-    if (m['at'] != 'ready' && m['at'] != 'silent') m['job'] = null;
-    final ended = s['job'] != null && m['job'] == null;
-    if (m['job'] != null) op = _jobs.indexWhere((j) => j.$1 == (m['job'] as Map)['op']).clamp(0, 4);
-    setState(() => s = m);
-    if (ended) { tab = 0; load(); }
+    for (final (key, to) in [('found', nets), ('devices', devices), ('ble', ble)]) { for (final n in recs(m[key])) { if (to.length < 600 || to.containsKey(n['key'])) to[n['key'] as String] = n; } }
+    if (m['at'] == 'none') tried = false;
+    if (m['at'] != 'ready' && m['at'] != 'silent') { m['job'] = null; nets.clear(); devices.clear(); ble.clear(); }
+    if (m['spectrum'] case final Map x when x['n'] != _row) {
+      final v = x['values'] as Uint8List;
+      _row = x['n'] as int;
+      if (rows.isNotEmpty && rows.last.length != v.length) clean();
+      rows.add(v); if (rows.length > 160) rows.removeAt(0);
+      final t = top ??= Uint8List.fromList(v);
+      for (var i = 0; i < v.length; i++) { if (v[i] < t[i]) t[i] = v[i]; }
+    }
+    final over = s['job'] != null && m['job'] == null;
+    s = m;
+    if (over) { ended++; load(); }
+    notifyListeners();
   }
+  void clean() { rows.clear(); top = null; }
+  /// For tests.
+  void reset() { s = const {}; files = const []; nets.clear(); devices.clear(); ble.clear(); clean(); _row = -1; tried = busy = false; }
 
+  Future<void> load() async { try { files = await Phone.rows('board.files'); notifyListeners(); } catch (_) {} }
   Future<void> look() async {
-    final r = await attempt(context, () async { take({...?await Phone.row('board.look')}); });
-    if (!r) return;
+    try { take({...?await Phone.row('board.look')}); } on PlatformException { return; }
     await load();
-    // Android already allowed it, so there is nothing to ask.
-    if (s['at'] == 'plugged' && !tried) await open();
   }
-  Future<void> load() async { try { final l = await Phone.rows('board.files'); if (mounted) setState(() => files = l); } catch (_) {} }
-  Future<void> open() async { if (busy || !mounted) return; tried = true; setState(() => busy = true); await attempt(context, () async => take({...?await Phone.row('board.open')})); if (mounted) setState(() => busy = false); }
+  Future<void> open() async { if (busy) return; tried = busy = true; notifyListeners(); try { take({...?await Phone.row('board.open')}); } finally { busy = false; notifyListeners(); } }
 
-  Future<void> start() async {
-    final (id, _, _, needs) = _jobs[op];
-    if (needs && target == null) return pick();
-    setState(() { busy = true; tab = 0; });
-    await attempt(context, () async {
+  /// Starts a job. One that runs is ended first, because asking for another says so.
+  Future<void> start(String op, {String name = '', Map<String, Object?> args = const {}}) async {
+    busy = true; notifyListeners();
+    try {
       if (runs) {
         await Phone.ask('board.stop');
         for (var i = 0; i < 40 && runs; i++) { await Future.delayed(const Duration(milliseconds: 100)); }
       }
-      take({...?await Phone.row('board.start', {
-        'op': id, 'name': needs ? _called(target!) : '',
-        'args': needs ? {id.startsWith('wifi') ? 'bssid' : 'pan': target!['key'], 'channel': target!['channel']} : id == 'usb.test' ? {'as': as, if (vid.isNotEmpty) 'vid': '0x$vid', if (pid.isNotEmpty) 'pid': '0x$pid', if (product.isNotEmpty) 'product': product} : const <String, Object>{},
-      })});
-    });
-    if (mounted) setState(() => busy = false);
+      if (op.startsWith('sdr.')) { clean(); _row = -1; }
+      switch (op) { case 'wifi.survey' || 'zigbee.survey': nets.removeWhere((_, n) => n['wifi'] == op.startsWith('wifi')); case 'wifi.devices': devices.clear(); case 'ble.scan': ble.clear(); }
+      take({...?await Phone.row('board.start', {'op': op, 'name': name, 'args': args})});
+    } finally { busy = false; notifyListeners(); }
+  }
+  /// Starts a job and waits for its end. Returns how it ended.
+  Future<Rec> run(String op, {String name = '', Map<String, Object?> args = const {}}) async {
+    final was = ended;
+    await start(op, name: name, args: args);
+    // Over before the phone could say that it ran.
+    if (!runs) return Rec.from(s['ended'] as Map? ?? const {});
+    final over = Completer<void>();
+    void see() { if (ended != was && !runs && !over.isCompleted) over.complete(); }
+    addListener(see); see();
+    try { await over.future; } finally { removeListener(see); }
+    return Rec.from(s['ended'] as Map? ?? const {});
+  }
+}
+
+/// A page for the board: behind the Lab's lock, always showing what the board says now.
+class BenchPage extends StatefulWidget {
+  const BenchPage({super.key, required this.title, this.needs, required this.build});
+  final String title;
+  /// The job this page is for. Older firmware may not know it.
+  final String? needs;
+  final Widget Function(BuildContext context, Widget chip, Bench b) build;
+  @override
+  State<BenchPage> createState() => _BenchPageState();
+}
+
+class _BenchPageState extends State<BenchPage> {
+  @override
+  Widget build(BuildContext context) => LabGate(title: widget.title, why: 'The board listens to radio, reads cards, sends, and poses as USB devices.', build: (chip) => _Live(widget, chip));
+}
+
+class _Live extends StatefulWidget {
+  const _Live(this.page, this.chip);
+  final BenchPage page;
+  final Widget chip;
+  @override
+  State<_Live> createState() => _LiveState();
+}
+
+class _LiveState extends State<_Live> {
+  final b = Bench.it;
+  @override
+  void initState() { super.initState(); b.listen(); b.addListener(_new); look(); }
+  @override
+  void dispose() { b.removeListener(_new); super.dispose(); }
+  void _new() { if (mounted) setState(() {}); }
+  Future<void> look() async { await b.look(); if (b.s['at'] == 'plugged' && !b.tried) await open(); }
+  // Android already allowed it, so there is nothing to ask.
+  Future<void> open() async { if (mounted) await attempt(context, b.open); }
+
+  @override
+  Widget build(BuildContext context) {
+    final at = b.s['at'] as String?, p = widget.page;
+    if (at == null) return Page(title: p.title, actions: [widget.chip], children: const []);
+    if (at != 'ready') return Page(title: p.title, actions: [widget.chip], children: [_Figure(s: b.s), ..._absent(at), if (p.needs == null) ..._captures(context)]);
+    if (p.needs != null && !b.knows(p.needs!)) return Page(title: p.title, actions: [widget.chip], children: [Empty(LucideIcons.circuitBoard, 'The board needs newer firmware', 'This came with firmware 1.0.1, and the board has ${b.hello['fw'] ?? 'an older one'}. Put the new one on from a computer. The steps are in the docs, under Add-on board.')]);
+    return p.build(context, widget.chip, b);
   }
 
-  Future<void> choose() async {
-    if (runs) return context.say('The board does one job at a time');
-    final v = await sheet<int>(context, 'What should the board do?', (c) => [
-      for (final (i, j) in _jobs.indexed) Line(icon: j.$3, title: j.$2, sub: j.$4 ? 'Needs one network you name' : null, end: i == op ? const Icon(LucideIcons.check, size: 18) : null, onTap: () => Navigator.pop(c, i)),
+  List<Widget> _absent(String at) {
+    final (title, text, act, go) = switch (at) {
+      'none' => ('Plug in the board', 'An ESP32-P4 Nano, from its USB-C port to the phone.', 'Look again', look),
+      'wrong' => ('That isn’t the board', 'Something is plugged in, but it isn’t an ESP32-P4 Nano.', 'See what it is', () async => context.go(const UsbPage())),
+      'ask' => ('The board is here', 'Android asks once per plug whether Backchatter may use it.', 'Connect', open),
+      'silent' => ('The board doesn’t answer', 'Unplug it, wait a few seconds and plug it in again. Some cables only carry power.', 'Try again', open),
+      'blank' => ('The board needs its firmware', 'It is running, but not the Backchatter firmware. Put that on once from a computer. The steps are in the docs, under Add-on board.', 'Try again', open),
+      'version' => ('The versions don’t match', 'The board’s firmware is made for another version of this app. Update both.', 'Try again', open),
+      _ => ('Connecting', 'The board may restart when the phone connects.', '', open),
+    };
+    final wait = b.busy || at == 'opening';
+    return [
+      Padding(padding: const EdgeInsets.fromLTRB(24, 10, 24, 16), child: Column(children: [
+        Text(wait ? 'Connecting' : title, textAlign: TextAlign.center, style: sans(20, w: 600, c: context.t.ink)), const SizedBox(height: 4),
+        Text(wait ? 'The board may restart when the phone connects.' : text, textAlign: TextAlign.center, style: sans(14.5, c: context.t.dim)), const SizedBox(height: 18),
+        if (wait) const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)) else Btn(act.isEmpty ? 'Connect' : act, go, icon: at == 'wrong' ? LucideIcons.usb : null),
+      ])),
+      if (b.s['ended'] != null && (b.s['ended'] as Map)['result'] == 'unplugged') ?_ended(context),
+      const Note(_untried),
+    ];
+  }
+}
+
+/// The bar at the bottom: what runs and Stop, or this page's own button. A job of another page shows here too.
+List<Widget> _bar(BuildContext context, List<Widget> idle) {
+  final b = Bench.it, t = context.t, j = b.job;
+  if (!b.runs) return idle;
+  return [
+    Expanded(child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 46), child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(_doing(j), maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14.5, w: 600, c: t.ink)),
+      Ticking(builder: (_, now) => Text([clock(max(0, now - (j['at'] as int? ?? now))), if (j['size'] != null) size(j['size'] as num), if (j['knob'] == true) 'started on the board'].join(', '), maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(12.5, c: t.dim))),
+    ]))),
+    Btn('Stop', () => attempt(context, () => Phone.ask('board.stop')), icon: LucideIcons.square, kind: Kind.stop),
+  ];
+}
+Widget _go(BuildContext context, String label, Future<void> Function()? act, {IconData icon = LucideIcons.play}) => Btn(label, act == null ? null : () => attempt(context, act), icon: icon, wide: true, busy: Bench.it.busy);
+Widget _draw(double h, CustomPainter p, String label) => Semantics(label: label, child: SizedBox(height: h, width: double.infinity, child: CustomPaint(painter: p)));
+Widget _say(BuildContext c, String s, {double top = 10}) => Padding(padding: EdgeInsets.fromLTRB(16, top, 16, 6), child: Text(s, style: sans(14, c: c.t.dim)));
+
+/// How the last job ended, unless another page's job did.
+Widget? _ended(BuildContext context, [Set<String>? ops]) {
+  final b = Bench.it, e = Rec.from(b.s['ended'] as Map? ?? const {});
+  if (e.isEmpty || ops != null && !ops.contains(e['op'])) return null;
+  final f = b.files.where((f) => f['name'] == e['file']).firstOrNull;
+  final why = e['why'] as String? ?? switch (e['result']) { 'unplugged' => 'The cable came out.', 'lab_closed' || 'lab_expired' => 'The Lab closed.', 'phone_gone' => 'The board lost the phone.', 'failed' => 'The board stopped by itself.', _ => null };
+  return Line(icon: e['state'] == 'wait' || e['state'] == 'stop' ? LucideIcons.circleAlert : LucideIcons.circleCheck, title: e['line'] as String, lines: 2, sub: why ?? (f == null ? 'Last job' : 'Kept on this phone. Tap to open it.'), subColor: why == null ? null : context.t.wait, onTap: f == null ? null : () => _file(context, f));
+}
+
+bool _isCard(Rec f) => (f['name'] as String).endsWith('.json');
+Future<void> _file(BuildContext context, Rec f) {
+  final name = f['name'] as String;
+  if (_isCard(f)) return context.go(CardPage(name));
+  return sheet(context, name, (c) {
+    Future<void> act(String what, [String? said]) async { Navigator.pop(c); if (await attempt(context, () => Phone.ask(what, name)) && context.mounted && said != null) context.say(said); await Bench.it.load(); }
+    return [
+      Facts([('Size', size(f['size'] as num)), ('Made', when(f['at'] as int)), ('Opens in', name.endsWith('.cs16') ? 'inspectrum, Universal Radio Hacker or GNU Radio' : 'Wireshark')]),
+      const SizedBox(height: 8),
+      Line(icon: LucideIcons.download, title: 'Save to Downloads', onTap: () => act('board.save', 'Saved to Downloads')),
+      Line(icon: LucideIcons.share2, title: 'Share', sub: 'Puts a copy in Downloads first', onTap: () => act('board.share')),
+      Line(icon: LucideIcons.trash2, title: 'Delete', onTap: () => act('board.delete', 'Deleted')),
+    ];
+  });
+}
+List<Widget> _captures(BuildContext context, {String? end, String title = 'Captures'}) {
+  final l = [for (final f in Bench.it.files) if (end == null || (f['name'] as String).endsWith(end)) f];
+  return [
+    if (l.isNotEmpty) Head(title, note: 'Kept for 3 months'),
+    for (final f in l) Line(icon: _isCard(f) ? LucideIcons.creditCard : (f['name'] as String).endsWith('.cs16') ? LucideIcons.audioWaveform : LucideIcons.fileDigit, title: f['name'] as String, sub: '${size(f['size'] as num)}, ${uncap(when(f['at'] as int))}', onTap: () => _file(context, f)),
+  ];
+}
+
+Widget _net(BuildContext c, Rec n, VoidCallback tap) => Line(
+  icon: n['wifi'] != true ? LucideIcons.hexagon : n['security'] == 'open' ? LucideIcons.lockOpen : LucideIcons.wifi, title: _called(n),
+  sub: ['Channel ${n['channel']}', if (_safe(n['security']).isNotEmpty) _safe(n['security']), if (n['name'] != null || n['wifi'] == true) n['key']].join(', '), onTap: tap,
+  end: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [Text('${n['level']}', style: mono(13, c: c.t.dim)), strength(c, n['level'] as num)]),
+);
+
+/// The board itself: what it is doing, what is on its pins, and the way to each of its tools.
+class BoardPage extends StatefulWidget {
+  const BoardPage({super.key});
+  @override
+  State<BoardPage> createState() => _BoardPageState();
+}
+
+class _BoardPageState extends State<BoardPage> {
+  final b = Bench.it;
+  bool later = false, talk = false;
+  Rec get s => b.s;
+  Rec get status => b.status;
+  String get radio => b.radio;
+
+  @override
+  Widget build(BuildContext context) => BenchPage(title: 'Aux board', build: (context, chip, _) {
+    if (!later && !b.runs && (radio == 'outdated' || radio == 'updating' || s['update'] != null || s['updateFailed'] == true)) return Page(title: 'Aux board', actions: [chip], children: [_Figure(s: s), ..._update()]);
+    final temp = status['temp'] as num?, lost = (status['lost'] as int? ?? 0) + (s['gaps'] as int? ?? 0), parts = b.parts;
+    void go(Widget p) => context.go(p);
+    Widget tool(IconData i, String name, String tells, String op, Widget p) => Line(icon: i, title: name, sub: b.knows(op) ? tells : 'Needs firmware 1.0.1 on the board', onTap: () => go(p));
+    return Page(title: 'Aux board', actions: [chip], bottom: b.runs ? _bar(context, const []) : null, children: [
+      _Figure(s: s),
+      ?_ended(context),
+      if (radio == 'offline') const Note('The board’s radio chip doesn’t answer. Unplug the board and plug it in again. Cards and the USB test still work.', state: 'wait', icon: LucideIcons.circleAlert),
+      if (radio == 'outdated') Note('Radio jobs need the radio update.', state: 'wait', icon: LucideIcons.circleAlert, action: 'Update radio', onAction: () => setState(() => later = false)),
+      const Head('Wi-Fi'),
+      tool(LucideIcons.wifi, 'Networks', 'Every 2.4 GHz network, and a capture of one', 'wifi.survey', const JobPage('wifi.survey')),
+      tool(LucideIcons.laptop, 'Devices', 'Who uses which network', 'wifi.devices', const WifiDevicesPage()),
+      tool(LucideIcons.radar, 'Monitor mode', 'Every frame in the air, as a file', 'wifi.monitor', const MonitorPage()),
+      tool(LucideIcons.send, 'Send packets', 'Ask, announce, or your own frame', 'wifi.send', const SendPage()),
+      const Head('Bluetooth LE'),
+      tool(LucideIcons.bluetooth, 'Devices', 'Find them, and read what they offer', 'ble.scan', const BlePage()),
+      tool(LucideIcons.radioTower, 'Broadcast', 'Send your own short message', 'ble.advertise', const BroadcastPage()),
+      const Head('Cards and the air'),
+      tool(LucideIcons.nfc, 'RFID cards', parts != null && parts['rfid'] == null ? 'The RC522 reader isn’t plugged in' : 'Read, keep and write with the RC522', 'rfid.read', const CardsPage()),
+      tool(LucideIcons.audioWaveform, 'Spectrum', b.sources.firstOrNull?['name'] as String? ?? 'See and record the radio waves', 'sdr.spectrum', const SpectrumPage()),
+      const Head('Smart home and USB'),
+      tool(LucideIcons.hexagon, 'Zigbee and Thread', 'Networks, and a capture of one', 'zigbee.survey', const JobPage('zigbee.survey')),
+      tool(LucideIcons.usb, 'A computer’s USB rules', 'Poses as a keyboard, drive or serial port', 'usb.test', const JobPage('usb.test')),
+      if (parts != null) ...[
+        const Head('On its pins'),
+        Line(icon: LucideIcons.nfc, title: 'RC522 card reader', sub: parts['rfid'] == null ? 'Not plugged in' : 'Plugged in', subColor: parts['rfid'] == null ? null : context.t.ok, subIcon: parts['rfid'] == null ? null : LucideIcons.check, onTap: () => go(const CardsPage())),
+        Line(icon: LucideIcons.monitor, title: 'Display and knob', sub: parts['display'] == null ? 'Not plugged in. Everything works without it' : 'Plugged in', subColor: parts['display'] == null ? null : context.t.ok, subIcon: parts['display'] == null ? null : LucideIcons.check, onTap: parts['display'] == null ? null : () => _display(context, parts['display'] as String)),
+      ],
+      ..._captures(context),
+      const Head('The board'),
+      Totals([('Chip', temp == null ? 'Unknown' : '${temp.round()} °C'), ('Radio', switch (radio) { 'ready' => 'Ready', 'outdated' => 'Old', 'offline' => 'Silent', _ => 'Starting' }), ('Lost packets', '$lost')]),
+      Facts([('Board', b.hello['board'] as String?), ('Firmware', b.hello['fw'] as String?), ('Radio firmware', (status['radio'] as Map?)?['fw'] as String?), ('Link speed', status['baud'] == null ? null : '${status['baud']} baud'), ('Free memory', status['heap'] == null ? null : '${status['heap']} KB'), if (b.hello['simulated'] == true) ('Kind', 'Simulator. What it hears is made up.')], first: true),
+      Line(icon: LucideIcons.messagesSquare, title: talk ? 'Hide the messages' : 'Show what the board and phone say', end: const SizedBox(), onTap: () => setState(() => talk = !talk)),
+      if (talk) _draw(330, _Talk(recs2(s['talked']), context.t), 'The last messages between the board and the phone'),
+      if (b.hello['simulated'] != true) const Note(_untried),
     ]);
-    if (v != null && mounted) { setState(() { op = v; target = null; }); if (_jobs[v].$4) pick(); }
-  }
+  });
 
-  Future<void> pick() async {
-    final wifi = op == 1, l = nets.values.where((n) => (n['wifi'] == true) == wifi).toList()..sort((a, b) => (b['level'] as int) - (a['level'] as int));
-    final v = await sheet<Object>(context, 'Which network?', (c) => l.isEmpty ? [
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('The board captures one network at a time. Let it look around first, then pick yours.', style: sans(14, c: c.t.dim))),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 4), child: Row(children: [Btn('Find networks', () => Navigator.pop(c, 'find'), icon: wifi ? LucideIcons.wifi : LucideIcons.hexagon, wide: true)])),
-    ] : [
-      Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('Only pick a network you own or may test.', style: sans(14, c: c.t.dim))),
-      for (final n in l.take(100)) _net(c, n, () => Navigator.pop(c, n)),
-    ]);
-    if (!mounted) return;
-    if (v == 'find') { setState(() => op = wifi ? 0 : 2); await start(); } else if (v is Rec) { setState(() => target = v); }
-  }
+  Future<void> _display(BuildContext context, String now) => sheet(context, 'Which chip is in the display?', (c) => [
+    _say(c, 'The two kinds look the same. If the picture is shifted to the side, pick the other one.', top: 0),
+    for (final v in const ['ssd1306', 'sh1106']) Line(icon: LucideIcons.monitor, title: v.toUpperCase(), end: v == now ? const Icon(LucideIcons.check, size: 18) : const SizedBox(), onTap: () async { Navigator.pop(c); await attempt(context, () => Phone.ask('board.chip', v)); }),
+  ]);
 
-  Widget _net(BuildContext c, Rec n, VoidCallback tap) => Line(
-    icon: n['wifi'] != true ? LucideIcons.hexagon : n['security'] == 'open' ? LucideIcons.lockOpen : LucideIcons.wifi, title: _called(n),
-    sub: ['Channel ${n['channel']}', if (_safe(n['security']).isNotEmpty) _safe(n['security']), if (n['name'] != null || n['wifi'] == true) n['key']].join(', '), onTap: tap,
-    end: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [Text('${n['level']}', style: mono(13, c: c.t.dim)), strength(c, n['level'] as num)]),
-  );
+  List<Widget> _update() {
+    final pc = s['update'] as int?, t = context.t, failed = s['updateFailed'] == true, going = pc != null || radio == 'updating';
+    return [
+      Padding(padding: const EdgeInsets.fromLTRB(24, 12, 24, 8), child: Text(failed ? 'The radio update failed' : pc == 100 ? 'The board is restarting' : going ? '${pc ?? 0}%' : 'The radio needs an update', textAlign: TextAlign.center, style: sans(going && pc != 100 ? 30 : 19, w: 600, c: failed ? t.stop : t.ink))),
+      if (going) _draw(44, _Bars((pc ?? 0) / 100, t), 'Radio update, ${pc ?? 0} percent'),
+      Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 18), child: Text(going ? 'Keep the cable in.' : failed ? 'The old firmware is still there. You can try again.' : 'The chip that listens runs ${(status['radio'] as Map?)?['fw'] ?? 'other'} firmware. The right one is on the board, ready to install.', textAlign: TextAlign.center, style: sans(14.5, c: t.dim))),
+      if (!going) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(spacing: 8, children: [
+        Btn('Later', () => setState(() => later = true), kind: Kind.outline, wide: true),
+        Btn('Update radio', () => attempt(context, () => Phone.ask('board.update')), wide: true),
+      ])),
+    ];
+  }
+}
+
+/// Finding networks, listening to one, and the USB test.
+class JobPage extends StatefulWidget {
+  const JobPage(this.op, {super.key, this.target});
+  final String op;
+  final Rec? target;
+  @override
+  State<JobPage> createState() => _JobPageState();
+}
+
+class _JobPageState extends State<JobPage> {
+  final b = Bench.it;
+  String as = 'keyboard', vid = '', pid = '', product = '';
+  Rec get s => b.s;
+  Rec get job => b.job;
+  Rec get status => b.status;
+  String get id => widget.op;
+  bool get wifi => id.startsWith('wifi');
+
+  Future<void> start() => b.start(id, name: widget.target == null ? '' : _called(widget.target!), args: {
+    if (widget.target case final n?) ...{wifi ? 'bssid' : 'pan': n['key'], 'channel': n['channel']},
+    if (id == 'usb.test') ...{'as': as, if (vid.isNotEmpty) 'vid': '0x$vid', if (pid.isNotEmpty) 'pid': '0x$pid', if (product.isNotEmpty) 'product': product},
+  });
 
   Future<void> one(Rec n) async {
     final go = await sheet<bool>(context, _called(n), (c) => [
       Facts([(n['wifi'] == true ? 'Address' : 'Network ID', n['key'] as String), ('Channel', '${n['channel']}'), ('Signal', '${n['level']} dBm'), ('Protection', _safe(n['security']))]),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text('A capture keeps every frame to and from this network. Encrypted ones stay encrypted. Only capture a network you own or may test.', style: sans(14, c: c.t.dim))),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 4), child: Row(children: [Btn('Capture it', () => Navigator.pop(c, true), icon: LucideIcons.radar, wide: true)])),
+      _say(c, 'A capture keeps every frame to and from this network. Encrypted ones stay encrypted. Only capture a network you own or may test.'),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(children: [Btn('Capture it', () => Navigator.pop(c, true), icon: LucideIcons.radar, wide: true)])),
     ]);
-    if (go == true && mounted) { setState(() { target = n; op = n['wifi'] == true ? 1 : 3; }); await start(); }
+    if (go == true && mounted) await context.go(JobPage(n['wifi'] == true ? 'wifi.capture' : 'zigbee.capture', target: n));
   }
 
   Future<void> identity() async {
@@ -150,117 +360,38 @@ class _BoardState extends State<_Board> {
     ]);
   }
 
-  Future<void> file(Rec f) => sheet(context, f['name'] as String, (c) {
-    Future<void> act(String what, [String? said]) async { Navigator.pop(c); if (await attempt(context, () => Phone.ask(what, f['name'])) && mounted && said != null) context.say(said); await load(); }
-    return [
-      Facts([('Size', size(f['size'] as num)), ('Made', when(f['at'] as int)), ('Opens in', 'Wireshark')]),
-      const SizedBox(height: 8),
-      Line(icon: LucideIcons.download, title: 'Save to Downloads', onTap: () => act('board.save', 'Saved to Downloads')),
-      Line(icon: LucideIcons.share2, title: 'Share', sub: 'Puts a copy in Downloads first', onTap: () => act('board.share')),
-      Line(icon: LucideIcons.trash2, title: 'Delete', onTap: () => act('board.delete', 'Deleted')),
-    ];
-  });
-
   @override
   Widget build(BuildContext context) {
-    final at = s['at'] as String?, t = context.t;
-    if (at == null) return Page(title: 'Aux board', actions: [widget.chip], children: const []);
-    if (at != 'ready') return Page(title: 'Aux board', actions: [widget.chip], children: [_Figure(s: s), ..._absent(at), ..._captures()]);
-    if (!later && !runs && (radio == 'outdated' || radio == 'updating' || s['update'] != null || s['updateFailed'] == true)) return Page(title: 'Aux board', actions: [widget.chip], children: [_Figure(s: s), ..._update()]);
-    final (id, name, icon, _) = _jobs[op];
-    return Page(
-      title: 'Aux board', actions: [widget.chip],
-      bottom: [
-        Expanded(child: InkWell(onTap: runs ? null : choose, borderRadius: BorderRadius.circular(8), child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 46), child: Row(children: [
-          const SizedBox(width: 6), Icon(icon, size: 20, color: t.ink), const SizedBox(width: 12),
-          Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14.5, w: 600, c: t.ink)),
-            runs ? Ticking(builder: (_, now) => Text([clock(now - (job['at'] as int)), if (job['size'] != null) size(job['size'] as num)].join(', '), style: sans(12.5, c: t.dim))) : Text('Tap to change', style: sans(12.5, c: t.dim)),
-          ])),
-          if (!runs) Icon(LucideIcons.chevronsUpDown, size: 17, color: t.dim), const SizedBox(width: 4),
-        ])))),
-        runs ? Btn('Stop', () => attempt(context, () => Phone.ask('board.stop')), icon: LucideIcons.square, kind: Kind.stop) : Btn('Start', start, icon: LucideIcons.play, busy: busy),
-      ],
-      children: [
-        _Figure(s: s),
-        if (runs) ...[
-          Tabs([(id == 'usb.test' ? 'Test' : 'Radio', null), ('Board and phone', null)], tab, (i) => setState(() => tab = i)),
-          if (tab == 1) _draw(330, _Talk(recs2(s['talked']), t), 'The last messages between the board and the phone') else ..._running(id),
-        ] else ..._idle(id),
-      ],
-    );
+    final title = switch (id) { 'wifi.survey' => 'Wi-Fi networks', 'zigbee.survey' => 'Zigbee and Thread', 'usb.test' => 'USB rules', _ => _called(widget.target!) };
+    return BenchPage(title: title, needs: id, build: (context, chip, _) => Page(
+      title: title, actions: [chip],
+      bottom: _bar(context, [_go(context, switch (id) { 'usb.test' => 'Start the test', 'wifi.survey' || 'zigbee.survey' => 'Find networks', _ => 'Capture it' }, start)]),
+      children: b.runsOne({id}) ? _running() : _idle(),
+    ));
   }
 
-  Widget _draw(double h, CustomPainter p, String label) => Semantics(label: label, child: SizedBox(height: h, width: double.infinity, child: CustomPaint(painter: p)));
-
-  List<Widget> _absent(String at) {
-    final (title, text, act, go) = switch (at) {
-      'none' => ('Plug in the board', 'An ESP32-P4 Nano, from its USB-C port to the phone.', 'Look again', look),
-      'wrong' => ('That isn’t the board', 'Something is plugged in, but it isn’t an ESP32-P4 Nano.', 'See what it is', () async => context.go(const UsbPage())),
-      'ask' => ('The board is here', 'Android asks once per plug whether Backchatter may use it.', 'Connect', open),
-      'silent' => ('The board doesn’t answer', 'Unplug it, wait a few seconds and plug it in again. Some cables only carry power.', 'Try again', open),
-      'blank' => ('The board needs its firmware', 'It is running, but not the Backchatter firmware. Put that on once from a computer. The steps are in the docs, under Add-on board.', 'Try again', open),
-      'version' => ('The versions don’t match', 'The board’s firmware is made for another version of this app. Update both.', 'Try again', open),
-      _ => ('Connecting', 'The board may restart when the phone connects.', '', open),
-    };
-    final wait = busy || at == 'opening';
+  List<Widget> _idle() {
+    final t = context.t, l = [for (final n in b.nets.values) if ((n['wifi'] == true) == wifi) n]..sort((a, b) => (b['level'] as int) - (a['level'] as int));
     return [
-      Padding(padding: const EdgeInsets.fromLTRB(24, 10, 24, 16), child: Column(children: [
-        Text(wait ? 'Connecting' : title, textAlign: TextAlign.center, style: sans(20, w: 600, c: context.t.ink)), const SizedBox(height: 4),
-        Text(wait ? 'The board may restart when the phone connects.' : text, textAlign: TextAlign.center, style: sans(14.5, c: context.t.dim)), const SizedBox(height: 18),
-        if (wait) const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)) else Btn(act.isEmpty ? 'Connect' : act, go, icon: at == 'wrong' ? LucideIcons.usb : null),
-      ])),
-      if (s['ended'] != null && (s['ended'] as Map)['result'] == 'unplugged') _ended(),
-      const Note(_untried),
-    ];
-  }
-
-  List<Widget> _update() {
-    final pc = s['update'] as int?, t = context.t, failed = s['updateFailed'] == true, going = pc != null || radio == 'updating';
-    return [
-      Padding(padding: const EdgeInsets.fromLTRB(24, 12, 24, 8), child: Text(failed ? 'The radio update failed' : pc == 100 ? 'The board is restarting' : going ? '${pc ?? 0}%' : 'The radio needs an update', textAlign: TextAlign.center, style: sans(going && pc != 100 ? 30 : 19, w: 600, c: failed ? t.stop : t.ink))),
-      if (going) _draw(44, _Bars((pc ?? 0) / 100, t), 'Radio update, ${pc ?? 0} percent'),
-      Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 18), child: Text(going ? 'Keep the cable in.' : failed ? 'The old firmware is still there. You can try again.' : 'The chip that listens runs ${(status['radio'] as Map?)?['fw'] ?? 'other'} firmware. The right one is on the board, ready to install.', textAlign: TextAlign.center, style: sans(14.5, c: t.dim))),
-      if (!going) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(spacing: 8, children: [
-        Btn('Later', () => setState(() => later = true), kind: Kind.outline, wide: true),
-        Btn('Update radio', () => attempt(context, () => Phone.ask('board.update')), wide: true),
-      ])),
-    ];
-  }
-
-  Widget _ended() {
-    final e = Rec.from(s['ended'] as Map), f = files.where((f) => f['name'] == e['file']).firstOrNull;
-    final why = e['why'] as String? ?? switch (e['result']) { 'unplugged' => 'The cable came out.', 'lab_closed' || 'lab_expired' => 'The Lab closed.', 'phone_gone' => 'The board lost the phone.', 'failed' => 'The board stopped by itself.', _ => null };
-    return Line(icon: e['state'] == 'wait' ? LucideIcons.circleAlert : LucideIcons.circleCheck, title: e['line'] as String, lines: 2, sub: why ?? (f == null ? 'Last job' : 'Kept on this phone. Tap to save or share it.'), subColor: why == null ? null : context.t.wait, onTap: f == null ? null : () => file(f));
-  }
-
-  List<Widget> _captures() => [
-    if (files.isNotEmpty) Head('Captures', note: 'Kept for 3 months'),
-    for (final f in files) Line(icon: LucideIcons.fileDigit, title: f['name'] as String, sub: '${size(f['size'] as num)}, ${uncap(when(f['at'] as int))}', onTap: () => file(f)),
-  ];
-
-  List<Widget> _idle(String id) {
-    final t = context.t, temp = status['temp'] as num?, lost = (status['lost'] as int? ?? 0) + (s['gaps'] as int? ?? 0), usb = id == 'usb.test', found = recs(s['found']);
-    final l = found.isNotEmpty && id.startsWith((found.first['wifi'] == true) ? 'wifi' : 'zigbee') ? found : const <Rec>[];
-    return [
-      if (usb) ...[
+      if (id == 'usb.test') ...[
         Tabs([for (final v in _poses.values) (v, null)], _poses.keys.toList().indexOf(as), (i) => setState(() => as = _poses.keys.elementAt(i))),
         _draw(246, _Wires(t), 'Wiring: GND to ground, GPIO27 to D plus, GPIO26 to D minus. Leave the 5 volt wire off.'),
         Line(icon: LucideIcons.hash, data: true, title: '${vid.isEmpty ? '303a' : vid}:${pid.isEmpty ? {'keyboard': '4001', 'storage': '4002', 'serial': '4003'}[as] : pid}', sub: product.isEmpty ? 'USB ID it will show' : 'USB ID it will show, as “$product”', onTap: identity),
-      ] else if (_jobs[op].$4) Line(icon: target == null ? LucideIcons.crosshair : id.startsWith('wifi') ? LucideIcons.wifi : LucideIcons.hexagon, title: target == null ? 'Choose a network' : _called(target!), sub: target == null ? 'The board captures one at a time' : 'Channel ${target!['channel']}', onTap: pick),
-      if (s['ended'] != null) _ended(),
-      Totals([('Chip', temp == null ? 'Unknown' : '${temp.round()} °C'), ('Radio', switch (radio) { 'ready' => 'Ready', 'outdated' => 'Old', 'offline' => 'Silent', _ => 'Starting' }), ('Lost packets', '$lost')]),
-      if (radio == 'offline' && !usb) const Note('The board’s radio chip doesn’t answer. Unplug the board and plug it in again. The USB test still works.', state: 'wait', icon: LucideIcons.circleAlert),
-      if (radio == 'outdated' && !usb) Note('Radio jobs need the radio update.', state: 'wait', icon: LucideIcons.circleAlert, action: 'Update radio', onAction: () => setState(() => later = false)),
-      if (l.isNotEmpty) ...[Head('Found last', note: many(l.length, 'network')), for (final n in l) _net(context, n, () => one(n))],
-      ..._captures(),
-      const Head('The board'),
-      Facts([('Board', (s['hello'] as Map?)?['board'] as String?), ('Firmware', (s['hello'] as Map?)?['fw'] as String?), ('Radio firmware', (status['radio'] as Map?)?['fw'] as String?), ('Link speed', status['baud'] == null ? null : '${status['baud']} baud'), ('Free memory', status['heap'] == null ? null : '${status['heap']} KB'), if ((s['hello'] as Map?)?['simulated'] == true) ('Kind', 'Simulator. What it hears is made up.')]),
-      if ((s['hello'] as Map?)?['simulated'] != true) const Note(_untried),
+        ?_ended(context, {id}),
+      ] else if (id.endsWith('survey')) ...[
+        ?_ended(context, {id}),
+        _draw(190, _Hop(!wifi, 0, l, t), '${many(l.length, 'network')} found'),
+        if (l.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text(wifi ? 'The board hears 2.4 GHz, channels 1 to 13.' : 'Lamps, sensors and hubs at 2.4 GHz.', textAlign: TextAlign.center, style: sans(14, c: t.dim))),
+        for (final n in l) _net(context, n, () => one(n)),
+      ] else ...[
+        Facts([(wifi ? 'Address' : 'Network ID', widget.target!['key'] as String), ('Channel', '${widget.target!['channel']}'), ('Protection', _safe(widget.target!['security']))], first: true),
+        ?_ended(context, {id}),
+        ..._captures(context, end: '.pcap'),
+      ],
     ];
   }
 
-  List<Widget> _running(String id) {
+  List<Widget> _running() {
     final t = context.t, p = Rec.from(s['progress'] as Map? ?? const {}), found = recs(s['found']);
     if (id == 'usb.test') {
       final u = Rec.from(s['usb'] as Map? ?? const {}), phase = u['phase'] as String? ?? 'waiting', v = u['verdict'] as String?, n = _pose(job['as']);
@@ -283,13 +414,21 @@ class _BoardState extends State<_Board> {
     final lost = (status['lost'] as int? ?? 0) + (p['missed'] as int? ?? 0) + (s['gaps'] as int? ?? 0);
     return [
       Totals([('Frames', '${job['frames'] ?? 0}'), ('Per second', '${p['fps'] ?? 0}'), ('Lost', '$lost')]),
-      _draw(150, _Rain([for (final r in s['rain'] as List? ?? const []) (r as List).cast<int>()], (s['kinds'] as List? ?? const [0, 0, 0]).cast<int>(), t), 'Frames as they arrive'),
-      for (final r in recs(s['recent'])) Line(
-        lead: null, title: r['hex'] as String, data: true, sub: '${switch (r['kind']) { 'd' => 'Data', 'a' => 'Acknowledgement', _ => 'Network upkeep' }}, ${r['rssi']} dBm${r['cut'] == true ? ', cut short' : ''}', end: Text('${r['size']}', style: mono(13.5, c: t.ink)),
-      ),
-      if (recs(s['recent']).isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text('Nothing from this network yet.', textAlign: TextAlign.center, style: sans(14, c: t.dim))),
+      ..._frames(context),
     ];
   }
+}
+
+/// Frames as they arrive, and the newest ones in full view.
+List<Widget> _frames(BuildContext context) {
+  final s = Bench.it.s, t = context.t;
+  return [
+    _draw(150, _Rain([for (final r in s['rain'] as List? ?? const []) (r as List).cast<int>()], (s['kinds'] as List? ?? const [0, 0, 0]).cast<int>(), t), 'Frames as they arrive'),
+    for (final r in recs(s['recent'])) Line(
+      lead: null, title: r['hex'] as String, data: true, sub: '${r['sent'] == true ? 'Sent by the board: ' : ''}${switch (r['kind']) { 'd' => 'Data', 'a' => 'Acknowledgement', _ => 'Network upkeep' }}, ${r['rssi']} dBm${r['cut'] == true ? ', cut short' : ''}', end: Text('${r['size']}', style: mono(13.5, c: t.ink)),
+    ),
+    if (recs(s['recent']).isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text('Nothing heard yet.', textAlign: TextAlign.center, style: sans(14, c: t.dim))),
+  ];
 }
 
 List<(bool, String)> recs2(Object? l) => [for (final r in l as List? ?? const []) ((r as List)[0] == 'b', r[1] as String)];
@@ -309,11 +448,11 @@ class _FigureState extends State<_Figure> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final s = widget.s, t = context.t, at = s['at'], job = s['job'] as Map?, op = job?['op'] as String? ?? '', radio = op.startsWith('wifi') || op.startsWith('zigbee');
+    final s = widget.s, t = context.t, at = s['at'], job = s['job'] as Map?, op = job?['op'] as String? ?? '', radio = !op.startsWith('usb') && !op.startsWith('rfid');
     final update = s['update'] != null, works = at == 'ready' && (job != null || update), calm = MediaQuery.disableAnimationsOf(context), here = !const {'none', 'wrong', null}.contains(at);
     if (works && !calm) { if (!move.isAnimating) move.repeat(); } else { move.stop(); }
     final phase = ((s['status'] as Map?)?['job'] as Map?)?['phase'];
-    final says = at != 'ready' ? '' : update ? 'Writing the radio chip' : job == null ? 'Idle' : phase == 'stopping' ? 'Stopping' : op.endsWith('survey') ? 'Hopping through the channels' : radio ? 'Listening to ${job['name']}' : 'Posing as a ${_pose(job['as'])}';
+    final says = at != 'ready' ? '' : update ? 'Writing the radio chip' : job == null ? 'Idle' : phase == 'stopping' ? 'Stopping' : _doing(Rec.from(job));
     return LayoutBuilder(builder: (_, box) => Column(children: [
       if (at == 'ready') Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 0), child: Row(children: [
         Expanded(child: Text(says, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(15, w: 600, c: t.ink))),
@@ -322,8 +461,8 @@ class _FigureState extends State<_Figure> with SingleTickerProviderStateMixin {
       Semantics(
         label: 'The ESP32-P4 Nano board. $says', image: true,
         child: SizedBox(height: min(box.maxWidth * .62, 300), width: double.infinity, child: RepaintBoundary(child: CustomPaint(
-          painter: BoardPainter(t, plugged: here, on: {if (radio || update) 'c6', if (op == 'usb.test') 'pins'}, lit: {if (works) ...['p4', 'usb']}),
-          foregroundPainter: works ? _Flow(move, t, radio, op != 'usb.test') : null,
+          painter: BoardPainter(t, plugged: here, on: {if (op.isNotEmpty && radio || update) 'c6', if (op.isNotEmpty && !radio) 'pins'}, lit: {if (works) ...['p4', 'usb']}),
+          foregroundPainter: works ? _Flow(move, t, radio, radio) : null,
         ))),
       ),
     ]));

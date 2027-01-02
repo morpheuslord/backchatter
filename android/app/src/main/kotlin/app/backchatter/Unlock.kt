@@ -22,10 +22,24 @@ object Unlock {
 
     /** Work that waits for the owner. Null when this phone's key store can't do it: then the prompt alone has to do, or
      *  the owner would be locked out of their own records. */
-    fun begin(): Cipher? = runCatching { cipher() }
+    fun begin(): Cipher? = if (failed >= 2) null else runCatching { cipher() }
         // The screen lock was taken off and set again, or a finger was added: Android ends the old key for good.
         .recoverCatching { forget(); cipher() }
         .onFailure { Log.w("Backchatter", "The key store can’t confirm the unlock", it) }.getOrNull()
+
+    /** How often in a row Android let the owner in and the key store then refused its work. */
+    @Volatile var failed = 0; private set
+
+    /** Whether the owner is in, after Android accepted the finger or the PIN. The first time the key store refuses, the next
+     *  try gets a fresh key. The second time, the prompt alone has to do from then on, so a faulty key store can't lock
+     *  the owner out. */
+    fun accept(asked: Boolean, c: Cipher?): Boolean {
+        val ok = !asked || done(c)
+        if (ok) { if (asked) failed = 0 } else refused()
+        return ok
+    }
+    /** Android's prompt couldn't work with the key at all. */
+    fun refused() { failed++; forget() }
 
     /** True when the key store really did the work. It refuses unless the owner was there just now. */
     fun done(c: Cipher?): Boolean = c != null && runCatching { c.doFinal(ByteArray(16)).size > 16 }.getOrDefault(false)
