@@ -4,7 +4,7 @@ name: Firmware
 on:
   push:
     branches: [main]
-    paths: &paths [firmware/**, .github/workflows/firmware.yml]
+    paths: &paths [firmware/**, .github/workflows/firmware.yml, .github/workflows/release-firmware.yml]
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Fails if the radio chip's image links any function that sends.
+      # Fails if the radio chip's code reaches for anything it must not do.
       - shell: bash
         run: |
           . "$IDF_PATH/export.sh" >/dev/null

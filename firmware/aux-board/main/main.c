@@ -23,13 +23,15 @@
 #define TX_RESERVE (8 * 1024)
 
 typedef struct {
-    enum { M_STATE, M_RECORDS, M_STATS, M_UPDATE, M_USB, M_LOG } type;
+    enum { M_STATE, M_RECORDS, M_IQ, M_STATS, M_UPDATE, M_USB, M_RFID, M_RFID_CHIP, M_LOG } type;
     union {
         struct { bc_radio_state_t state; char fw[32]; } radio;
         struct { uint8_t *data; size_t len; } blob;
         bc_radio_stats_t stats;
         struct { bc_update_phase_t phase; int percent; } update;
         bc_usb_event_t usb;
+        bc_rfid_ev_t rfid;
+        uint8_t rfid_chip;
     };
 } msg_t;
 
@@ -37,6 +39,8 @@ static QueueHandle_t inbox;
 static TaskHandle_t ctl_task;
 static temperature_sensor_handle_t thermometer;
 static bc_ctl_t ctl;
+static bc_ui_t ui;
+static uint8_t rfid_chip;
 
 static bool post(const msg_t *m, TickType_t wait)
 {
@@ -65,6 +69,23 @@ void post_radio_state(bc_radio_state_t state, const char *fw)
 void post_radio_records(const uint8_t *data, size_t len)
 {
     post_blob(M_RECORDS, data, len, pdMS_TO_TICKS(50));
+}
+
+void post_radio_iq(const uint8_t *data, size_t len)
+{
+    post_blob(M_IQ, data, len, pdMS_TO_TICKS(50));
+}
+
+void post_rfid(const bc_rfid_ev_t *ev)
+{
+    msg_t m = {.type = M_RFID, .rfid = *ev};
+    post(&m, portMAX_DELAY);
+}
+
+void post_rfid_chip(uint8_t version)
+{
+    msg_t m = {.type = M_RFID_CHIP, .rfid_chip = version};
+    post(&m, pdMS_TO_TICKS(100));
 }
 
 void post_radio_stats(const bc_radio_stats_t *s)
@@ -122,6 +143,9 @@ static bool op_radio_update(void *ctx) { return radio_link_update(); }
 static bool op_usb_start(void *ctx, const bc_usb_cfg_t *cfg) { return usb_test_start(cfg); }
 static void op_usb_stop(void *ctx) { usb_test_stop(); }
 static bool op_usb_type(void *ctx) { return usb_test_type(); }
+static bool op_rfid_start(void *ctx, const bc_rfid_cfg_t *cfg) { return rfid_run(cfg); }
+static void op_rfid_stop(void *ctx) { rfid_stop(); }
+static bool op_display_chip(void *ctx, bool sh1106) { return display_set_chip(sh1106); }
 static bool op_temperature(void *ctx, float *c) { return thermometer && temperature_sensor_get_celsius(thermometer, c) == ESP_OK; }
 static uint32_t op_heap(void *ctx) { return esp_get_free_heap_size(); }
 
@@ -130,10 +154,32 @@ static void handle(msg_t *m)
     switch (m->type) {
     case M_STATE: bc_ctl_radio_state(&ctl, m->radio.state, m->radio.fw); break;
     case M_RECORDS: bc_ctl_radio_records(&ctl, m->blob.data, m->blob.len); free(m->blob.data); break;
+    case M_IQ: bc_ctl_radio_iq(&ctl, m->blob.data, m->blob.len); free(m->blob.data); break;
+    case M_RFID: bc_ctl_rfid(&ctl, &m->rfid); break;
+    case M_RFID_CHIP: rfid_chip = m->rfid_chip; break;
     case M_LOG: bc_ctl_log(&ctl, (char *)m->blob.data, m->blob.len); free(m->blob.data); break;
     case M_STATS: bc_ctl_radio_stats(&ctl, &m->stats); break;
     case M_UPDATE: bc_ctl_update_progress(&ctl, m->update.phase, m->update.percent); break;
     case M_USB: bc_ctl_usb_event(&ctl, m->usb); break;
+    }
+}
+
+// The display is optional. Without one this costs a comparison.
+static void show(void)
+{
+    static uint64_t next;
+    bc_ui_input_t in;
+    const char *chip = display_chip();
+    bc_ctl_parts(&ctl, rfid_chip, chip);
+    while (display_input(&in)) {
+        bc_ui_input(&ui, &ctl, in);
+        next = 0;
+    }
+    if (chip && ctl.now >= next) {
+        next = ctl.now + 100;
+        if (bc_ui_draw(&ui, &ctl)) {
+            display_show(ui.picture);
+        }
     }
 }
 
@@ -142,6 +188,7 @@ static void control(void *arg)
     static const bc_ops_t ops = {
         .send = op_send, .set_baud = op_baud, .radio_start = op_radio_start, .radio_stop = op_radio_stop,
         .radio_update = op_radio_update, .usb_start = op_usb_start, .usb_stop = op_usb_stop, .usb_type = op_usb_type,
+        .rfid_start = op_rfid_start, .rfid_stop = op_rfid_stop, .display_chip = op_display_chip,
         .temperature = op_temperature, .free_heap = op_heap, .fw = BC_FW_VERSION,
     };
     static uint8_t rx[512];
@@ -150,6 +197,8 @@ static void control(void *arg)
     bc_ctl_init(&ctl, &ops, (uint64_t)esp_timer_get_time() / 1000);
     esp_log_set_vprintf(log_to_phone);
     radio_link_start();
+    rfid_start();
+    display_start();
     for (;;) {
         int n = uart_read_bytes(PHONE_UART, rx, sizeof(rx), pdMS_TO_TICKS(5));
         bc_ctl_tick(&ctl, (uint64_t)esp_timer_get_time() / 1000);
@@ -160,6 +209,7 @@ static void control(void *arg)
         for (int i = 0; i < 32 && xQueueReceive(inbox, &m, 0); i++) {
             handle(&m);
         }
+        show();
     }
 }
 
@@ -188,5 +238,5 @@ void app_main(void)
     }
     inbox = xQueueCreate(32, sizeof(msg_t));
     ESP_ERROR_CHECK(inbox ? ESP_OK : ESP_ERR_NO_MEM);
-    xTaskCreatePinnedToCore(control, "control", 8192, NULL, 10, NULL, 1);
+    xTaskCreatePinnedToCore(control, "control", 12288, NULL, 10, NULL, 1);
 }

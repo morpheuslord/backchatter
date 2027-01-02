@@ -4,6 +4,14 @@
   bcctl.py PORT hello
   bcctl.py PORT wifi.survey channels=[1,6,11] --for 20
   bcctl.py PORT wifi.capture bssid=02:00:00:aa:00:01 channel=6 --for 30 --pcap home.pcap
+  bcctl.py PORT wifi.devices --for 30
+  bcctl.py PORT wifi.monitor channel=6 --pcap all.pcap
+  bcctl.py PORT wifi.send kind=probe channel=6 --pcap answers.pcap
+  bcctl.py PORT ble.scan active=true
+  bcctl.py PORT ble.read address=c1:00:00:00:00:01 addr_type=random
+  bcctl.py PORT rfid.read --tag card.json
+  bcctl.py PORT sdr.spectrum center_hz=2440000000
+  bcctl.py PORT sdr.capture center_hz=2440000000 rate_hz=16000000 samples=16380 --iq take.cs16
   bcctl.py PORT usb.test as=keyboard --for 15
   bcctl.py PORT radio.update
 
@@ -20,8 +28,9 @@ import zlib
 
 import serial
 
-CMD, REPLY, EVENT, PACKET, LOG = 0x01, 0x02, 0x03, 0x10, 0x7F
-NO_LAB = {"hello", "ping", "status", "link.baud", "lab.open", "lab.close", "job.stop", "radio.update"}
+CMD, REPLY, EVENT, PACKET, SAMPLES, LOG = 0x01, 0x02, 0x03, 0x10, 0x11, 0x7F
+SPECTRUM, IQ16 = 1, 2
+NO_LAB = {"hello", "ping", "status", "link.baud", "lab.open", "lab.close", "job.stop", "radio.update", "display.chip"}
 PCAP_LINK = {1: 105, 2: 230}
 
 
@@ -136,6 +145,23 @@ def parse_packet(payload):
     return dict(source=source, channel=channel, rssi=rssi, flags=flags, t_us=t_us, orig=orig, data=data)
 
 
+def parse_samples(payload):
+    names = "source format flags seq t_us center_hz rate_hz total offset count".split()
+    p = dict(zip(names, struct.unpack_from("<BBHIQQIIII", payload)), data=payload[40:])
+    if len(p["data"]) != p["count"] * {SPECTRUM: 1, IQ16: 4}[p["format"]]:
+        raise ValueError("bad samples")
+    return p
+
+
+def sketch(p, width=64):
+    """One line of text for a spectrum: strong signals are dark."""
+    cells = [min(p["data"][i * p["count"] // width : (i + 1) * p["count"] // width]) for i in range(width)]
+    peak = min(range(p["count"]), key=p["data"].__getitem__)
+    at = p["center_hz"] + (peak - p["count"] // 2) * p["rate_hz"] / p["count"]
+    line = "".join(" .:-=+*#%@"[max(0, min(9, (190 - c) // 14))] for c in cells)
+    return f"|{line}| peak {at / 1e6:.2f} MHz at {-p['data'][peak] / 2:.1f} dB{' CLIPPED' if p['flags'] & 1 else ''}"
+
+
 class Pcap:
     def __init__(self, path):
         self.path, self.file, self.count = path, None, 0
@@ -161,6 +187,8 @@ def main():
     ap.add_argument("params", nargs="*", help="key=value")
     ap.add_argument("--for", dest="seconds", type=int, default=15, help="how long a job runs, up to 890 (default 15)")
     ap.add_argument("--pcap", help="save captured frames here")
+    ap.add_argument("--iq", help="save raw samples here (16-bit I and Q, the cs16 format)")
+    ap.add_argument("--tag", help="save what rfid.read finds here, as JSON")
     args = ap.parse_args()
     params = {}
     for item in args.params:
@@ -179,6 +207,8 @@ def main():
     reply = board.command(args.op, **params)
     print(json.dumps(reply))
     pcap = Pcap(args.pcap) if args.pcap else None
+    iq = open(args.iq, "wb") if args.iq else None
+    tag = {"blocks": {}}
     until = time.monotonic() + (seconds if job and reply["ok"] else 300 if args.op == "radio.update" and reply["ok"] else 0)
     ping_at, restarted = 0, False
     try:
@@ -192,6 +222,12 @@ def main():
                 continue
             if kind == EVENT:
                 print(json.dumps(body))
+                if body["ev"] == "rfid.tag" and body["here"]:
+                    tag.update({k: body[k] for k in ("uid", "type", "atqa", "sak", "block_bytes")})
+                elif body["ev"] == "rfid.block":
+                    tag["blocks"][body["block"]] = {k: body[k] for k in ("data", "key", "key_type") if k in body}
+                elif body["ev"] == "job":
+                    break
                 if args.op == "radio.update":
                     if body.get("phase") == "failed":
                         break
@@ -200,6 +236,12 @@ def main():
                         break
             elif kind == PACKET and pcap:
                 pcap.add(parse_packet(body))
+            elif kind == SAMPLES:
+                p = parse_samples(body)
+                if p["format"] == SPECTRUM:
+                    print(sketch(p))
+                elif iq:
+                    iq.write(p["data"])
             elif kind == LOG:
                 print(body.decode(errors="replace").rstrip(), file=sys.stderr)
     except KeyboardInterrupt:
@@ -208,6 +250,12 @@ def main():
         if job:
             board.command("lab.close")
         board.close()
+        if iq:
+            iq.close()
+        if args.tag and "uid" in tag:
+            with open(args.tag, "w") as f:
+                json.dump(tag, f, indent=1)
+            print(f"Saved {len(tag['blocks'])} blocks to {args.tag}")
         if pcap:
             pcap.close()
             print(f"Saved {pcap.count} frames to {args.pcap}")
