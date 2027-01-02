@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:backchatter/board.dart';
 import 'package:backchatter/phone.dart';
 import 'package:backchatter/ui.dart';
+import 'package:backchatter/weak.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +44,8 @@ final blank = {...tag, 'uid': '0a0b0c0d'};
 Uint8List air([int seed = 0]) { final r = Random(seed); return Uint8List.fromList([for (var i = 0; i < 512; i++) (150 - 70 * exp(-pow((i - 170) / 40, 2)) - 100 * exp(-pow((i - 400) / 3, 2)) + r.nextInt(14)).round()]); }
 Rec spectrum(int n) => {'spectrum': {'n': n, 'source': 1, 'center': 2440000000, 'rate': 80000000, 'total': 512, 'loud': false, 'skipped': false, 'values': air(n)}};
 
+Rec newCard() => {...card, 'read': <Rec>[for (var b = 0; b < 64; b++) {'block': b, 'data': isTrailer(b) ? '${'00' * 6}ff078069${'f' * 12}' : '00' * 16, 'key': 'f' * 12, 'key_type': 'a'}]};
+Rec? fresh;
 late Rec state;
 List<Rec> files = const [], rows = const [];
 int? ear;
@@ -51,13 +55,19 @@ final said = [
   row(1, 'note', 'Opened at 921600 baud, looking for the Backchatter firmware'), row(2, 'text', 'ESP-ROM:esp32p4-eco2-20240710', raw: utf8.encode('ESP-ROM:esp32p4-eco2-20240710')), row(3, 'noise', '212 bytes that aren’t text', raw: [for (var i = 0; i < 64; i++) 255 - i]),
   row(4, 'out', '{"id":1,"op":"status"}', type: 1), row(5, 'in', '{"ev":"status","t":61012,"lab":{"open":true,"left_s":840},"parts":{"rfid":"0x92","display":null}}', quiet: true), row(6, 'log', 'W (1200) radio: the radio chip runs old firmware', type: 0x7f), row(7, 'log', 'E (1300) radio: update stopped at byte 4096', type: 0x7f),
 ];
+/// A saved recording of three snapshots, as the phone draws it.
+Rec waves(Rec a) {
+  const tall = 128, cols = 120, total = 49140; final v = Uint8List(cols * tall), r = Random(1);
+  for (var x = 0; x < cols; x++) { for (var y = 0; y < tall; y++) { v[x * tall + y] = (150 - (x ~/ 40 == 1 ? 100 : 20) * exp(-pow((y - 40 - x ~/ 40 * 20) / 5, 2)) + r.nextInt(14)).round(); } }
+  return {'center': 2440000000, 'rate': 16000000, 'total': total, 'at': now, 'shots': [for (var i = 0; i < 3; i++) [i * 16380, 16380, 1000 + i * 200000]], 'from': a['from'] ?? 0, 'to': a['to'] ?? total, 'low': a['low'] ?? 0.0, 'high': a['high'] ?? 1.0, 'cols': cols, 'tall': tall, 'values': v, 'wave': Int32List.fromList([for (var x = 0; x < cols; x++) x ~/ 40 == 1 ? 400 : 60]), 'full': 512};
+}
 final calls = <(String, Object?)>[];
 /// What the phone does when a job starts.
 Rec Function(Rec args) begin = (a) => {...state, ...job(a['op'] as String, name: a['name'] as String)};
 Object? answer(MethodCall m) {
   calls.add((m.method, m.arguments));
   return switch (m.method) {
-    'lab' => 800000, 'board.look' || 'board.open' => state, 'board.files' => files, 'board.card' => jsonEncode(card), 'board.log' => {'rows': [for (final r in rows) if ((r['n'] as int) > (m.arguments as int)) r], 'ear': ear, 'at': state['at']}, 'board.ndef' => const ['link', 'backchatter.example'], 'board.log.text' => 'lines',
+    'lab' => 800000, 'board.look' || 'board.open' => state, 'board.files' => files, 'board.card' => jsonEncode(fresh ?? card), 'board.log' => {'rows': [for (final r in rows) if ((r['n'] as int) > (m.arguments as int)) r], 'ear': ear, 'at': state['at']}, 'board.make' => 'd1010f5502${'6261636b636861747465722e6465'}', 'board.air' => waves(Rec.from(m.arguments as Map)), 'board.ndef' => const ['link', 'backchatter.example'], 'board.log.text' => 'lines',
     'board.start' => state = begin(Rec.from(m.arguments as Map)),
     _ => null,
   };
@@ -126,6 +136,12 @@ void main() {
     'card': (ready(), const CardPage('Card dead1001 2027-01-02 10.00.00.json')),
     'write': (ready(), WritePage(card)),
     'spectrum-idle': (ready(more: {'shot': {'n': 1, 'total': 16380, 'rate': 16000000, 'wave': [for (var i = 0; i < 240; i++) i > 80 && i < 150 ? 900 - i : 60 + i % 7]}}), const SpectrumPage()),
+    'usb-idle': (ready(), const JobPage('usb.test')),
+    'usb-none': (ready(more: {'job': {...job('usb.test')['job'] as Map, 'as': 'keyboard', 'port': 'pins'}, 'usb': {'as': 'keyboard', 'port': 'pins', 'phase': 'no_host', 'verdict': 'no_host'}}), const JobPage('usb.test')),
+    'usb-old': (ready(more: {'job': {...job('usb.test')['job'] as Map, 'as': 'keyboard', 'port': 'socket'}, 'usb': {'as': 'keyboard', 'port': null, 'phase': 'waiting', 'verdict': null}}), const JobPage('usb.test')),
+    'nets-weak': (ready(more: {'found': [{...nets.first, 'tkip': true, 'wps': true, 'pmf': 'none'}, {...nets.last, 'key': '02:00:00:00:00:99', 'name': 'Old shop', 'security': 'wep'}]}), const JobPage('wifi.survey')),
+    'recording': (ready(), const RecordingPage('Air 2440 MHz 80 MSps 2027-01-02 10.00.00.cs16')),
+    'new-card': (ready(), const NewCardPage()),
     'spectrum-none': (ready(sdr: const []), const SpectrumPage()),
     'spectrum-two': (ready(sdr: [c6, {...c6, 'id': 2, 'name': 'A later module', 'from': 24000000, 'to': 1766000000, 'rates': [2400000]}]), const SpectrumPage()),
   };
@@ -150,6 +166,58 @@ void main() {
     await t.tapAt(const Offset(300, 120)); await settle(t); expect(find.textContaining('dB below full'), findsOneWidget);
     await shoot(t, 'spectrum-live');
     expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the waterfall also runs while recording, and a recording opens', (t) async {
+    await show(t, 'x', const SpectrumPage(), keep: true);
+    await t.tap(find.text('Record')); await settle(t); expect(find.text('Waiting for the first samples'), findsOneWidget); expect(find.text('Width'), findsNothing);
+    for (var i = 1; i < 30; i++) { tell({...spectrum(i), 'shot': {'n': i, 'total': 16380, 'rate': 80000000, 'wave': [for (var i = 0; i < 240; i++) 400]}}); await t.pump(); await t.runAsync(() => Future.delayed(const Duration(milliseconds: 5))); }
+    expect(Bench.it.rows.length, 29); await shoot(t, 'spectrum-record'); await t.scrollUntilVisible(find.textContaining('205 µs at 80 MHz'), 100, scrollable: find.byType(Scrollable).first); expect(find.textContaining('Stop first to change that'), findsOneWidget);
+    await t.pumpWidget(const SizedBox()); state = ready();
+    await show(t, 'x', const RecordingPage('Air.cs16'), keep: true);
+    for (var i = 0; i < 5; i++) { await t.runAsync(() => Future.delayed(const Duration(milliseconds: 30))); await t.pump(); }
+    await shoot(t, 'recording-open'); expect(find.text('3 snapshots'), findsOneWidget);
+    await t.tapAt(t.getCenter(find.byType(RawImage))); await settle(t); expect(find.textContaining('2440 MHz, '), findsOneWidget); expect(find.textContaining('snapshot 2'), findsOneWidget); await shoot(t, 'recording-read');
+    await t.tap(find.bySemanticsLabel('Time, closer')); await settle(t);
+    final a = Rec.from(calls.lastWhere((c) => c.$1 == 'board.air').$2 as Map); expect((a['to'] as int) - (a['from'] as int), 24570); expect((a['from'] as int) + 12285, closeTo(24570, 200));
+    expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a link goes on a new card, after it was read and the owner agreed', (t) async {
+    await show(t, 'x', const NewCardPage(), keep: true);
+    fresh = newCard();
+    await t.tap(find.text('Read the card').last); await settle(t); expect(find.text('Fill in a text or a link'), findsOneWidget); expect(starts(), isEmpty); await t.pump(const Duration(seconds: 6)); await settle(t);
+    await t.enterText(find.byType(TextField), 'https://backchatter.de'); await settle(t); await t.tap(find.text('Read the card').last); await settle(t);
+    tell({'job': null, 'ended': {'op': 'rfid.read', 'result': 'done', 'why': null, 'line': '', 'file': 'Card x.json', 'state': 'ok'}}); await settle(t); await shoot(t, 'new-card-read');
+    expect(Rec.from(calls.firstWhere((c) => c.$1 == 'board.make').$2 as Map)['kind'], 'link'); expect(starts().where((s) => s['op'] == 'rfid.write'), isEmpty);
+    await t.tap(find.text('Write')); await settle(t); await shoot(t, 'new-card-sure'); expect(find.textContaining('public NFC keys in 16 sectors'), findsOneWidget); await t.tap(find.text('Write').last); await settle(t);
+    final w = starts().last['args'] as Map; expect([w['key'], w['trailers'], w['uid']], ['f' * 12, true, 'dead1001']); fresh = null;
+    tell({'job': null, 'wrote': const [], 'ended': {'op': 'rfid.write', 'result': 'no_key', 'why': 'None of the keys opens this card.', 'line': '', 'file': null, 'state': 'ok'}}); await settle(t);
+    expect(find.textContaining('0 of ${nfcPlan(newCard(), unhex('d1010f5502${'6261636b636861747465722e6465'}')).lots.expand((l) => l.blocks).length} blocks'), findsOneWidget); expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
+  });
+
+  test('NFC data is laid out so that the card still reads, and nothing is written that shouldn’t be', () {
+    final m = [for (var i = 0; i < 60; i++) i];
+    final k = newCard(), p = nfcPlan(k, m), all = [for (final l in p.lots) ...l.blocks]; expect([p.why, p.prepares], [null, true]);
+    expect(p.lots.every((l) => l.blocks.length <= 16), isTrue); expect(all.last['block'], 3); expect(all.any((b) => b['block'] == 0), isFalse);
+    // The contents come before any key.
+    expect(all.indexWhere((b) => isTrailer(b['block'] as int)), greaterThan(all.lastIndexWhere((b) => !isTrailer(b['block'] as int))));
+    for (final b in all.where((b) => isTrailer(b['block'] as int))) { expect(access(unhex(b['data'] as String)), b['block'] == 3 ? [4, 4, 4, 3] : [0, 0, 0, 3]); }
+    Rec after(Rec k, List<Rec> w) => {...k, 'read': [for (final b in k['read'] as List<Rec>) {...b, 'data': w.where((x) => x['block'] == b['block']).firstOrNull?['data'] ?? b['data']}]};
+    final done = after(k, all); expect(message(done)!.bytes, m);
+    // A second time only the contents change.
+    final q = nfcPlan(done, [1, 2, 3]); expect(q.prepares, isFalse); expect([for (final l in q.lots) for (final b in l.blocks) b['block']], [4]); expect(message(after(done, [for (final l in q.lots) ...l.blocks]))!.bytes, [1, 2, 3]);
+    final long = nfcPlan(k, List.filled(300, 7)); expect(message(after(k, [for (final l in long.lots) ...l.blocks]))!.bytes.length, 300); expect(nfcPlan(k, List.filled(900, 7)).why, contains('too long'));
+    expect(nfcPlan(card, m).why, contains('keys of its own'));
+    final tag = {'uid': '04112244556677', 'type': 'ntag213', 'blocks': 45, 'block_bytes': 4, 'read': <Rec>[for (var i = 0; i < 45; i++) {'block': i, 'data': const {3: 'e1101200', 4: '0103a00c', 5: '340300fe'}[i] ?? '00000000', 'key': null, 'key_type': null}]};
+    final n = nfcPlan(tag, m), w = [for (final l in n.lots) ...l.blocks]; expect(w.first['block'], 5); expect(w.every((b) => (b['block'] as int) < 40), isTrue); expect(message(after(tag, w))!.bytes, m); expect(nfcPlan(tag, List.filled(140, 1)).why, contains('too long'));
+    expect(nfcPlan({...tag, 'read': [for (final b in tag['read'] as List<Rec>) b['block'] == 3 ? {...b, 'data': '00000000'} : b]}, m).why, contains('only be set once'));
+    expect(blockWrong(k, 0, '00' * 16), contains('never')); expect(blockWrong(k, 4, '00' * 4), contains('exactly 16')); expect(blockWrong(k, 64, '00' * 16), contains('0 to 63')); expect(blockWrong(k, 7, '00' * 16), contains('don’t fit')); expect(blockWrong(k, 4, '00' * 16), isNull); expect(blockWrong(tag, 2, '00' * 4), contains('can’t be undone'));
+  });
+
+  test('weak protection is named', () {
+    List<String> of(Rec n) => [for (final w in weak(n)) w.name];
+    expect(of({'security': 'Open'}), ['open']); expect(of({'security': 'wpa2', 'tkip': true, 'wps': true, 'pmf': 'none'}), ['TKIP', 'WPS', 'no frame protection']); expect(of({'security': 'WPA3', 'pmf': 'required', 'wps': false}), isEmpty); expect(of({'security': 'wep'}), ['WEP']);
   });
 
   testWidgets('sending asks first, and checks what was typed', (t) async {

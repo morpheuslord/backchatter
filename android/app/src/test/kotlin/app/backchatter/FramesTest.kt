@@ -124,6 +124,12 @@ class FramesTest {
             assertEquals("done", run("rfid.read", mapOf("keys" to listOf("112233445566")))); assertEquals(64, l("blocks").size)
             val card = finds.card()!!; assertEquals("dead1001", card.getString("uid"))
             assertEquals("done", run("rfid.write", mapOf("uid" to "dead1001", "blocks" to listOf(mapOf("block" to 1, "data" to "00".repeat(16)), mapOf("block" to 2, "data" to "11".repeat(16)))))); assertEquals("2 blocks written to card dead1001", finds.line("rfid.write", "", 0, emptyMap()))
+            // A new card gets the public NFC keys, and the reader then opens it with them.
+            val fresh = "f".repeat(12); val open = "d3f7".repeat(3)
+            fun b(n: Int, d: String) = mapOf("block" to n, "data" to d)
+            assertEquals("not_supported", run("rfid.write", mapOf("uid" to "dead1001", "key" to fresh, "blocks" to listOf(b(7, open + "7f078840" + fresh)))))
+            assertEquals("done", run("rfid.write", mapOf("uid" to "dead1001", "key" to fresh, "key_type" to "a", "trailers" to true, "blocks" to listOf(b(4, "0304d1000000fe".padEnd(32, '0')), b(7, open + "7f078840" + fresh))))); assertEquals(2, (finds.state()["wrote"] as List<*>).size)
+            assertEquals("done", run("rfid.read")); assertEquals(open, l("blocks").first { it["block"] == 4 }["key"])
             val sdr = hello.getJSONArray("sdr").getJSONObject(0)
             assertEquals("done", run("sdr.spectrum", mapOf("source" to sdr.getInt("id"), "center_hz" to 2_440_000_000, "bins" to 512, "count" to 3))); assertEquals(3, finds.shots)
             assertEquals("done", run("sdr.capture", mapOf("center_hz" to 2_426_000_000, "rate_hz" to 16_000_000, "samples" to 16380, "count" to 2))); assertEquals(listOf(65520, 65520), whole.map { it.size })

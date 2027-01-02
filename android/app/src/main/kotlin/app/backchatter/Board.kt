@@ -59,6 +59,8 @@ object Board {
         var frames = 0L
         /** Raw samples go here, one snapshot after the other. */
         var out: java.io.OutputStream? = null
+        /** Says when each snapshot was taken. */
+        var times: java.io.Writer? = null
         var size = 0L
         /** Started with the board's own knob. */
         var knob = false
@@ -77,6 +79,8 @@ object Board {
             "board.card" -> { a.needLab(); file(a, call.arguments as String).readText() }
             // What the NFC data of a card says, in words.
             "board.ndef" -> { a.needLab(); runCatching { NdefCode.sum(Finds.bytes(call.arguments as String)).toList() }.getOrNull() }
+            // A text or a link as the bytes of an NFC message.
+            "board.make" -> { a.needLab(); NdefCode.run { make(call.argument<String>("kind")!!, call.argument<Map<String, String>>("v")!!).hex() } }
             "board.image" -> { a.needLab(); image(a, call.arguments as String); null }
             "board.type" -> { a.needLab(); ask("usb.type"); null }
             "board.update" -> { a.needLab(); if (upgrade?.runs == true) throw Cant("The update is already running"); synchronized(lock) { upgrade = Upgrade(Talk.now()) }; try { ask("radio.update", ms = 4000) } catch (e: Cant) { synchronized(lock) { upgrade = null }; throw e }; dirty = true; null }
@@ -90,9 +94,11 @@ object Board {
             "board.log.save" -> { a.needLab(); val name = "Board serial${SimpleDateFormat(" yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}.txt"; down(a, name) { it.write(serial.text().toByteArray()) }; name }
             "board.log.clear" -> { a.needLab(); serial.clear(); null }
             "board.files" -> { a.needLab(); files(a) }
+            "board.air" -> { a.needLab(); Recording(file(a, call.argument<String>("name")!!)).run { (if (call.argument<Boolean>("about") == true) about() else emptyMap()) + view(call.argument<Int>("from") ?: 0, call.argument<Int>("to") ?: total, call.argument<Double>("low") ?: 0.0, call.argument<Double>("high") ?: 1.0) } }
+            "board.sigmf" -> { a.needLab(); val r = Recording(file(a, call.argument<String>("name")!!)); val to = r.file.name.removeSuffix(".cs16") + ".sigmf"; val uri = down(a, to, r::sigmf); if (call.argument<Boolean>("share") == true) share(a, to, uri); null }
             "board.save" -> { a.needLab(); save(a, call.arguments as String); null }
             "board.share" -> { a.needLab(); share(a, call.arguments as String); null }
-            "board.delete" -> { a.needLab(); file(a, call.arguments as String).delete(); null }
+            "board.delete" -> { a.needLab(); drop(file(a, call.arguments as String)); null }
             else -> error("Unknown question ${call.method}")
         }
     }
@@ -243,10 +249,10 @@ object Board {
         if (frames || op.startsWith("sdr.")) talk?.faster()
         if (frames || op == "sdr.capture") {
             w.file = File(folder(a), (w.name.ifEmpty { op.substringBefore('.') }.replace(Regex("[^A-Za-z0-9 _-]"), "-").take(40).trim() + SimpleDateFormat(" yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())).trim() + if (frames) ".pcap" else ".cs16")
-            if (frames) w.pcap = Pcap(if (op.startsWith("wifi")) Pcap.WIFI else Pcap.ZIGBEE).apply { open(w.file!!) } else w.out = w.file!!.outputStream().buffered(65536)
+            if (frames) w.pcap = Pcap(if (op.startsWith("wifi")) Pcap.WIFI else Pcap.ZIGBEE).apply { open(w.file!!) } else { w.out = w.file!!.outputStream().buffered(65536); w.times = Recording.beside(w.file!!).bufferedWriter() }
         }
         synchronized(lock) { progress = emptyMap(); usb = emptyMap(); ended = null; finds.clear(); recent.clear(); rain.clear(); kinds.clear(); job = w }
-        try { w.id = ask(op, args, 4000).optInt("job") } catch (e: Cant) { synchronized(lock) { job = null }; w.pcap?.close(); runCatching { w.out?.close() }; w.file?.delete(); throw e }
+        try { w.id = ask(op, args, 4000).optInt("job") } catch (e: Cant) { synchronized(lock) { job = null }; w.pcap?.close(); runCatching { w.out?.close() }; runCatching { w.times?.close() }; w.file?.let(::drop); throw e }
         dirty = true
     }
 
@@ -257,9 +263,9 @@ object Board {
             w = job ?: return
             job = null
             last = w.id
-            runCatching { w.pcap?.close() }; runCatching { w.out?.close() }
+            runCatching { w.pcap?.close() }; runCatching { w.out?.close() }; runCatching { w.times?.close() }
             val n = w.pcap?.count ?: w.frames
-            if (w.pcap != null && n == 0L || w.out != null && w.size == 0L) { w.file?.delete(); w.file = null }
+            if (w.pcap != null && n == 0L || w.out != null && w.size == 0L) { w.file?.let(::drop); w.file = null }
             if (w.problem == null) w.problem = Finds.ENDS[result]
             if (w.op == "rfid.read" && !w.knob) finds.card()?.let { c -> home?.let { h -> runCatching { w.file = File(h, "Card ${c.optString("uid")}${SimpleDateFormat(" yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}.json").apply { writeText(c.put("at", System.currentTimeMillis()).toString()) } } } }
             val verdict = usb["verdict"]
@@ -299,7 +305,7 @@ object Board {
                 val f = e.optJSONObject("frames")
                 progress = mapOf("channel" to e.optInt("channel"), "step" to e.optInt("step"), "steps" to e.optInt("steps"), "heard" to listOf("mgmt", "data", "ctrl", "other").sumOf { f?.optLong(it) ?: 0 }, "kept" to e.optLong("kept"), "bytes" to e.optLong("bytes"), "missed" to e.optLong("lost_radio"), "fps" to e.optInt("fps"), "rssi" to e.optInt("rssi"), "sent" to e.optLong("sent"), "unsent" to e.optLong("unsent"))
             }
-            "usb" -> { said(true, "usb ${s("phase")}"); synchronized(lock) { usb = mapOf("as" to s("as"), "vid" to s("vid"), "pid" to s("pid"), "phase" to s("phase"), "verdict" to (if (e.has("verdict")) s("verdict") else usb["verdict"]), "reads" to e.optInt("reads")) } }
+            "usb" -> { said(true, "usb ${s("phase")}"); synchronized(lock) { usb = mapOf("port" to s("port"), "as" to s("as"), "vid" to s("vid"), "pid" to s("pid"), "phase" to s("phase"), "verdict" to (if (e.has("verdict")) s("verdict") else usb["verdict"]), "reads" to e.optInt("reads")) } }
             "radio.update" -> synchronized(lock) { upgrade?.told(s("phase"), e.optInt("percent"), Talk.now()) }
             else -> synchronized(lock) { finds.event(e) }?.let { said(true, it) }
         }
@@ -338,7 +344,7 @@ object Board {
             val whole = finds.samples(s)
             if (whole != null && w.out != null && w.problem == null) {
                 if (w.size + whole.size > BIG) w.problem = "The file reached its limit of 64 MB, so the recording ended."
-                else try { w.out!!.write(whole); w.size += whole.size } catch (_: IOException) { w.problem = "The phone couldn’t write the file. Its storage may be full." }
+                else try { w.times!!.run { if (w.size == 0L) write(Recording.head(s.source, System.currentTimeMillis())); write(Recording.line(s)); flush() }; w.out!!.write(whole); w.size += whole.size } catch (_: IOException) { w.problem = "The phone couldn’t write the file. Its storage may be full." }
                 stop = w.problem != null
             }
             dirty = true
@@ -375,7 +381,7 @@ object Board {
             "at" to at, "needs" to needs, "ear" to ear?.baud, "lab" to a.lab, "hello" to hello, "status" to status, "progress" to progress, "usb" to usb, "update" to upgrade?.takeIf { it.runs }?.percent, "updateAt" to upgrade?.phase, "updateFailed" to (upgrade?.phase == "failed"), "updateWhy" to upgrade?.why,
             "recent" to recent.reversed(), "rain" to rain.toList(), "kinds" to listOf('n', 'a', 'd').map { kinds[it] ?: 0 },
             "talked" to synchronized(talked) { talked.reversed() }, "ended" to ended, "gaps" to talk?.lost,
-            "job" to w?.let { mapOf("op" to it.op, "name" to it.name, "at" to it.at, "as" to it.args["as"], "knob" to it.knob, "frames" to it.frames, "size" to (it.pcap?.size ?: it.size.takeIf { _ -> it.out != null })) },
+            "job" to w?.let { mapOf("op" to it.op, "name" to it.name, "at" to it.at, "as" to it.args["as"], "port" to it.args["port"], "knob" to it.knob, "frames" to it.frames, "size" to (it.pcap?.size ?: it.size.takeIf { _ -> it.out != null })) },
         ) + finds.state()
     }
 
@@ -386,7 +392,7 @@ object Board {
     private fun files(c: Context): List<Map<String, Any?>> {
         val old = System.currentTimeMillis() - 90 * 86_400_000L
         val busy = job?.file?.name
-        return folder(c).listFiles().orEmpty().filter { if (it.lastModified() < old) { it.delete(); false } else it.name != busy }
+        return folder(c).listFiles().orEmpty().filter { it.extension != "idx" || !File(it.path.removeSuffix(".idx")).exists() && !it.delete() }.filter { if (it.lastModified() < old) { drop(it); false } else it.name != busy && it.extension != "idx" }
             .sortedByDescending { it.lastModified() }.take(200).map { mapOf("name" to it.name, "size" to it.length(), "at" to it.lastModified()) }
     }
 
@@ -406,8 +412,10 @@ object Board {
         down(c, name.removeSuffix(".json") + if (card.optInt("block_bytes") == 16) ".mfd" else ".bin") { it.write(b) }
     }
 
-    private fun share(a: MainActivity, name: String) {
-        val i = Intent(Intent.ACTION_SEND).setType(type(name)).putExtra(Intent.EXTRA_STREAM, save(a, name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    private fun drop(f: File) { f.delete(); Recording.beside(f).delete() }
+
+    private fun share(a: MainActivity, name: String, uri: Uri = save(a, name)) {
+        val i = Intent(Intent.ACTION_SEND).setType(type(name)).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         a.runOnUiThread { a.startActivity(Intent.createChooser(i, name)) }
     }
 
@@ -421,7 +429,7 @@ object Board {
     /** The jobs that send radio frames to the phone, which go into a file. */
     private val FRAMES = setOf("wifi.capture", "wifi.monitor", "wifi.send", "zigbee.capture")
     private val ARGS = setOf(
-        "bssid", "channel", "pan", "as", "vid", "pid", "product", "channels", "dwell_ms", "kinds", "address", "kind", "count", "every_ms", "ssid", "target", "frame", "active", "addr_type",
+        "bssid", "channel", "pan", "as", "port", "vid", "pid", "product", "channels", "dwell_ms", "kinds", "address", "kind", "count", "every_ms", "ssid", "target", "frame", "active", "addr_type",
         "name", "services", "data", "company", "raw", "uid", "keys", "blocks", "key", "key_type", "trailers", "center_hz", "source", "rate_hz", "bins", "average", "gain", "samples",
     )
     /** What opens a card or is on it stays out of the list of past runs, which can go to the server. */

@@ -164,7 +164,7 @@ String _bleName(Rec d) {
 }
 String _bleSays(Rec d) {
   final s = [for (final u in d['services'] as List? ?? const []) if (_uuids[u] != null) _uuids[u]!];
-  return [if (s.isNotEmpty) s.take(3).join(', ') else if (d['company'] != null) 'Company ${d['company']}', if (d['reads'] == true) 'can be read'].join(', ');
+  return [if (s.isNotEmpty) s.take(3).join(', ') else if (d['company'] != null) 'Company ${d['company']}', if (d['reads'] == true) 'accepts connections'].join(', ');
 }
 
 class BlePage extends StatefulWidget {
@@ -181,9 +181,9 @@ class _BlePageState extends State<BlePage> {
     return Page(title: 'Bluetooth devices', actions: [chip], bottom: _bar(context, [_go(context, 'Find devices', () => b.start('ble.scan', args: {'active': active}))]), children: [
       if (!on) ?_ended(context, {'ble.scan', 'ble.read'}),
       if (!on) Line(title: 'Ask each one for its name', sub: active ? 'The board sends a short question to each' : 'The board only listens. Fewer names', end: Toggle(active, (v) => setState(() => active = v), name: 'Ask each one for its name')),
-      Totals([('Devices', '${l.length}'), ('With a name', '$names'), ('Can be read', '${l.where((d) => d['reads'] == true).length}')]),
-      for (final d in l) Line(icon: d['tag'] == true ? LucideIcons.tag : LucideIcons.bluetooth, title: _bleName(d), sub: _bleSays(d).isEmpty ? d['key'] as String : _bleSays(d), lines: 1, end: _level(context, d), onTap: () => context.go(BleDevicePage(d['key'] as String))),
-      if (l.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text('Headphones, watches, sensors, beacons and trackers show up here. Classic Bluetooth isn’t heard, only the low energy kind.', textAlign: TextAlign.center, style: sans(14, c: t.dim))),
+      Totals([('Devices', '${l.length}'), ('With a name', '$names'), ('Connectable', '${l.where((d) => d['reads'] == true).length}')]),
+      for (final d in l) Line(icon: d['tag'] == true ? LucideIcons.tag : LucideIcons.bluetooth, title: _bleName(d), sub: b.gave[d['key']] != null ? '${many(b.gave[d['key']]!, 'value')} readable without pairing' : _bleSays(d).isEmpty ? d['key'] as String : _bleSays(d), subColor: b.gave[d['key']] != null ? t.wait : null, lines: 1, end: _level(context, d), onTap: () => context.go(BleDevicePage(d['key'] as String))),
+      if (l.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Text('Headphones, watches, sensors, beacons and trackers show up here. Classic Bluetooth isn’t heard, only the low energy kind. Open one and read it to see what it gives away without pairing.', textAlign: TextAlign.center, style: sans(14, c: t.dim))),
     ]);
   });
 }
@@ -211,6 +211,8 @@ class _BleDevicePageState extends State<BleDevicePage> {
     d = b.ble[widget.id] ?? d;
     final f = Rec.from(d['fields'] as Map? ?? const {}), gatt = mine ? recs(b.s['gatt']) : const <Rec>[], on = b.runsOne({'ble.read'});
     if (d.isEmpty) return Page(title: 'Bluetooth device', actions: [chip], children: const [Empty(LucideIcons.bluetooth, 'Not heard any more', 'Find devices again.')]);
+    final open = gatt.where((g) => g['what'] == 'value').length, shut = gatt.where((g) => g['what'] == 'refused').length;
+    if (open > 0) b.gave[widget.id] = open;
     return Page(title: _bleName(d), actions: [chip], bottom: _bar(context, [_go(context, 'Read it', d['reads'] == true ? read : null, icon: LucideIcons.bookOpen)]), children: [
       Facts([
         ('Address', widget.id), ('Kind', d['type'] == 'public' ? 'Given by its maker' : 'Made up, and may change'), ('Signal', '${d['level']} dBm'), ('Sends at', d['tx'] == null ? null : '${d['tx']} dBm'), ('Company', [?d['maker'], ?d['company']].join(', ')),
@@ -219,6 +221,7 @@ class _BleDevicePageState extends State<BleDevicePage> {
       if (mine && !on) ?_ended(context, {'ble.read'}),
       if (d['reads'] != true) const Note('This one only broadcasts. There is nothing to connect to.')
       else if (gatt.isEmpty) Note(on ? 'Connecting. This takes up to 10 seconds.' : 'Reading connects to the device for a moment and changes nothing on it. $_yours'),
+      if (!on && open > 0) Note('${many(open, 'value')} could be read without pairing, by anyone nearby.${shut > 0 ? ' It kept $shut closed.' : ''}', state: 'wait', icon: LucideIcons.lockOpen),
       for (final g in gatt) ?switch (g['what']) {
         'service' => Head(uuidName('${g['uuid']}'), note: '${g['uuid']}'.length > 8 ? null : '${g['uuid']}'),
         'characteristic' => Line(title: uuidName('${g['uuid']}'), sub: '${'${g['uuid']}'.length > 8 ? '${g['uuid']}\n' : ''}${(g['can'] as List).map((c) => '$c'.replaceAll('_', ' ')).join(', ')}', lines: 1),
@@ -346,20 +349,23 @@ class _SpectrumPageState extends State<SpectrumPage> {
         )),
         Waterfall(b.rows, t),
         Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 2), child: Text(
-          b.rows.isEmpty ? rec ? 'Recording' : 'Press Watch to see what is on the air' : finger != null ? at(finger!) : now['loud'] == true ? 'Too strong to measure. Turn the gain down.' : 'Touch the curve to read it. The thin line is the strongest so far.',
+          b.rows.isEmpty ? on ? 'Waiting for the first samples' : 'Press Watch to see what is on the air' : finger != null ? at(finger!) : now['loud'] == true ? 'Too strong to measure. Turn the gain down.' : 'Touch the curve to read it. The thin line is the strongest so far.',
           style: sans(13.5, c: now['loud'] == true && finger == null ? t.wait : t.dim),
         )),
         if ((shot['wave'] as List?)?.isNotEmpty ?? false) ...[
-          Head('Last recording', note: '${shot['total']} samples, ${((shot['total'] as int) / (shot['rate'] as int) * 1e6).round()} µs'),
-          _draw(90, _Wave((shot['wave'] as List).cast<int>(), t), 'Signal strength over the recording'),
+          Head(rec ? 'Newest snapshot' : 'Last snapshot', note: '${((shot['total'] as int) / (shot['rate'] as int) * 1e6).round()} µs at ${mhz(shot['rate'] as int)}'),
+          _draw(90, _Wave((shot['wave'] as List).cast<int>(), t), 'Signal strength over the snapshot'),
         ],
         if (!on) ?_ended(context, _ops),
+        // These can't change inside one file.
+        if (rec) _say(context, 'Recording ${mhz(c)}, ${mhz(w)} wide. Stop first to change that.') else ...[
         if (b.sources.length > 1) ...[const Head('Radio'), Chips({for (final x in b.sources) x['id'] as int: '${x['name']}'}, src['id'] as int, (v) => change(() { source = v; center = rate = null; }))],
         Head('Middle', note: mhz(centerNow), link: 'Type it', onLink: tune),
         Chips({for (final (hz, n) in const [(2440000000, 'Whole band'), (2412000000, 'Wi-Fi 1'), (2437000000, 'Wi-Fi 6'), (2462000000, 'Wi-Fi 11'), (2402000000, 'Bluetooth 37'), (2426000000, 'Bluetooth 38'), (2480000000, 'Bluetooth 39')]) if (hz >= (src['from'] as int) && hz <= (src['to'] as int)) hz: n}, centerNow, (v) => change(() => center = v)),
         const Head('Width'), Chips({for (final r in rates) r: mhz(r)}, rateNow, (v) => change(() => rate = v)),
         const Head('Gain'), Chips(const {0: 'Automatic', 10: 'Low', 35: 'Middle', 60: 'High'}, gain, (v) => change(() => gain = v)),
         const Head('A recording takes'), Chips(const {1: 'One snapshot', 10: '10 snapshots', 0: 'Until I stop'}, count, (v) => setState(() => count = v)),
+        ],
         Note('${src['name']}, ${mhz(src['from'] as int)} to ${mhz(src['to'] as int)}. It only listens. There are gaps between snapshots, and the numbers aren’t dBm. This is the most experimental part of the board.'),
         ..._captures(context, end: '.cs16', title: 'Recordings'),
       ],
@@ -399,12 +405,10 @@ class Waterfall extends StatefulWidget {
   /// The picture's points, one byte each for red, green, blue and cover.
   static Uint8List points(List<Uint8List> rows, Tones t) {
     final w = rows.last.length, out = Uint8List(w * high * 4);
-    int part(double v) => (v * 255).round().clamp(0, 255);
-    final a = t.bg, b = t.ink;
-    final table = [for (var v = 0; v < 256; v++) Color.lerp(b, a, ((v - 30) / 130).clamp(0, 1))!];
+    final table = _shades(t), a = _shades(t).last;
     for (var y = 0; y < high; y++) {
       final row = y < rows.length ? rows[rows.length - 1 - y] : null;
-      for (var x = 0; x < w; x++) { final k = row == null ? a : table[row[x]], i = (y * w + x) * 4; out[i] = part(k.r); out[i + 1] = part(k.g); out[i + 2] = part(k.b); out[i + 3] = 255; }
+      for (var x = 0; x < w; x++) { final k = row == null ? a : table[row[x]], i = (y * w + x) * 4; out[i] = k.$1; out[i + 1] = k.$2; out[i + 2] = k.$3; out[i + 3] = 255; }
     }
     return out;
   }

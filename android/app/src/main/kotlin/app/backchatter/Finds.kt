@@ -6,7 +6,7 @@ import java.util.TreeMap
 import kotlin.math.hypot
 
 /** Part of a spectrum or of a recording of the air, as the board sends it. The format is in firmware/PROTOCOL.md. */
-class Samples(val source: Int, val raw: Boolean, val loud: Boolean, val skipped: Boolean, val shot: Long, val center: Long, val rate: Long, val total: Int, val first: Int, val count: Int, val data: ByteArray) {
+class Samples(val source: Int, val raw: Boolean, val loud: Boolean, val skipped: Boolean, val shot: Long, val center: Long, val rate: Long, val total: Int, val first: Int, val count: Int, val data: ByteArray, /** The radio's own clock, in microseconds. */ val us: Long = 0) {
     companion object {
         const val HEAD = 40
         /** More than any source has today. A broken board must not make the phone hold more. */
@@ -18,7 +18,7 @@ class Samples(val source: Int, val raw: Boolean, val loud: Boolean, val skipped:
             val total = n(28, 4); val first = n(32, 4); val count = n(36, 4)
             if (format !in 1..2 || total !in 1..MOST || count !in 1..total || first + count > total || n(24, 4) == 0L) return null
             if (count * (if (format == 2) 4 else 1) != (p.size - HEAD).toLong()) return null
-            return Samples(n(0, 1).toInt(), format == 2, flags and 1 != 0, flags and 2 != 0, n(4, 4), n(16, 8), n(24, 4), total.toInt(), first.toInt(), count.toInt(), p.copyOfRange(HEAD, p.size))
+            return Samples(n(0, 1).toInt(), format == 2, flags and 1 != 0, flags and 2 != 0, n(4, 4), n(16, 8), n(24, 4), total.toInt(), first.toInt(), count.toInt(), p.copyOfRange(HEAD, p.size), n(8, 8))
         }
     }
 }
@@ -50,7 +50,7 @@ class Finds {
         when (val ev = e.optString("ev")) {
             "wifi.ap", "zigbee.pan" -> {
                 val key = s(if (ev == "wifi.ap") "bssid" else "pan")?.takeIf(KEY::matches) ?: return null
-                return put(nets, key, MANY, ev) { mapOf("key" to key, "wifi" to (ev == "wifi.ap"), "name" to s("ssid"), "hidden" to e.optBoolean("hidden"), "channel" to e.optInt("channel"), "level" to e.optInt("rssi"), "security" to s("security"), "frames" to e.optLong("frames")) }
+                return put(nets, key, MANY, ev) { mapOf("key" to key, "wifi" to (ev == "wifi.ap"), "name" to s("ssid"), "hidden" to e.optBoolean("hidden"), "channel" to e.optInt("channel"), "level" to e.optInt("rssi"), "security" to s("security"), "tkip" to e.optBoolean("tkip"), "wps" to e.optBoolean("wps"), "pmf" to s("pmf"), "frames" to e.optLong("frames")) }
             }
             "wifi.device" -> {
                 val key = s("address")?.takeIf(KEY::matches) ?: return null
@@ -117,7 +117,10 @@ class Finds {
         part = null; shots++
         val head = mapOf("n" to s.shot, "source" to s.source, "center" to s.center, "rate" to s.rate, "total" to s.total, "loud" to s.loud, "skipped" to s.skipped)
         if (!s.raw) { spectrum = head + ("values" to buf); return null }
-        shot = head + ("wave" to wave(buf))
+        val top = Spectrum.full(s.source); val b = buf
+        // The board sends no spectra while it records, so they are worked out here.
+        spectrum = head + mapOf("values" to Spectrum.of(b, top), "loud" to (0 until b.size step 2).any { i -> val v = (b[i].toInt() and 255) or (b[i + 1].toInt() shl 8); v >= top - 1 || v <= -top })
+        shot = head + ("wave" to wave(b))
         return buf
     }
 

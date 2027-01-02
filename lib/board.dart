@@ -13,12 +13,15 @@ import 'previews.dart';
 import 'tools.dart';
 import 'ui.dart';
 import 'usb.dart';
+import 'weak.dart';
 import 'words.dart';
 
 part 'board_air.dart';
 part 'board_bytes.dart';
 part 'board_cards.dart';
+part 'board_record.dart';
 part 'board_serial.dart';
+part 'board_write.dart';
 
 const _poses = {'keyboard': 'Keyboard', 'storage': 'Drive', 'serial': 'Serial'};
 const _untried = 'The connection and reading a MIFARE card worked on a real board. Wi-Fi, Bluetooth and the spectrum have only run on a simulated one so far.';
@@ -42,6 +45,8 @@ class Bench extends ChangeNotifier {
   List<Rec> files = const [];
   /// Kept between jobs, because finding something comes before using it.
   final nets = <String, Rec>{}, devices = <String, Rec>{}, ble = <String, Rec>{};
+  /// How many values a Bluetooth device gave without pairing, by address.
+  final gave = <String, int>{};
   /// The newest spectra, and the strongest each frequency has been.
   final rows = <Uint8List>[];
   Uint8List? top;
@@ -84,7 +89,7 @@ class Bench extends ChangeNotifier {
   }
   void clean() { rows.clear(); top = null; }
   /// For tests.
-  void reset() { s = const {}; files = const []; nets.clear(); devices.clear(); ble.clear(); clean(); _row = -1; tried = busy = false; }
+  void reset() { s = const {}; files = const []; nets.clear(); devices.clear(); ble.clear(); gave.clear(); clean(); _row = -1; tried = busy = false; }
 
   Future<void> load() async { try { files = await Phone.rows('board.files'); notifyListeners(); } catch (_) {} }
   Future<void> look() async {
@@ -217,10 +222,11 @@ bool _isCard(Rec f) => (f['name'] as String).endsWith('.json');
 Future<void> _file(BuildContext context, Rec f) {
   final name = f['name'] as String;
   if (_isCard(f)) return context.go(CardPage(name));
+  if (name.endsWith('.cs16')) return context.go(RecordingPage(name));
   return sheet(context, name, (c) {
     Future<void> act(String what, [String? said]) async { Navigator.pop(c); if (await attempt(context, () => Phone.ask(what, name)) && context.mounted && said != null) context.say(said); await Bench.it.load(); }
     return [
-      Facts([('Size', size(f['size'] as num)), ('Made', when(f['at'] as int)), ('Opens in', name.endsWith('.cs16') ? 'inspectrum, Universal Radio Hacker or GNU Radio' : 'Wireshark')]),
+      Facts([('Size', size(f['size'] as num)), ('Made', when(f['at'] as int)), ('Opens in', 'Wireshark')]),
       const SizedBox(height: 8),
       Line(icon: LucideIcons.download, title: 'Save to Downloads', onTap: () => act('board.save', 'Saved to Downloads')),
       Line(icon: LucideIcons.share2, title: 'Share', sub: 'Puts a copy in Downloads first', onTap: () => act('board.share')),
@@ -237,8 +243,9 @@ List<Widget> _captures(BuildContext context, {String? end, String title = 'Captu
 }
 
 Widget _net(BuildContext c, Rec n, VoidCallback tap) => Line(
-  icon: n['wifi'] != true ? LucideIcons.hexagon : n['security'] == 'open' ? LucideIcons.lockOpen : LucideIcons.wifi, title: _called(n),
-  sub: ['Channel ${n['channel']}', if (_safe(n['security']).isNotEmpty) _safe(n['security']), if (n['name'] != null || n['wifi'] == true) n['key']].join(', '), onTap: tap,
+  icon: n['wifi'] != true ? LucideIcons.hexagon : n['security'] == 'open' || n['security'] == 'wep' ? LucideIcons.lockOpen : LucideIcons.wifi, title: _called(n),
+  sub: ['Channel ${n['channel']}', if (_safe(n['security']).isNotEmpty) _safe(n['security']), if (n['wifi'] == true) for (final w in weak(n)) if (w.bad && w.name == w.name.toUpperCase() && n['security'] != 'wep') w.name, if (n['name'] != null || n['wifi'] == true) n['key']].join(', '),
+  subColor: n['wifi'] == true && weak(n).any((w) => w.bad) ? c.t.wait : null, onTap: tap,
   end: Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [Text('${n['level']}', style: mono(13, c: c.t.dim)), strength(c, n['level'] as num)]),
 );
 
@@ -329,7 +336,7 @@ class JobPage extends StatefulWidget {
 
 class _JobPageState extends State<JobPage> {
   final b = Bench.it;
-  String as = 'keyboard', vid = '', pid = '', product = '';
+  String as = 'keyboard', port = 'pins', vid = '', pid = '', product = '';
   Rec get s => b.s;
   Rec get job => b.job;
   Rec get status => b.status;
@@ -338,12 +345,13 @@ class _JobPageState extends State<JobPage> {
 
   Future<void> start() => b.start(id, name: widget.target == null ? '' : _called(widget.target!), args: {
     if (widget.target case final n?) ...{wifi ? 'bssid' : 'pan': n['key'], 'channel': n['channel']},
-    if (id == 'usb.test') ...{'as': as, if (vid.isNotEmpty) 'vid': '0x$vid', if (pid.isNotEmpty) 'pid': '0x$pid', if (product.isNotEmpty) 'product': product},
+    if (id == 'usb.test') ...{'as': as, 'port': port, if (vid.isNotEmpty) 'vid': '0x$vid', if (pid.isNotEmpty) 'pid': '0x$pid', if (product.isNotEmpty) 'product': product},
   });
 
   Future<void> one(Rec n) async {
     final go = await sheet<bool>(context, _called(n), (c) => [
       Facts([(n['wifi'] == true ? 'Address' : 'Network ID', n['key'] as String), ('Channel', '${n['channel']}'), ('Signal', '${n['level']} dBm'), ('Protection', _safe(n['security']))]),
+      if (n['wifi'] == true) for (final w in weak(n)) Note(w.says, state: w.bad ? 'wait' : null, icon: w.bad ? LucideIcons.shieldAlert : LucideIcons.info),
       _say(c, 'A capture keeps every frame to and from this network. Encrypted ones stay encrypted. Only capture a network you own or may test.'),
       Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(children: [Btn('Capture it', () => Navigator.pop(c, true), icon: LucideIcons.radar, wide: true)])),
     ]);
@@ -381,7 +389,10 @@ class _JobPageState extends State<JobPage> {
     return [
       if (id == 'usb.test') ...[
         Tabs([for (final v in _poses.values) (v, null)], _poses.keys.toList().indexOf(as), (i) => setState(() => as = _poses.keys.elementAt(i))),
-        _draw(246, _Wires(t), 'Wiring: GND to ground, GPIO27 to D plus, GPIO26 to D minus. Leave the 5 volt wire off.'),
+        const Head('How the computer is connected'),
+        Chips(const {'pins': 'Header pins', 'socket': 'USB-A socket'}, port, (v) => setState(() => port = v)),
+        _say(context, port == 'pins' ? 'Cut one end off a USB cable and put its wires on the board’s pins. The board’s USB-C port can’t do this. It only talks to this phone.' : 'Use a USB-A to USB-A cable with its red wire cut, from the board’s USB-A socket to the computer. The board’s USB-C port can’t do this.'),
+        if (port == 'pins') _wiring(t, port) else const Note('Never use a cable with the red wire intact. The board would push power into the computer’s port.', state: 'stop', icon: LucideIcons.triangleAlert),
         Line(icon: LucideIcons.hash, data: true, title: '${vid.isEmpty ? '303a' : vid}:${pid.isEmpty ? {'keyboard': '4001', 'storage': '4002', 'serial': '4003'}[as] : pid}', sub: product.isEmpty ? 'USB ID it will show' : 'USB ID it will show, as “$product”', onTap: identity),
         ?_ended(context, {id}),
       ] else if (id.endsWith('survey')) ...[
@@ -397,6 +408,8 @@ class _JobPageState extends State<JobPage> {
     ];
   }
 
+  Widget _wiring(Tones t, Object? port) => port == 'socket' ? const Note('From the board’s USB-A socket to the computer, with the red wire of the cable cut.', icon: LucideIcons.cable) : _draw(246, _Wires(t), 'Wiring: black wire to GND, green D plus to GPIO27, white D minus to GPIO26. Leave the red 5 volt wire off.');
+
   List<Widget> _running() {
     final t = context.t, p = Rec.from(s['progress'] as Map? ?? const {}), found = recs(s['found']);
     if (id == 'usb.test') {
@@ -404,10 +417,11 @@ class _JobPageState extends State<JobPage> {
       return [
         _draw(262, _Computer(phase, v, job['as'] as String? ?? 'keyboard', t), 'The computer: $phase'),
         Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 12), child: Text(
-          switch (phase) { 'reading' => 'The computer is asking what this is', 'accepted' => 'Its rules let this $n in', 'typed' => 'The test line went out. Look for it on the computer.', 'refused' => 'It read the $n’s name and kept it out', 'no_host' => 'No computer asked within 30 seconds', 'unplugged' => 'The computer went away', _ => 'Plug the test cable into your computer' },
+          switch (phase) { 'reading' => 'The computer is asking what this is', 'accepted' => 'Its rules let this $n in', 'typed' => 'The test line went out. Look for it on the computer.', 'refused' => 'It read the $n’s name and kept it out', 'no_host' => 'No computer asked within 30 seconds', 'unplugged' => 'The computer went away', _ => u.isNotEmpty && u['port'] == null && job['port'] == 'socket' ? 'This firmware can’t use the USB-A socket' : 'Plug the test cable into your computer' },
           textAlign: TextAlign.center, style: sans(15.5, w: 600, c: v == 'allowed' ? t.wait : v == 'blocked' ? t.ok : t.ink),
         )),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: Text(switch (phase) { 'no_host' => 'Check the cable and its wires.', 'refused' => 'If someone approves it by hand, this changes.', 'accepted' => 'Anyone who plugs in a $n like this gets as far.', _ => 'Only test a computer you own.' }, textAlign: TextAlign.center, style: sans(14, c: t.dim))),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: Text(switch (phase) { 'no_host' => job['port'] == 'socket' ? 'Is it an A to A cable with data wires? Charging cables have none.' : 'Check the three wires below. If they’re right, swap the green and the white one, because some cables use other colours. Charging cables have no data wires at all.', _ when u.isNotEmpty && u['port'] == null && job['port'] == 'socket' => 'Put newer firmware on the board, or stop and use the header pins.', 'refused' => 'If someone approves it by hand, this changes.', 'accepted' => 'Anyone who plugs in a $n like this gets as far.', _ => 'Only test a computer you own.' }, textAlign: TextAlign.center, style: sans(14, c: t.dim))),
+        if (phase == 'waiting' || phase == 'no_host') ...[const SizedBox(height: 10), _wiring(t, job['port'])],
         if (job['as'] == 'keyboard') Padding(padding: const EdgeInsets.fromLTRB(16, 18, 16, 4), child: Row(children: [Btn('Type the test line', phase == 'accepted' || phase == 'typed' ? () => attempt(context, () => Phone.ask('board.type')) : null, icon: LucideIcons.keyboard, wide: true)])),
         if (job['as'] == 'keyboard') Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: Text('It types BACKCHATTER USB TEST, without Enter.', textAlign: TextAlign.center, style: sans(13, c: t.dim))),
       ];
@@ -571,15 +585,15 @@ class _Wires extends _Still {
   @override
   void paint(Canvas c, Size z) {
     final bx = z.width - 92;
-    text(c, 'Board pins', const Offset(16, 8), sans(13, c: t.dim)); text(c, 'Cable to your computer', Offset(z.width - 16, 8), sans(13, c: t.dim), right: true);
+    text(c, 'Board pins', const Offset(16, 8), sans(13, c: t.dim)); text(c, 'Cut USB cable', Offset(z.width - 16, 8), sans(13, c: t.dim), right: true);
     c..drawRRect(RRect.fromLTRBR(16, 32, 108, 200, const Radius.circular(8)), fill(t.p1))..drawRRect(RRect.fromLTRBR(16, 32, 108, 200, const Radius.circular(8)), pen(t.dim))..drawRRect(RRect.fromLTRBR(bx, 32, z.width - 16, 200, const Radius.circular(8)), pen(t.dim));
-    for (final (i, (wire, pin, on)) in const [('Ground', 'GND', true), ('D+', 'GPIO27', true), ('D−', 'GPIO26', true), ('5 V', 'No wire', false)].indexed) {
+    for (final (i, (wire, pin, on)) in const [('Black', 'GND', true), ('Green', 'GPIO27', true), ('White', 'GPIO26', true), ('Red', 'No wire', false)].indexed) {
       final y = 54.0 + i * 41, k = on ? t.ink : t.p3;
       for (final x in [101.0, bx - 7]) { c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, y - 7, 14, 14), const Radius.circular(3)), fill(k)); }
       text(c, pin, Offset(94, y - 9), sans(12.5, c: on ? t.ink : t.dim), right: true); text(c, wire, Offset(bx + 14, y - 9), sans(13, w: 600, c: on ? t.ink : t.stop));
       if (on) { c.drawLine(Offset(115, y), Offset(bx - 7, y), pen(i == 0 ? t.ink : t.read, 2.4)); } else { dashes(c, Offset(115, y), Offset(bx - 7, y), t.p3); c.drawCircle(Offset((115 + bx - 7) / 2, y), 12, fill(t.stop)); icon(c, LucideIcons.x, Offset((115 + bx - 7) / 2, y), 15, t.bg); }
     }
-    text(c, 'Leave the 5 V wire off. The phone powers the board.', Offset(z.width / 2, 214), sans(13, c: t.dim), center: true, most: z.width - 24);
+    text(c, 'Leave the red 5 V wire off. The phone powers the board.', Offset(z.width / 2, 214), sans(13, c: t.dim), center: true, most: z.width - 24);
   }
 }
 
