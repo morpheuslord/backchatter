@@ -38,12 +38,13 @@ final gatt = [
   {'what': 'service', 'handle': 20, 'uuid': '6e400001-b5a3-f393-e0a9-e50e24dcca9e', 'can': const [], 'data': null}, {'what': 'characteristic', 'handle': 22, 'uuid': '6e400002-b5a3-f393-e0a9-e50e24dcca9e', 'can': ['read', 'write_no_answer'], 'data': null}, {'what': 'refused', 'handle': 22, 'uuid': null, 'can': const [], 'data': null},
 ];
 Rec block(int b, {bool closed = false, String? door}) => {'block': b, 'data': closed ? null : isTrailer(b) ? '000000000000ff078069${'f' * 12}' : b == 1 ? '446f6f722074657374206361726420${'00'}' : b % 9 == 0 ? '${b.toRadixString(16).padLeft(2, '0')}ab' * 8 : '00' * 16, 'key': closed ? null : door ?? 'f' * 12, 'key_type': closed ? null : 'a'};
-final card = {'uid': 'dead1001', 'type': 'mifare-1k', 'blocks': 64, 'block_bytes': 16, 'atqa': '0x0004', 'sak': '0x08', 'at': now - 60000, 'read': [for (var b = 0; b < 64; b++) block(b, closed: b >= 60, door: b ~/ 4 == 5 ? '5a' * 6 : null)]};
+final Rec card = {'uid': 'dead1001', 'type': 'mifare-1k', 'blocks': 64, 'block_bytes': 16, 'atqa': '0x0004', 'sak': '0x08', 'at': now - 60000, 'read': [for (var b = 0; b < 64; b++) block(b, closed: b >= 60, door: b ~/ 4 == 5 ? '5a' * 6 : null)]};
 final tag = {'uid': 'dead1001', 'type': 'mifare-1k', 'blocks': 64, 'size': 16, 'atqa': '0x0004', 'sak': '0x08', 'here': true};
 final blank = {...tag, 'uid': '0a0b0c0d'};
 Uint8List air([int seed = 0]) { final r = Random(seed); return Uint8List.fromList([for (var i = 0; i < 512; i++) (150 - 70 * exp(-pow((i - 170) / 40, 2)) - 100 * exp(-pow((i - 400) / 3, 2)) + r.nextInt(14)).round()]); }
 Rec spectrum(int n) => {'spectrum': {'n': n, 'source': 1, 'center': 2440000000, 'rate': 80000000, 'total': 512, 'loud': false, 'skipped': false, 'values': air(n)}};
 
+final _mad = [for (var i = 0; i < 6; i++) 'a$i'].join(), _ndef = 'd3f7' * 3;
 Rec newCard() => {...card, 'read': <Rec>[for (var b = 0; b < 64; b++) {'block': b, 'data': isTrailer(b) ? '${'00' * 6}ff078069${'f' * 12}' : '00' * 16, 'key': 'f' * 12, 'key_type': 'a'}]};
 Rec? fresh;
 /// A capture of one network, as the phone describes it before and after the password.
@@ -230,6 +231,18 @@ void main() {
     final q = nfcPlan(done, [1, 2, 3]); expect(q.prepares, isFalse); expect([for (final l in q.lots) for (final b in l.blocks) b['block']], [4]); expect(message(after(done, [for (final l in q.lots) ...l.blocks]))!.bytes, [1, 2, 3]);
     final long = nfcPlan(k, List.filled(300, 7)); expect(message(after(k, [for (final l in long.lots) ...l.blocks]))!.bytes.length, 300); expect(nfcPlan(k, List.filled(900, 7)).why, contains('too long'));
     expect(nfcPlan(card, m).why, contains('keys of its own'));
+    // Against the app's advice: only what has to change does, and a phone finds the text afterwards.
+    List<int> touched(Plan p) => [for (final l in p.lots) for (final b in l.blocks) b['block'] as int];
+    final f = nfcPlan(card, m, force: true); expect([f.why, touched(f)], [null, [4, 5, 6, 8, 1, 7, 11, 3]]); expect(f.notes.single, contains('sectors 0 to 2')); expect(message(after(card, [for (final l in f.lots) ...l.blocks]))!.bytes, m);
+    for (final l in f.lots) { for (final b in l.blocks) { if (isTrailer(b['block'] as int)) expect(access(unhex(b['data'] as String)), isNotNull); } }
+    // The public NFC keys are there and only the list of sectors isn't. That needs no override and no new key.
+    final bare = {...done, 'read': <Rec>[for (final b in done['read'] as List<Rec>) {...b, if (b['block'] == 1 || b['block'] == 2) 'data': '00' * 16, 'key': (b['block'] as int) < 4 ? _mad : _ndef}]};
+    final g = nfcPlan(bare, m); expect(g.why, isNull); expect(touched(g), [1, 2]); expect(g.notes.single, contains('other key')); expect(message(after(bare, [for (final l in g.lots) ...l.blocks]))!.bytes, m);
+    // As some cards are sold: the public keys, but the list twice with a check sum that doesn't fit, and ff where its version stands.
+    final sold = {...bare, 'read': <Rec>[for (final b in bare['read'] as List<Rec>) {...b, 'data': switch (b['block'] as int) { 1 || 2 => '7e01${'03e1' * 7}', 3 => '${'00' * 6}787788ff${'00' * 6}', 4 => '0000fe${'00' * 13}', final n => isTrailer(n) ? '${'00' * 6}7f0788ff${'00' * 6}' : '00' * 16 }}]};
+    final h = nfcPlan(sold, [1, 2, 3]); expect([h.why, touched(h), h.lots.first.keys], [null, [4, 1, 2], [(_ndef, 'a')]]); expect(message(after(sold, h.lots.first.blocks))!.bytes, [1, 2, 3]); expect(message(after(sold, [for (final l in h.lots) ...l.blocks]))!.bytes, [1, 2, 3]);
+    // Nothing opens, or nothing may be written.
+    expect(nfcPlan({...card, 'read': <Rec>[for (var b = 0; b < 64; b++) block(b, closed: true)]}, m, force: true).why, contains('No sector'));
     final tag = {'uid': '04112244556677', 'type': 'ntag213', 'blocks': 45, 'block_bytes': 4, 'read': <Rec>[for (var i = 0; i < 45; i++) {'block': i, 'data': const {3: 'e1101200', 4: '0103a00c', 5: '340300fe'}[i] ?? '00000000', 'key': null, 'key_type': null}]};
     final n = nfcPlan(tag, m), w = [for (final l in n.lots) ...l.blocks]; expect(w.first['block'], 5); expect(w.every((b) => (b['block'] as int) < 40), isTrue); expect(message(after(tag, w))!.bytes, m); expect(nfcPlan(tag, List.filled(140, 1)).why, contains('too long'));
     expect(nfcPlan({...tag, 'read': [for (final b in tag['read'] as List<Rec>) b['block'] == 3 ? {...b, 'data': '00000000'} : b]}, m).why, contains('only be set once'));
@@ -267,23 +280,60 @@ void main() {
     expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a copy goes to the card that was laid down, in lots, and stops at the first failure', (t) async {
-    begin = (a) => {...state, ...job(a['op'] as String), if (a['op'] == 'rfid.scan') 'tags': [blank]};
-    await show(t, 'x', WritePage(card), keep: true);
-    await t.tap(find.text('Find the card')); await settle(t);
-    expect(calls.map((c) => c.$1), contains('board.stop'));
-    tell({'job': null, 'tags': const []}); await settle(t); await shoot(t, 'write-found');
-    expect(find.textContaining('44 blocks, without the maker’s block and the keys'), findsOneWidget);
-    await t.tap(find.text('Write')); await settle(t); await t.tap(find.text('Write').last); await settle(t);
+  testWidgets('a card in use can be written anyway, after what changes was shown', (t) async {
+    await show(t, 'x', const NewCardPage(), keep: true);
+    await t.enterText(find.byType(TextField), 'hello'); await settle(t); await t.tap(find.text('Read the card').last); await settle(t);
+    tell({'job': null, 'ended': {'op': 'rfid.read', 'result': 'done', 'why': null, 'line': '', 'file': 'Card x.json', 'state': 'ok'}}); await settle(t); await shoot(t, 'anyway-asks');
+    expect(find.textContaining('keys of its own'), findsOneWidget); await t.ensureVisible(find.text('Write anyway')); await settle(t); await t.tap(find.text('Write anyway')); await settle(t); await shoot(t, 'anyway-plan');
+    expect(find.textContaining('change. Key A becomes'), findsOneWidget); await t.tap(find.text('Write').last); await settle(t); await shoot(t, 'anyway-sure');
+    expect(find.textContaining('can lock a sector for good'), findsOneWidget); expect(starts().where((s) => s['op'] == 'rfid.write'), isEmpty); await t.tap(find.text('Write').last); await settle(t);
+    final w = starts().last['args'] as Map; expect((w['blocks'] as List).any((b) => (b as Map)['block'] == 0), isFalse); expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
+  });
+
+  // A card a phone made ready for NFC: sector 0 takes only its other key for writing, and nobody knows it yet.
+  Rec forNfc() => {...card, 'uid': '0a0b0c0d', 'read': <Rec>[for (var b = 0; b < 64; b++) {'block': b, 'data': isTrailer(b) ? '${'00' * 6}${b == 3 ? '787788c1' : '7f078840'}${'00' * 6}' : '00' * 16, 'key': b < 4 ? _mad : _ndef, 'key_type': 'a'}]};
+  final source = {...card, 'read': <Rec>[for (var b = 0; b < 64; b++) {...block(b), if (!isTrailer(b)) 'data': '${b.toRadixString(16).padLeft(2, '0')}11' * 8}]};
+  Map<String, Object?> ends(String op, String result, {List<int> wrote = const [], String? why, String? file}) => {'job': null, 'wrote': wrote, 'ended': {'op': op, 'result': result, 'why': why, 'line': '', 'file': file, 'state': 'ok'}};
+  List<Rec> went() => [for (final s in starts()) if (s['op'] == 'rfid.write') Rec.from(s['args'] as Map)];
+  List<int> of(Rec a) => [for (final b in a['blocks'] as List) (b as Map)['block'] as int];
+
+  testWidgets('a copy goes on a card with other keys, each sector with its own, and the rest goes on', (t) async {
+    await show(t, 'x', WritePage(source), keep: true); fresh = forNfc();
+    await t.tap(find.text('Read the card')); await settle(t); await shoot(t, 'write-reads');
+    tell(ends('rfid.read', 'done', file: 'Card y.json')); await settle(t); await shoot(t, 'write-plan');
+    expect(find.textContaining('47 of 47 blocks'), findsOneWidget); expect(find.textContaining('Blocks 1 and 2 can only be written with the sector’s other key'), findsOneWidget); expect(went(), isEmpty);
+    await t.enterText(find.byType(TextField), 'a0a1a2a3a4a'); await settle(t); expect(find.text('11 of 12 digits'), findsOneWidget); await t.tap(find.text('Add')); await settle(t); expect(find.textContaining('Added'), findsNothing);
+    await t.enterText(find.byType(TextField), 'xy'); await settle(t); expect(find.textContaining('only 0 to 9'), findsOneWidget);
+    await t.enterText(find.byType(TextField), '5b' * 6); await settle(t); await shoot(t, 'write-key'); await t.tap(find.text('Add')); await settle(t); expect(find.textContaining('Added: ${'5b' * 6}'), findsOneWidget);
+    await t.tap(find.text('Write')); await settle(t); await shoot(t, 'write-sure'); await t.tap(find.text('Write').last); await settle(t);
     expect(find.textContaining('No card seen yet. Lay card 0a0b0c0d on the reader.'), findsOneWidget);
     tell({'stranger': 'dead1001'}); await settle(t); expect(find.textContaining('Another card is on the reader, dead1001.'), findsOneWidget); await shoot(t, 'write-stranger');
     tell({'stranger': null, 'tags': [blank]}); await settle(t); expect(find.textContaining('Leave the card there.'), findsOneWidget);
-    void over(String result, int n) => tell({'job': null, 'wrote': [for (var i = 0; i < n; i++) i], 'ended': {'op': 'rfid.write', 'result': result, 'why': result == 'done' ? null : 'None of the keys opens this card.', 'line': '', 'file': null, 'state': 'ok'}});
-    over('done', 16); await settle(t); await shoot(t, 'write-half'); over('no_key', 0); await settle(t);
-    final w = [for (final s in starts()) if (s['op'] == 'rfid.write') Rec.from(s['args'] as Map)];
-    expect(w.length, 2); expect(w.every((a) => a['uid'] == '0a0b0c0d' && a['key'] == 'f' * 12 && a['trailers'] == null && (a['blocks'] as List).length == 16), isTrue);
-    expect(find.textContaining('16 of 44 blocks were written'), findsOneWidget); await shoot(t, 'write-failed');
-    expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
+    // None of the keys is the other key of sector 0.
+    for (var i = 0; i < 12 && of(went().last).first == 1; i++) { expect([went().last['key_type'], of(went().last)], ['b', [1, 2]]); tell(ends('rfid.write', 'no_key', why: 'None of the keys opens this card.')); await settle(t); }
+    final tried = [for (final a in went()) if (of(a).first == 1) a['key']]; expect(tried.toSet().length, tried.length); expect(tried, containsAll(['5b' * 6, 'f' * 12]));
+    for (var i = 0; i < 5 && state['job'] != null; i++) { expect([went().last['key'], went().last['key_type'], went().last['trailers']], [_ndef, 'a', null]); tell(ends('rfid.write', 'done', wrote: of(went().last))); await settle(t); if (i == 0) await shoot(t, 'write-half'); }
+    await shoot(t, 'write-most'); expect(find.textContaining('45 of 47 blocks were written'), findsOneWidget); expect(find.textContaining('Blocks 1 and 2 stay as before'), findsOneWidget);
+    // Another try does only what is left, and a refusal says where and why.
+    await t.tap(find.text('Write the rest')); await settle(t); await t.tap(find.text('Write').last); await settle(t); expect(of(went().last), [1, 2]);
+    tell(ends('rfid.write', 'failed', wrote: [1])); await settle(t); expect(find.textContaining('Stopped at block 2. The card didn’t take it.'), findsOneWidget); expect(find.textContaining('1 of 2 blocks'), findsOneWidget); await shoot(t, 'write-failed');
+    fresh = null; expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a card that stays closed asks for its key', (t) async {
+    await show(t, 'x', WritePage(source), keep: true);
+    await t.tap(find.text('Read the card')); await settle(t); tell(ends('rfid.read', 'no_key', why: 'None of the keys opens this card.')); await settle(t); await shoot(t, 'write-closed');
+    await t.enterText(find.byType(TextField), '5b' * 6); await settle(t); await t.tap(find.text('Add')); await settle(t);
+    expect([starts().last['op'], (starts().last['args'] as Map)['keys']], ['rfid.read', ['5b' * 6]]); expect(went(), isEmpty); await t.pumpWidget(const SizedBox());
+  });
+
+  test('a card’s own rules say what can be written, and with which key', () {
+    final k = forNfc(), src = [for (final b in source['read'] as List<Rec>) if (writable(source, b['block'] as int)) b];
+    Rec but(int n, String t) => {...k, 'read': <Rec>[for (final b in k['read'] as List<Rec>) b['block'] == n ? {...b, 'data': '${'00' * 6}$t${'00' * 6}'} : b]};
+    expect([mayWrite(k, 1), mayWrite(k, 4), mayWrite(k, 3), mayWrite(newCard(), 4), mayWrite(but(7, '0f0f0f69'), 4)], ['b', 'ab', 'b', 'a', '']);
+    final p = lots(k, src); expect(p.no, isEmpty); expect(p.lots.first.keys.length, greaterThan(4)); expect(p.lots.skip(1).every((l) => l.keys.length == 1 && l.blocks.length <= 16), isTrue);
+    final shut = lots({...k, 'read': <Rec>[for (final b in k['read'] as List<Rec>) b['block'] as int > 59 ? {'block': b['block'], 'data': null, 'key': null, 'key_type': null} : b]}, src); expect(shut.no, {'None of the keys opens them.': [60, 61, 62]});
+    expect(lots(source, src).same.length, 47); expect(lots(source, src).lots, isEmpty); expect([ranges([1]), ranges([2, 1]), ranges([1, 2, 5, 8, 9, 10])], ['1', '1 and 2', '1, 2, 5 and 8 to 10']);
   });
 
   testWidgets('the serial page reads, decodes, and asks before anything is sent', (t) async {
@@ -391,11 +441,13 @@ void main() {
   });
 
   test('the same card opens with the keys it was read with, and nothing dangerous is written', () {
-    final own = lots(card, 'dead1001'), all = [for (final l in own) for (final b in l.blocks) b['block'] as int];
+    Rec other(Rec k) => {...k, 'read': <Rec>[for (final b in (k['read'] as List).cast<Rec>()) {...b, if (b['data'] != null && !isTrailer(b['block'] as int)) 'data': '77' * ((b['data'] as String).length ~/ 2)}]};
+    List<Rec> from(Rec k) => [for (final b in (k['read'] as List).cast<Rec>()) if (writable(k, b['block'] as int)) b];
+    final own = lots(other(card), from(card)).lots, all = [for (final l in own) for (final b in l.blocks) b['block'] as int];
     expect(own.every((l) => l.blocks.length <= 16), isTrue); expect(all, isNot(contains(0))); expect(all.where(isTrailer), isEmpty); expect(all.every((b) => b < 60), isTrue);
-    expect(own.firstWhere((l) => l.blocks.any((b) => b['block'] == 20)).key, '5a' * 6);
+    expect(own.firstWhere((l) => l.blocks.any((b) => b['block'] == 20)).keys.single.$1, '5a' * 6);
     final ntag = {'uid': '04aabbccddeeff', 'type': 'ntag213', 'blocks': 45, 'block_bytes': 4, 'read': [for (var i = 0; i < 45; i++) {'block': i, 'data': '00000000', 'key': null, 'key_type': null}]};
-    final n = lots(ntag, 'x'); expect([for (final l in n) for (final b in l.blocks) b['block']], [for (var i = 4; i < 40; i++) i]); expect(n.every((l) => l.key == null), isTrue);
+    final n = lots({...ntag, 'read': [for (final b in ntag['read'] as List<Rec>) {...b, 'data': '11111111'}]}, from(ntag)).lots; expect([for (final l in n) for (final b in l.blocks) b['block']], [for (var i = 4; i < 40; i++) i]); expect(n.every((l) => l.keys.isEmpty), isTrue);
   });
 
   test('bytes, words and the 31 bytes of a broadcast', () {
