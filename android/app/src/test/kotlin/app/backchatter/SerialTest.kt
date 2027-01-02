@@ -47,6 +47,12 @@ class SerialTest {
         assertTrue(log.after(0).any { k in it["text"] as String })
     }
 
+    @Test fun `a chip that can't run its firmware is told from one that starts once`() {
+        val s = "ESP-ROM:esp32p4-eco7-20250101"
+        assertEquals("rev3", Serial.loops(listOf(s, "rst:0x7", s, "rst:0x7"))); assertEquals("rev1", Serial.loops(List(3) { "ESP-ROM:esp32p4-eco2-20240710" }))
+        assertNull(Serial.loops(listOf(s, "main: hi"))); assertNull(Serial.loops(emptyList()))
+    }
+
     // ---- the radio update ----
     private fun written() = Upgrade(0).apply { heard(false, 50_000, "updating", 0); told("writing", 40, 1000); told("restarting", 100, 2000) }
 
