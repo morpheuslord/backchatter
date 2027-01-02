@@ -147,8 +147,12 @@ object Sender {
         val p = Link.prefs(c); val here = network.networkHandle
         val dir = File(c.cacheDir, "link")
         for (x in q.clips()) {
-            // Each refusal costs a part, so on the same network it's only tried once an hour.
-            if (p.getLong("away", 0) == here && System.currentTimeMillis() - p.getLong("awayAt", 0) in 0..3_600_000) { idle = "lab"; return }
+            // After a refusal on this network the server is asked again every 5 minutes, before a whole part is spent on it.
+            if (p.getLong("away", 0) == here) {
+                if (System.currentTimeMillis() - p.getLong("awayAt", 0) in 0..300_000) { idle = "lab"; return }
+                if (!Files.taken(peer)) { p.edit().putLong("awayAt", System.currentTimeMillis()).apply(); idle = "lab"; return }
+                p.edit().remove("away").apply()
+            }
             val go = { mine == run && !liveNow(c) && Net.pick(c, !Link.option(c, "wifi")) == network }
             if (!go()) return
             try {

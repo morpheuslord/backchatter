@@ -101,4 +101,11 @@ class FilesTest {
         for (x in listOf("{}", "[]", "no")) { odd = x; assertThrows(x, org.json.JSONException::class.java) { send() } }
         odd = "{\"known\":true,\"complete\":false,\"missing\":[1]}"; assertThrows("the same part for ever", IOException::class.java) { send() }
     }
+
+    @Test fun `asking whether files are taken costs a byte and keeps nothing`() {
+        refuse = 403 to "Files are accepted on your own network only"; assertEquals(false, Files.taken(peer))
+        refuse = 400 to "The size and the number of parts do not fit"; assertEquals(true, Files.taken(peer))
+        refuse = 503 to "Busy"; assertEquals(503, assertThrows(Turned::class.java) { Files.taken(peer) }.status)
+        assertEquals(listOf("PUT 0", "PUT 0", "PUT 0"), asked); assertTrue(have.isEmpty())
+    }
 }
