@@ -9,21 +9,23 @@ import java.util.zip.CRC32
 import kotlin.concurrent.thread
 
 /** One message between phone and board. The format is in firmware/PROTOCOL.md. */
-class Frame(val type: Int, val seq: Int, val payload: ByteArray)
+class Frame(val type: Int, val seq: Int, val payload: ByteArray, /** All of it, unpacked: version, type, number, payload, checksum. */ val raw: ByteArray = ByteArray(0))
 
 object Frames {
-    const val COMMAND = 0x01; const val REPLY = 0x02; const val EVENT = 0x03; const val PACKET = 0x10; const val SAMPLES = 0x11
+    const val COMMAND = 0x01; const val REPLY = 0x02; const val EVENT = 0x03; const val PACKET = 0x10; const val SAMPLES = 0x11; const val LOG = 0x7f
     const val VERSION = 1
     const val MOST = 4096
     private const val RAW = MOST + 8
     /** The longest a frame can be on the wire, without the zero that ends it. */
     const val WIRE = RAW + RAW / 254 + 1
 
-    fun encode(type: Int, seq: Int, payload: ByteArray): ByteArray {
+    fun encode(type: Int, seq: Int, payload: ByteArray) = cobs(raw(type, seq, payload)) + 0
+
+    fun raw(type: Int, seq: Int, payload: ByteArray): ByteArray {
         require(payload.size <= MOST) { "Too long for one frame" }
         val raw = byteArrayOf(VERSION.toByte(), type.toByte(), seq.toByte(), (seq shr 8).toByte()) + payload
         val crc = CRC32().apply { update(raw) }.value
-        return cobs(raw + ByteArray(4) { (crc shr (8 * it)).toByte() }) + 0
+        return raw + ByteArray(4) { (crc shr (8 * it)).toByte() }
     }
 
     /** Takes every zero out, so that a zero can only mean the end of a frame. */
@@ -51,12 +53,22 @@ object Frames {
     }
 }
 
-/** Finds frames in whatever the cable brings. Keeps at most one frame's worth of bytes. */
-class FrameReader {
+/**
+ * Finds frames in whatever the cable brings. Keeps at most one frame's worth of bytes. What isn't a frame goes to [stray]:
+ * a line of text with its text and bytes, anything else with its size and first bytes.
+ */
+class FrameReader(private val stray: (text: String?, size: Int, first: ByteArray) -> Unit = { _, _, _ -> }) {
     private val buf = ByteArray(Frames.WIRE)
     private var n = 0
     private var over = false
     private var last = -1
+    /** Where the current line starts, and how much before it in this piece wasn't text. */
+    private var line = 0
+    private var odd = 0
+    /** Some of this piece was text that is already told. */
+    private var told = false
+    /** A frame came through, so unreadable bytes are more likely part of the next one than another firmware's words. */
+    private var known = false
     /** Pieces that weren't a frame, such as the text the chip prints while it starts. */
     var bad = 0L; private set
     /** Messages the board sent that never arrived, from the jumps in its numbering. */
@@ -66,14 +78,40 @@ class FrameReader {
 
     fun push(b: ByteArray, size: Int, got: (Frame) -> Unit) {
         for (i in 0 until size) {
-            if (b[i] != 0.toByte()) { if (n < buf.size) buf[n++] = b[i] else over = true; continue }
-            val len = n; val cut = over
-            n = 0; over = false
-            if (len == 0) continue
-            val f = if (cut) null else open(len)
-            if (f == null) bad++ else if (f !== SKIP) got(f)
+            if (b[i] != 0.toByte()) {
+                if (n == buf.size) { tell(); n = 0; line = 0; over = true }
+                buf[n++] = b[i]
+                if (b[i] == '\n'.code.toByte()) line()
+                continue
+            }
+            val len = n; val cut = over || told
+            val f = if (cut || len == 0) null else open(len)
+            if (len == 0 && !cut) continue
+            if (f == null) { tell(); bad++ } else { known = true; if (f !== SKIP) got(f) }
+            n = 0; line = 0; odd = 0; over = false; told = false
         }
     }
+
+    /** Nothing came for a while. Another firmware may never send the zero that ends a piece. */
+    fun idle() { if (!known && n > 0) { tell(); n = 0; line = 0; told = true } }
+
+    /** A line ended. Text that starts a piece can't be a frame, because the second byte of a frame is its version. */
+    private fun line() {
+        if (readable(line, n) && (odd == 0 || !known)) {
+            if (odd > 0) { stray(null, odd, buf.copyOf(minOf(line, HEAD))); odd = 0 }
+            stray(String(buf, line, n - line), n - line, buf.copyOfRange(line, n))
+            n = 0; line = 0; told = true
+        } else { odd += n - line; line = n }
+    }
+    /** Hands on what is left of a piece that wasn't a frame. */
+    private fun tell() {
+        val rest = n - line; val text = (rest > 2 || told && odd == 0) && readable(line, n)
+        if (!text) odd += rest
+        if (odd > 0) stray(null, odd, buf.copyOf(minOf(n, HEAD)))
+        if (text) stray(String(buf, line, rest), rest, buf.copyOfRange(line, n))
+        odd = 0
+    }
+    private fun readable(from: Int, to: Int): Boolean { for (i in from until to) { val c = buf[i].toInt(); if (c !in 32..126 && c != 9 && c != 10 && c != 13 && c != 27) return false }; return to > from }
 
     private fun open(len: Int): Frame? {
         val raw = Frames.uncobs(buf, len) ?: return null
@@ -86,10 +124,10 @@ class FrameReader {
         // A large jump means the board restarted and counts from zero again.
         if (last >= 0) lost += ((seq - last - 1) and 0xffff).takeIf { it < 1000 } ?: 0
         last = seq
-        return Frame(raw[1].toInt() and 255, seq, raw.copyOfRange(4, end))
+        return Frame(raw[1].toInt() and 255, seq, raw.copyOfRange(4, end), raw)
     }
 
-    private companion object { val SKIP = Frame(-1, 0, ByteArray(0)) }
+    private companion object { const val HEAD = 64; val SKIP = Frame(-1, 0, ByteArray(0)) }
 }
 
 /** One radio frame the board heard. */
@@ -117,12 +155,14 @@ interface Wire {
     fun read(into: ByteArray, ms: Int): Int
     fun write(b: ByteArray)
     fun speed(baud: Int)
+    /** Presses the board's reset button, over the cable. */
+    fun restart() {}
     fun close()
 }
 
-/** Questions and answers over a [Wire]. [event], [packet] and [samples] run on the reading thread and must not ask anything. */
-class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, private val packet: (Heard) -> Unit, private val gone: () -> Unit, private val samples: (Samples) -> Unit = {}) {
-    private val reader = FrameReader()
+/** Questions and answers over a [Wire]. [log] hears everything that crosses it. [event], [packet] and [samples] run on the reading thread and must not ask anything. */
+class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, private val packet: (Heard) -> Unit, private val gone: () -> Unit, private val samples: (Samples) -> Unit = {}, private val log: Serial? = null, start: Int = SLOW) {
+    private val reader = FrameReader { text, size, first -> log?.stray(text, size, first) }
     private val waiting = ConcurrentHashMap<Int, ArrayBlockingQueue<JSONObject>>()
     private val id = AtomicInteger()
     private var seq = 0
@@ -130,25 +170,28 @@ class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, priv
     @Volatile var bytes = 0L; private set
     /** When the last good message came, by [System.nanoTime] in milliseconds. */
     @Volatile var heardAt = 0L; private set
-    @Volatile var baud = SLOW; private set
+    @Volatile var baud = start; private set
     private var tooFast = false
     val lost get() = reader.lost
     val foreign get() = reader.foreign
 
     init {
+        if (start != SLOW) wire.speed(start)
         thread(name = "board", isDaemon = true) {
             val b = ByteArray(4096)
             while (open) {
                 val n = try { wire.read(b, 300) } catch (_: Exception) { -1 }
                 if (n < 0) { if (open) { close(); gone() }; break }
                 bytes += n
-                reader.push(b, n, ::take)
+                if (n == 0) reader.idle() else reader.push(b, n, ::take)
+                log?.tick()
             }
         }
     }
 
     private fun take(f: Frame) {
         heardAt = now()
+        log?.got(f)
         // A damaged or hostile message must not end the thread.
         runCatching {
             when (f.type) {
@@ -167,7 +210,11 @@ class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, priv
         waiting[n] = q
         try {
             val body = JSONObject(args).put("id", n).put("op", op).toString().toByteArray()
-            synchronized(this) { wire.write(Frames.encode(Frames.COMMAND, seq++ and 0xffff, body)) }
+            synchronized(this) {
+                val raw = Frames.raw(Frames.COMMAND, seq++ and 0xffff, body)
+                log?.sent(n, op, body.decodeToString(), raw)
+                wire.write(Frames.cobs(raw) + 0)
+            }
             return q.poll(ms, TimeUnit.MILLISECONDS)
         } catch (_: java.io.IOException) { return null } finally { waiting.remove(n) }
     }
@@ -189,6 +236,7 @@ class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, priv
         hello(3)
         return false
     }
+    fun restart() { if (baud == FAST) slower(); wire.restart() }
     fun slower() { runCatching { wire.speed(SLOW) }; baud = SLOW }
 
     fun close() { open = false; runCatching { wire.close() } }

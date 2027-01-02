@@ -16,7 +16,9 @@ import 'usb.dart';
 import 'words.dart';
 
 part 'board_air.dart';
+part 'board_bytes.dart';
 part 'board_cards.dart';
+part 'board_serial.dart';
 
 const _poses = {'keyboard': 'Keyboard', 'storage': 'Drive', 'serial': 'Serial'};
 const _untried = 'The connection and reading a MIFARE card worked on a real board. Wi-Fi, Bluetooth and the spectrum have only run on a simulated one so far.';
@@ -157,7 +159,7 @@ class _LiveState extends State<_Live> {
   Widget build(BuildContext context) {
     final at = b.s['at'] as String?, p = widget.page;
     if (at == null) return Page(title: p.title, actions: [widget.chip], children: const []);
-    if (at != 'ready') return Page(title: p.title, actions: [widget.chip], children: [_Figure(s: b.s), ..._absent(at), if (p.needs == null) ..._captures(context)]);
+    if (at != 'ready') return Page(title: p.title, actions: [widget.chip], children: [_Figure(s: b.s), ..._absent(at), if (!const {'none', 'wrong', 'ask'}.contains(at)) const _Strip(), if (p.needs == null) ..._captures(context)]);
     if (p.needs != null && !b.knows(p.needs!)) return Page(title: p.title, actions: [widget.chip], children: [Empty(LucideIcons.circuitBoard, 'The board needs newer firmware', 'This came with firmware 1.0.1, and the board has ${b.hello['fw'] ?? 'an older one'}. Put the new one on from a computer. The steps are in the docs, under Add-on board.')]);
     return p.build(context, widget.chip, b);
   }
@@ -255,13 +257,14 @@ class _BoardPageState extends State<BoardPage> {
 
   @override
   Widget build(BuildContext context) => BenchPage(title: 'Aux board', build: (context, chip, _) {
-    if (!later && !b.runs && (radio == 'outdated' || radio == 'updating' || s['update'] != null || s['updateFailed'] == true)) return Page(title: 'Aux board', actions: [chip], children: [_Figure(s: s), ..._update()]);
+    if (!later && !b.runs && (radio == 'outdated' || radio == 'updating' || s['update'] != null || s['updateFailed'] == true)) return Page(title: 'Aux board', actions: [chip], children: [_Figure(s: s), ..._update(), const _Strip()]);
     final temp = status['temp'] as num?, lost = (status['lost'] as int? ?? 0) + (s['gaps'] as int? ?? 0), parts = b.parts;
     void go(Widget p) => context.go(p);
     Widget tool(IconData i, String name, String tells, String op, Widget p) => Line(icon: i, title: name, sub: b.knows(op) ? tells : 'Needs firmware 1.0.1 on the board', onTap: () => go(p));
     return Page(title: 'Aux board', actions: [chip], bottom: b.runs ? _bar(context, const []) : null, children: [
       _Figure(s: s),
       ?_ended(context),
+      if (s['updateAt'] == 'done') const Note('The radio update worked.', state: 'ok', icon: LucideIcons.circleCheck),
       if (radio == 'starting') const Note('The board’s radio is starting. This can take 15 seconds after it’s plugged in.', state: 'wait', icon: LucideIcons.hourglass),
       if (radio == 'offline') const Note('The board’s radio chip doesn’t answer. Unplug the board and plug it in again. Cards and the USB test still work.', state: 'wait', icon: LucideIcons.circleAlert),
       if (radio == 'outdated') Note('Radio jobs need the radio update.', state: 'wait', icon: LucideIcons.circleAlert, action: 'Update radio', onAction: () => setState(() => later = false)),
@@ -288,6 +291,7 @@ class _BoardPageState extends State<BoardPage> {
       const Head('The board'),
       Totals([('Chip', temp == null ? 'Unknown' : '${temp.round()} °C'), ('Radio', switch (radio) { 'ready' => 'Ready', 'outdated' => 'Old', 'offline' => 'Silent', _ => 'Starting' }), ('Lost packets', '$lost')]),
       Facts([('Board', b.hello['board'] as String?), ('Firmware', b.hello['fw'] as String?), ('Radio firmware', (status['radio'] as Map?)?['fw'] as String? ?? 'Not known yet'), ('Link speed', status['baud'] == null ? null : '${status['baud']} baud'), ('Free memory', status['heap'] == null ? null : '${status['heap']} KB'), if (b.hello['simulated'] == true) ('Kind', 'Simulator. What it hears is made up.')], first: true),
+      Line(icon: LucideIcons.cable, title: 'Live serial', sub: 'Every message, as text, hex or binary', onTap: () => go(const SerialPage())),
       Line(icon: LucideIcons.messagesSquare, title: talk ? 'Hide the messages' : 'Show what the board and phone say', end: const SizedBox(), onTap: () => setState(() => talk = !talk)),
       if (talk) _draw(330, _Talk(recs2(s['talked']), context.t), 'The last messages between the board and the phone'),
       if (b.hello['simulated'] != true) const Note(_untried),
@@ -300,11 +304,11 @@ class _BoardPageState extends State<BoardPage> {
   ]);
 
   List<Widget> _update() {
-    final pc = s['update'] as int?, t = context.t, failed = s['updateFailed'] == true, going = pc != null || radio == 'updating';
+    final pc = s['update'] as int?, t = context.t, failed = s['updateFailed'] == true, going = !failed && (pc != null || radio == 'updating'), back = s['updateAt'] == 'restarting' || s['updateAt'] == 'waiting';
     return [
-      Padding(padding: const EdgeInsets.fromLTRB(24, 12, 24, 8), child: Text(failed ? 'The radio update failed' : pc == 100 ? 'The board is restarting' : going ? '${pc ?? 0}%' : 'The radio needs an update', textAlign: TextAlign.center, style: sans(going && pc != 100 ? 30 : 19, w: 600, c: failed ? t.stop : t.ink))),
+      Padding(padding: const EdgeInsets.fromLTRB(24, 12, 24, 8), child: Text(failed ? 'The radio update failed' : back ? s['updateAt'] == 'waiting' ? 'Starting the radio' : 'The board is restarting' : going ? '${pc ?? 0}%' : 'The radio needs an update', textAlign: TextAlign.center, style: sans(going && !back ? 30 : 19, w: 600, c: failed ? t.stop : t.ink))),
       if (going) _draw(44, _Bars((pc ?? 0) / 100, t), 'Radio update, ${pc ?? 0} percent'),
-      Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 18), child: Text(going ? 'Keep the cable in.' : failed ? 'The old firmware is still there. You can try again.' : 'The chip that listens runs other firmware than the board expects. The right one is on the board, ready to install.', textAlign: TextAlign.center, style: sans(14.5, c: t.dim))),
+      Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 18), child: Text(going ? back ? 'Keep the cable in. This takes up to a minute.' : 'Keep the cable in.' : failed ? s['updateWhy'] as String? ?? 'You can try again.' : 'The chip that listens runs other firmware than the board expects. The right one is on the board, ready to install.', textAlign: TextAlign.center, style: sans(14.5, c: t.dim))),
       if (!going) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(spacing: 8, children: [
         Btn('Later', () => setState(() => later = true), kind: Kind.outline, wide: true),
         Btn('Update radio', () => attempt(context, () => Phone.ask('board.update')), wide: true),
@@ -453,7 +457,7 @@ class _FigureState extends State<_Figure> with SingleTickerProviderStateMixin {
     final update = s['update'] != null, works = at == 'ready' && (job != null || update), calm = MediaQuery.disableAnimationsOf(context), here = !const {'none', 'wrong', null}.contains(at);
     if (works && !calm) { if (!move.isAnimating) move.repeat(); } else { move.stop(); }
     final phase = ((s['status'] as Map?)?['job'] as Map?)?['phase'];
-    final says = at != 'ready' ? '' : update ? 'Writing the radio chip' : job == null ? 'Idle' : phase == 'stopping' ? 'Stopping' : _doing(Rec.from(job));
+    final says = at != 'ready' ? '' : update ? s['updateAt'] == 'writing' ? 'Writing the radio chip' : 'Restarting' : job == null ? 'Idle' : phase == 'stopping' ? 'Stopping' : _doing(Rec.from(job));
     return LayoutBuilder(builder: (_, box) => Column(children: [
       if (at == 'ready') Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 0), child: Row(children: [
         Expanded(child: Text(says, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(15, w: 600, c: t.ink))),
