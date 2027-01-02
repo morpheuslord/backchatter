@@ -1,6 +1,6 @@
 # Install the server
 
-You need a Linux machine that stays on, Docker with Compose, a domain at Cloudflare, and a Cloudflare Tunnel. Your domain works from everywhere. On your own network you can also open the machine's address.
+You need a Linux machine that stays on, Docker Engine 25 or newer with Compose, a domain at Cloudflare, and a Cloudflare Tunnel. Your domain works from everywhere. On your own network you can also open the machine's address.
 
 !!! note "How far this was tested"
 
