@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 file(READ ${CMAKE_CURRENT_LIST_DIR}/../components/bc_core/include/bc_version.h BC_VERSION_H)
+# A changed version must reach builds that already exist.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../components/bc_core/include/bc_version.h)
 string(REGEX MATCH "BC_FW_VERSION \"([^\"]+)\"" _ "${BC_VERSION_H}")
 set(PROJECT_VER "bc-${CMAKE_MATCH_1}")
 set(EXTRA_COMPONENT_DIRS ../deps/esp_hosted ../components/bc_core)
