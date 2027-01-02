@@ -46,6 +46,23 @@ Rec spectrum(int n) => {'spectrum': {'n': n, 'source': 1, 'center': 2440000000, 
 
 Rec newCard() => {...card, 'read': <Rec>[for (var b = 0; b < 64; b++) {'block': b, 'data': isTrailer(b) ? '${'00' * 6}ff078069${'f' * 12}' : '00' * 16, 'key': 'f' * 12, 'key_type': 'a'}]};
 Rec? fresh;
+/// A capture of one network, as the phone describes it before and after the password.
+final shakes = {'devices': [
+  {'address': '02:00:00:11:00:01', 'got': [1, 2, 3, 4], 'ready': true, 'cut': false, 'how': null}, {'address': '02:00:00:11:00:02', 'got': [1, 2], 'ready': true, 'cut': false, 'how': null},
+  {'address': '02:00:00:11:00:03', 'got': [1], 'ready': false, 'cut': false, 'how': null}, {'address': '02:00:00:11:00:04', 'got': [2], 'ready': false, 'cut': true, 'how': null}, {'address': '02:00:00:11:00:05', 'got': [1, 2, 3, 4], 'ready': true, 'cut': false, 'how': 'wpa3'},
+], 'news': [for (final (i, n) in const [5, 4, 3, 2, 1].indexed) {'n': n, 'address': '02:00:00:11:00:01', 'at': now - i, 'cut': i == 3, 'up': n.isEven}], 'short': 1};
+Rec capture({String link = 'wifi', String kind = 'psk', bool confirmed = true, String? ssid = 'Homelab-IoT', List<Rec> inside = const []}) => {'link': link, 'frames': 2203, 'cut': 3, 'confirmed': confirmed, 'net': '02:00:00:aa:00:01', 'ssid': ssid, 'kind': kind, 'data': 400, 'closed': 390, 'shakes': shakes, 'inside': inside, 'over': false};
+final held = [
+  {'kind': 'dns', 'text': 'cam.example', 'more': '203.0.113.5', 'who': '02:00:00:11:00:01', 'closed': true, 'at': now, 'n': 4}, {'kind': 'http', 'text': 'GET cam.example/status?id=${'1234' * 20}', 'more': null, 'who': '02:00:00:11:00:01', 'closed': true, 'at': now, 'n': 1},
+  {'kind': 'tls', 'text': 'update.example', 'more': null, 'who': null, 'closed': false, 'at': now, 'n': 2}, for (var i = 0; i < 30; i++) {'kind': 'server', 'text': '203.0.113.$i:443', 'more': 'TCP', 'who': null, 'closed': true, 'at': now, 'n': i},
+];
+Rec device(int i, String? why, {int sealed = 40, int opened = 0}) => {'address': i == 0 ? null : '02:00:00:11:00:0$i', 'sealed': sealed, 'opened': opened, 'cut': 1, 'early': 12, 'bad': 2, 'why': why};
+Rec result({int opened = 300, bool fits = true, bool wrong = false, String kind = 'psk', String? file, List<Rec>? devices}) => {
+  'kind': kind, 'fits': fits, 'wrong': wrong, 'opened': opened, 'sealed': 390, 'plain': 10, 'cut': 3, 'twice': 5, 'inside': opened == 0 ? const [] : held, 'over': false, 'file': file, 'full': false,
+  'devices': devices ?? [device(1, null, opened: 40), for (final (i, w) in const ['cut', 'early', 'bad', 'other', 'none', 'half', 'wpa3', 'enterprise', 'fast', 'cipher', 'owe'].indexed) device(i + 2, w), device(0, 'group')],
+};
+Rec looked = capture(), answered = result();
+
 late Rec state;
 List<Rec> files = const [], rows = const [];
 int? ear;
@@ -68,6 +85,7 @@ Object? answer(MethodCall m) {
   calls.add((m.method, m.arguments));
   return switch (m.method) {
     'lab' => 800000, 'board.look' || 'board.open' => state, 'board.files' => files, 'board.card' => jsonEncode(fresh ?? card), 'board.log' => {'rows': [for (final r in rows) if ((r['n'] as int) > (m.arguments as int)) r], 'ear': ear, 'at': state['at']}, 'board.make' => 'd1010f5502${'6261636b636861747465722e6465'}', 'board.air' => waves(Rec.from(m.arguments as Map)), 'board.ndef' => const ['link', 'backchatter.example'], 'board.log.text' => 'lines',
+    'board.wifi.look' => looked, 'board.wifi.open' => answered,
     'board.start' => state = begin(Rec.from(m.arguments as Map)),
     _ => null,
   };
@@ -103,7 +121,7 @@ void main() {
     final k = jsonDecode(File('.dart_tool/package_config.json').readAsStringSync())['packages'] as List, root = Uri.parse(k.firstWhere((p) => p['name'] == 'lucide_icons_flutter')['rootUri'] as String).toFilePath();
     await font('packages/lucide_icons_flutter/Lucide', ['$root/assets/lucide.ttf']);
   });
-  setUp(() { Bench.it.reset(); Feed.it.reset(); rows = said; ear = null; calls.clear(); files = const []; state = ready(); begin = (a) => {...state, ...job(a['op'] as String, name: a['name'] as String)}; });
+  setUp(() { Bench.it.reset(); Feed.it.reset(); rows = said; ear = null; calls.clear(); files = const []; looked = capture(); answered = result(); state = ready(); begin = (a) => {...state, ...job(a['op'] as String, name: a['name'] as String)}; });
 
   final pages = <String, (Rec, Widget)>{
     'home': (ready(), const BoardPage()),
@@ -125,6 +143,9 @@ void main() {
     'devices-none': (ready(), const WifiDevicesPage()),
     'monitor': (ready(), const MonitorPage(address: 'da:00:00:22:00:07', channel: 6)),
     'monitor-on': (ready(more: {...job('wifi.monitor', frames: 2203), 'progress': {'channel': 6, 'fps': 214}, 'kinds': [410, 377, 1822], 'rain': [for (var i = 0; i < 90; i++) [const [110, 97, 100][i % 3], 60 + i * 15, i * 60]], 'recent': [for (var i = 0; i < 8; i++) {'kind': 'd', 'size': 300 + i, 'hex': '08 01 2c 00 02 00 00 aa 00 01 02 00 00 11 00 0$i', 'rssi': -50 - i, 'cut': false, 'sent': i == 0}]}), const MonitorPage()),
+    'capture': (ready(), JobPage('wifi.capture', target: nets[1])),
+    'capture-on': (ready(more: {...job('wifi.capture', name: 'Homelab-IoT', frames: 812), 'progress': {'channel': 6, 'fps': 80}, 'kinds': [410, 377, 1822], 'shakes': shakes}), JobPage('wifi.capture', target: nets[1])),
+    'capture-none': (ready(more: {...job('wifi.capture', name: 'Homelab-IoT', frames: 12)}), JobPage('wifi.capture', target: nets[1])),
     'send': (ready(), const SendPage()),
     'send-on': (ready(more: {...job('wifi.send', frames: 15), 'progress': {'sent': 5, 'unsent': 0}, 'kinds': [15, 0, 0]}), const SendPage()),
     'ble': (ready(more: {...job('ble.scan'), 'ble': ble}), const BlePage()),
@@ -278,6 +299,49 @@ void main() {
     await t.tap(find.text('Run it')); await settle(t); expect(starts().single['args'], {'kind': 'probe', 'channel': 6, 'count': 5});
     await send('status'); expect(calls.where((c) => c.$1 == 'board.say').single.$2, 'status');
     await t.pumpWidget(const SizedBox()); await t.pump(const Duration(seconds: 1)); expect(t.takeException(), isNull);
+  });
+
+  // What the page of a saved capture shows, for each kind of network and each way it can end.
+  final file = {'name': 'Homelab-IoT 2027-01-02 10.00.00.pcap', 'size': 40960, 'at': now};
+  final kept = '${(file['name'] as String).replaceAll('.pcap', '')} decrypted.pcap';
+  final saved = <String, (Rec, Rec?, String)>{
+    'psk': (capture(), null, 'It stays on this page'), 'hidden': (capture(ssid: null), null, 'The network hides it'), 'mixed': (capture(kind: 'mixed'), null, 'WPA2 and WPA3'), 'wep': (capture(kind: 'wep'), null, 'WEP key'), 'open': (capture(kind: 'open'), result(kind: 'open', opened: 0), '10 frames with data'),
+    'wpa3': (capture(kind: 'wpa3'), null, 'a new secret for every connection'), 'owe': (capture(kind: 'owe'), null, 'has no password'), 'enterprise': (capture(kind: 'enterprise'), null, 'signs in with an account'),
+    'stranger': (capture(confirmed: false), null, 'that you confirmed'), 'zigbee': (capture(link: 'other'), null, 'Save to Downloads'), 'opened': (capture(link: 'opened', inside: held), null, 'Anyone who has the file'),
+    'done': (capture(), result(), '300 of 390 encrypted frames decrypted.'), 'kept': (capture(), result(file: kept), 'Tap to open it'), 'wrong': (capture(), result(opened: 0, fits: false, wrong: true), 'This password doesn’t fit'), 'wep-wrong': (capture(kind: 'wep'), result(kind: 'wep', opened: 0, fits: false, wrong: true), 'This key doesn’t fit'),
+    'late': (capture(), result(opened: 0, fits: false, devices: [device(1, 'none'), device(0, 'group')]), 'No usable handshake'), 'right': (capture(), result(opened: 0, devices: [device(1, 'early')]), 'The password is right'),
+  };
+  for (final e in saved.entries) {
+    testWidgets('a capture, ${e.key}, fits on every screen', (t) async {
+      for (final (n, w, s, d) in [('', 412.0, 1.0, false), ('-dark', 412.0, 1.0, true), ('-big', 320.0, 1.6, false)]) {
+        final (a, b, says) = e.value; looked = a; answered = b ?? result();
+        await show(t, 'pcap-${e.key}$n', PcapPage(file), w: w, scale: s, dark: d, keep: true);
+        if (b != null) { await t.tap(find.byIcon(e.key == 'open' ? LucideIcons.eye : LucideIcons.lockOpen).last); await settle(t); }
+        for (var i = 0; i < 200 && find.textContaining(says).evaluate().isEmpty; i++) { await t.drag(find.byType(ListView).first, const Offset(0, -120)); await t.pump(); } expect(find.textContaining(says), findsWidgets); await shoot(t, 'pcap-${e.key}$n-2');
+        for (var i = 0; i < 30; i++) { await t.drag(find.byType(ListView).first, const Offset(0, -500)); await t.pump(); if (i == 0) await shoot(t, 'pcap-${e.key}$n-3'); }
+        expect(find.text('Delete'), findsOneWidget); expect(t.takeException(), isNull, reason: '${e.key}$n');
+        await t.pumpWidget(const SizedBox());
+      }
+    });
+  }
+
+  testWidgets('a password opens a capture, and is gone with the page', (t) async {
+    files = [file]; Bench.it.files = files;
+    final word = String.fromCharCodes([for (var i = 0; i < 12; i++) 97 + Random().nextInt(26)]);
+    await show(t, 'x', JobPage('wifi.capture', target: nets[1]), keep: true);
+    await t.tap(find.text(file['name'] as String)); await settle(t); await settle(t); expect(find.byType(PcapPage), findsOneWidget);
+    final box = find.descendant(of: find.byType(PcapPage), matching: find.byType(TextField)); final list = find.descendant(of: find.byType(PcapPage), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(box, 150, scrollable: list); expect(t.widget<TextField>(box).obscureText, isTrue);
+    await t.enterText(box, word); await t.tap(find.text('Decrypt').last); await settle(t);
+    Rec sent() => Rec.from(calls.lastWhere((c) => c.$1 == 'board.wifi.open').$2 as Map);
+    expect([sent()['key'], sent()['keep']], [word, false]);
+    answered = result(file: kept); files = [file, {...file, 'name': kept}];
+    await t.scrollUntilVisible(find.text('Keep a decrypted file'), 300, scrollable: list, maxScrolls: 100); await t.drag(list, const Offset(0, -120)); await t.pump(); await t.tap(find.text('Keep a decrypted file')); await settle(t); expect(sent()['keep'], true);
+    looked = capture(link: 'opened', inside: held); await t.scrollUntilVisible(find.text(kept), 100, scrollable: list); await t.tap(find.text(kept)); await settle(t); await settle(t); expect(find.text('Decrypted capture'), findsOneWidget); expect(find.byType(TextField), findsNothing);
+    // Only the phone's own answer to this one question ever had it.
+    expect(calls.where((c) => '${c.$2}'.contains(word)).every((c) => c.$1 == 'board.wifi.open'), isTrue);
+    await t.pumpWidget(const SizedBox());
+    await show(t, 'x', PcapPage(file), keep: true); looked = capture(); await show(t, 'x', PcapPage(file), keep: true); await t.scrollUntilVisible(find.byType(TextField), 150, scrollable: find.byType(Scrollable).first); expect(t.widget<TextField>(find.byType(TextField)).controller!.text, ''); await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('a silent board can still be listened to', (t) async {

@@ -40,7 +40,10 @@ class Finds {
     private var buf = ByteArray(0)
     private var have = 0
 
-    fun clear() { nets.clear(); devices.clear(); ble.clear(); gatt.clear(); tags.clear(); blocks.clear(); wrote.clear(); stranger = null; spectrum = null; shot = null; shots = 0; part = null; buf = ByteArray(0); have = 0 }
+    /** Key messages of the network that is being captured. */
+    val shakes = Shakes()
+
+    fun clear() { shakes.clear(); nets.clear(); devices.clear(); ble.clear(); gatt.clear(); tags.clear(); blocks.clear(); wrote.clear(); stranger = null; spectrum = null; shot = null; shots = 0; part = null; buf = ByteArray(0); have = 0 }
 
     /** Takes one event. Returns what to call it when it's something new, and null when it isn't or doesn't belong here. */
     fun event(e: JSONObject): String? {
@@ -126,6 +129,7 @@ class Finds {
 
     fun nets() = nets.values.toList()
     fun state(): Map<String, Any?> = mapOf(
+        "shakes" to shakes.state(),
         "found" to nets.values.sortedByDescending { it["level"] as Int }, "devices" to devices.values.sortedByDescending { it["level"] as Int? ?: -200 }, "ble" to ble.values.sortedByDescending { it["level"] as Int },
         "gatt" to gatt.toList(), "tags" to tags.values.sortedByDescending { it["here"] == true }, "blocks" to blocks.values.toList(), "wrote" to wrote.keys.toList(), "stranger" to stranger, "spectrum" to spectrum, "shot" to shot, "shots" to shots,
     )
