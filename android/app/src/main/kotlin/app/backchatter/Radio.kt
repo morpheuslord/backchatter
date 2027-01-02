@@ -42,6 +42,7 @@ import android.telephony.CellSignalStrengthLte
 import android.telephony.CellSignalStrengthNr
 import android.telephony.CellSignalStrengthWcdma
 import android.telephony.SignalStrength
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
@@ -412,20 +413,29 @@ object Radio {
 
     // ---- Cell towers ----
 
-    fun cells(c: Context): List<Map<String, Any?>> {
+    /** One SIM's own line to the radio. Android answers each only for the towers its SIM hears. */
+    private class Sim(val n: Int?, val tm: TelephonyManager)
+    private fun sims(c: Context): List<Sim> {
         val tm = c.getSystemService(TelephonyManager::class.java) ?: throw Cant("This phone has no mobile radio")
-        var got: List<CellInfo>? = null
-        val done = CountDownLatch(1)
-        tm.requestCellInfoUpdate({ it.run() }, object : TelephonyManager.CellInfoCallback() {
-            override fun onCellInfo(l: MutableList<CellInfo>) { got = l; done.countDown() }
-            override fun onError(code: Int, e: Throwable?) { done.countDown() }
-        })
+        val l = runCatching { c.getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList }.getOrNull().orEmpty()
+        // With one SIM the plain way is the same, and works without knowing its number. The one for data comes first.
+        return if (l.size < 2) listOf(Sim(null, tm)) else l.sortedBy { if (it.subscriptionId == SubscriptionManager.getDefaultDataSubscriptionId()) 0 else 1 }.map { Sim(it.simSlotIndex + 1, tm.createForSubscriptionId(it.subscriptionId)) }
+    }
+
+    fun cells(c: Context): List<Map<String, Any?>> {
+        val sims = sims(c); val got = arrayOfNulls<List<CellInfo>>(sims.size); val done = CountDownLatch(sims.size)
+        sims.forEachIndexed { i, s ->
+            runCatching { s.tm.requestCellInfoUpdate({ it.run() }, object : TelephonyManager.CellInfoCallback() {
+                override fun onCellInfo(l: MutableList<CellInfo>) { got[i] = l; done.countDown() }
+                override fun onError(code: Int, e: Throwable?) { done.countDown() }
+            }) }.onFailure { if (it is SecurityException) throw it; done.countDown() }
+        }
         done.await(10, TimeUnit.SECONDS)
-        return read(got ?: tm.allCellInfo.orEmpty())
+        return Towers.merge(sims.indices.flatMap { i -> read(got[i] ?: sims[i].tm.allCellInfo.orEmpty(), sims[i].n) })
     }
 
     /** The tower in use first, when Android says which one leads. */
-    private fun read(l: List<CellInfo>): List<Map<String, Any?>> {
+    private fun read(l: List<CellInfo>, sim: Int? = null): List<Map<String, Any?>> {
         fun n(v: Int) = v.takeIf { it != CellInfo.UNAVAILABLE }
         // -140 stands for no strength given.
         fun dbm(v: Int) = if (v in -140..-20) v else -140
@@ -433,18 +443,19 @@ object Radio {
             val own = i.isRegistered
             when (i) {
                 is CellInfoLte -> i.cellIdentity.let { mapOf("gen" to "4G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to n(it.ci)?.toLong(), "code" to n(it.pci), "channel" to n(it.earfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm), "ta" to n(i.cellSignalStrength.timingAdvance)) }
-                is CellInfoNr -> (i.cellIdentity as CellIdentityNr).let { mapOf("gen" to "5G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to it.nci.takeIf { x -> x != CellInfo.UNAVAILABLE_LONG }, "code" to n(it.pci), "channel" to n(it.nrarfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm((i.cellSignalStrength as CellSignalStrengthNr).dbm)) }
+                is CellInfoNr -> (i.cellIdentity as CellIdentityNr).let { mapOf("gen" to "5G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.tac), "cell" to it.nci.takeIf { x -> x != CellInfo.UNAVAILABLE_LONG }, "code" to n(it.pci), "channel" to n(it.nrarfcn), "band" to it.bands.firstOrNull(), "operator" to it.operatorAlphaLong?.toString(), "level" to dbm((i.cellSignalStrength as CellSignalStrengthNr).dbm)) +
+                    // 5G counts in steps of another length, so it has a name of its own and isn't taken for 4G's.
+                    if (Build.VERSION.SDK_INT >= 34) mapOf("nta" to n((i.cellSignalStrength as CellSignalStrengthNr).timingAdvanceMicros)?.takeIf { x -> x in 0..3846 }) else emptyMap() }
                 is CellInfoWcdma -> i.cellIdentity.let { mapOf("gen" to "3G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.psc), "channel" to n(it.uarfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm)) }
                 is CellInfoGsm -> i.cellIdentity.let { mapOf("gen" to "2G", "own" to own, "mcc" to it.mccString, "mnc" to it.mncString, "area" to n(it.lac), "cell" to n(it.cid)?.toLong(), "code" to n(it.bsic), "channel" to n(it.arfcn), "band" to null, "operator" to it.operatorAlphaLong?.toString(), "level" to dbm(i.cellSignalStrength.dbm), "ta" to n(i.cellSignalStrength.timingAdvance)) }
                 else -> null
-            }
+            }?.let { if (sim == null) it else it + ("sim" to sim) }
         }
     }
 
-    private fun key(t: Map<String, Any?>) = if (t["cell"] == null) null else "${t["mcc"]}-${t["mnc"]}-${t["area"]}-${t["cell"]}"
-
+    private fun key(t: Map<String, Any?>) = Towers.key(t)
     /** Neighbours rarely give their number. Their channel and code tell them apart just as well here. */
-    private fun id(t: Map<String, Any?>) = key(t) ?: "${t["gen"]} ${t["channel"]} ${t["code"]}"
+    private fun id(t: Map<String, Any?>) = Towers.id(t)
 
     /** What speaks against the tower in use, going by its behaviour and by the ones met here before. */
     private fun weigh(store: Store, l: List<Map<String, Any?>>, now: Long, at: Location?) = l.map { t ->
@@ -466,7 +477,7 @@ object Radio {
     }
 
     private fun odd(t: Map<String, Any?>) = Finding("cell:${key(t)}", "stop", "Tower ${t["cell"]} looks odd", (t["signs"] as List<*>).joinToString(". ") + ".", "Turn off 2G in Android’s SIM settings. If it stays, use Wi-Fi calling or move away.")
-    private fun keep(store: Store, t: Map<String, Any?>, now: Long, at: Location?) = key(t)?.let { Tools.saw(store, "cell", it, now, at, t["level"] as Int, t - setOf("level", "own", "id", "signs", "odd")) }
+    private fun keep(store: Store, t: Map<String, Any?>, now: Long, at: Location?, again: Boolean = false) = Towers.saw(Link.dbOf(store), t, now, at?.latitude, at?.longitude, again)
 
     /** What changed between two towers in use, in words, and how serious it is. Null when it's the same one. */
     internal fun move(was: Map<String, Any?>?, now: Map<String, Any?>?): Pair<String, String>? {
@@ -486,8 +497,10 @@ object Radio {
         val l = cells(c)
         if (l.isEmpty()) throw Cant(NONE)
         val now = System.currentTimeMillis(); val at = Tools.where(c, fresh = false)
-        val out = weigh(store, l.sortedByDescending { it["level"] as Int }, now, at).map { it + ("first" to keep(store, it, now, at)) }
-        return verdict(out, out.firstOrNull { it["own"] == true }, at, out.filter { it["odd"] == true }.map(::odd))
+        val out = weigh(store, l.sortedByDescending { it["level"] as Int }, now, at).map { t -> t + (keep(store, t, now, at)?.let { (k, first) -> mapOf("key" to k, "first" to first) } ?: emptyMap()) }
+        // With two SIMs the one for data leads, not the stronger one.
+        val own = l.firstOrNull { it["own"] == true }?.let(::id)
+        return verdict(out, out.firstOrNull { it["id"] == own }, at, out.filter { it["odd"] == true }.map(::odd))
     }
     private const val NONE = "No towers heard. Is a SIM in, and airplane mode off?"
 
@@ -508,23 +521,27 @@ object Radio {
     }
 
     private fun follow(c: Context, store: Store, job: Job): Outcome {
-        val tm = c.getSystemService(TelephonyManager::class.java) ?: throw Cant("This phone has no mobile radio")
-        val ear = Ear(); val spot = Spot(c)
-        val all = LinkedHashMap<String, Map<String, Any?>>(); val kept = HashMap<String, Boolean?>()
+        val sims = sims(c); val ears = sims.map { Ear() }; val spot = Spot(c)
+        // What each SIM heard last, and when, because they don't answer together.
+        val heard = Array(sims.size) { 0L to emptyList<Map<String, Any?>>() }
+        val all = LinkedHashMap<String, Map<String, Any?>>()
+        // The key it's stored under, whether it was new, and when it was last written.
+        val kept = HashMap<String, Triple<String?, Boolean?, Long>>()
         // Strength over time: seconds since the start, and dBm.
         val lines = LinkedHashMap<String, ArrayList<List<Int>>>()
         val steps = ArrayList<List<Any?>>(); val changes = ArrayList<Map<String, Any?>>()
         var own: Map<String, Any?>? = null; var lost = 0
-        val answer = object : TelephonyManager.CellInfoCallback() {
-            override fun onCellInfo(l: MutableList<CellInfo>) { ear.cells = l }
-            override fun onError(code: Int, e: Throwable?) = Unit
-        }
+        val answers = sims.indices.map { i -> object : TelephonyManager.CellInfoCallback() {
+            override fun onCellInfo(l: MutableList<CellInfo>) { ears[i].cells = l }
+            // Busy radios refuse now and then. What Android still knows is better than nothing.
+            override fun onError(code: Int, e: Throwable?) { runCatching { sims[i].tm.allCellInfo }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { ears[i].cells = it } }
+        } }
         fun take(l: List<Map<String, Any?>>) {
             val now = System.currentTimeMillis()
             val main = l.firstOrNull { it["own"] == true }
-            // One empty answer happens. Two in a row mean no service.
+            // One empty answer happens. Another one means no service.
             lost = if (main == null) lost + 1 else 0
-            if (main != null || lost > 1) {
+            if (main != null || lost > sims.size) {
                 move(own, main)?.let { (state, text) -> if (changes.size < 500) changes += mapOf("at" to now, "state" to state, "text" to text) }
                 if (main?.get("gen") != steps.lastOrNull()?.get(1) || steps.isEmpty()) steps += listOf(job.secs.toInt(), main?.get("gen"))
                 own = main
@@ -533,36 +550,42 @@ object Radio {
             for ((k, t) in all) if (out.none { it["id"] == k }) all[k] = t + mapOf("own" to false, "gone" to true)
             store.transact { for (t in out) {
                 val k = t["id"] as String
-                if (k !in kept) { if (kept.size < 2000) kept[k] = keep(store, t, now, spot.at) } else key(t)?.let { Tools.place(store, "cell", it, now, spot.at, t["level"] as Int) }
+                val w = kept[k]
+                if (w == null) { if (kept.size < 2000) kept[k] = keep(store, t, now, spot.at).let { Triple(it?.first, it?.second, now) } }
+                // Once a minute what is kept about it catches up: when and how strong it was heard last.
+                else if (now - w.third > 60_000) kept[k] = Triple(keep(store, t, now, spot.at, again = true)?.first, w.second, now)
+                else w.first?.let { Towers.place(Link.dbOf(store), if (t["cell"] == null) "near" else "cell", it, t, now, spot.at?.latitude, spot.at?.longitude) }
                 // Once odd stays odd for this run.
                 val was = all[k]?.takeIf { it["odd"] == true }
-                if (k in all || all.size < 500) all[k] = t + mapOf("first" to kept[k], "seen" to now, "gone" to false) + (was?.let { mapOf("odd" to true, "signs" to it["signs"]) } ?: emptyMap())
+                if (k in all || all.size < 500) all[k] = t + mapOf("key" to kept[k]?.first, "first" to kept[k]?.second, "seen" to now, "gone" to false) + (was?.let { mapOf("odd" to true, "signs" to it["signs"]) } ?: emptyMap())
             } }
             out.filter { it["odd"] == true }.forEach { job.find(store, odd(it)) }
         }
-        fun now() = all.values.map { t -> if (t["own"] == true && t["gone"] == false) ear.levels[t["gen"]]?.let { t + ("level" to it) } ?: t else t }.sortedWith(compareBy<Map<String, Any?>> { it["gone"] == true }.thenByDescending { it["level"] as Int })
+        fun now() = all.values.map { t -> if (t["own"] == true && t["gone"] == false) ears[sims.indexOfFirst { it.n == t["sim"] }.coerceAtLeast(0)].levels[t["gen"]]?.let { t + ("level" to it) } ?: t else t }.sortedWith(compareBy<Map<String, Any?>> { it["gone"] == true }.thenByDescending { it["level"] as Int })
         fun lines(most: Int) = lines.entries.sortedByDescending { it.value.size }.take(8).associate { it.key to Pace.thin(it.value, most) }
         try {
-            runCatching { tm.registerTelephonyCallback(c.mainExecutor, ear) }
+            sims.forEachIndexed { i, s -> runCatching { s.tm.registerTelephonyCallback(c.mainExecutor, ears[i]) } }
             var asked = 0L; var drawn = 0L; var said: Any? = null
             do {
                 val t = SystemClock.elapsedRealtime()
-                if (t - asked >= 4000 && !job.away) { asked = t; runCatching { tm.requestCellInfoUpdate({ it.run() }, answer) } }
-                val l = ear.cells; ear.cells = null
-                if (l != null) take(read(l))
+                if (t - asked >= 4000 && !job.away) { asked = t; sims.forEachIndexed { i, s -> runCatching { s.tm.requestCellInfoUpdate({ it.run() }, answers[i]) } } }
+                var fresh = false
+                ears.forEachIndexed { i, e -> e.cells?.let { e.cells = null; heard[i] = t to read(it, sims[i].n); fresh = true } }
+                if (fresh) take(Towers.merge(heard.filter { t - it.first < 15_000 }.flatMap { it.second }))
                 val live = now()
                 if (t - drawn >= 2000) {
                     drawn = t
                     for (x in live) if (x["gone"] == false && (x["level"] as Int) > -140 && (lines.size < 60 || x["id"] in lines)) lines.getOrPut(x["id"] as String) { ArrayList() }.let { it += listOf(job.secs.toInt(), x["level"] as Int); if (it.size > 900) { val half = it.filterIndexed { i, _ -> i % 2 == 1 }; it.clear(); it += half } }
                     job.say(mapOf("lines" to lines(150), "steps" to Pace.thin(steps, 200)))
                 }
-                val news = listOf(live, changes.size, ear.shown)
-                if (news != said) { said = news; job.say(mapOf("towers" to live.take(60), "n" to live.count { it["gone"] == false }, "changes" to changes.takeLast(50), "shown" to ear.shown, "lat" to spot.at?.latitude, "lon" to spot.at?.longitude)) }
+                val shown = ears[0].shown
+                val news = listOf(live, changes.size, shown)
+                if (news != said) { said = news; job.say(mapOf("towers" to live.take(60), "n" to live.count { it["gone"] == false }, "changes" to changes.takeLast(50), "shown" to shown, "lat" to spot.at?.latitude, "lon" to spot.at?.longitude)) }
                 if (all.isEmpty()) job.say(mapOf("now" to if (job.secs < 8) "Asking for the towers" else NONE)) else job.say(mapOf("now" to null))
             } while (job.rest(250))
-        } finally { runCatching { tm.unregisterTelephonyCallback(ear) }; spot.close() }
+        } finally { sims.forEachIndexed { i, s -> runCatching { s.tm.unregisterTelephonyCallback(ears[i]) } }; spot.close() }
         if (all.isEmpty()) throw Cant(NONE)
-        return verdict(now().take(200), own, spot.at, job.findings.values.toList(), mapOf("lines" to lines(300), "steps" to Pace.thin(steps, 400), "changes" to changes, "shown" to ear.shown))
+        return verdict(now().take(200), own, spot.at, job.findings.values.toList(), mapOf("lines" to lines(300), "steps" to Pace.thin(steps, 400), "changes" to changes, "shown" to ears[0].shown))
     }
 
     // ---- Satellites ----

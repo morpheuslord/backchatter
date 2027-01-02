@@ -323,7 +323,7 @@ class MainActivity : FlutterActivity() {
             "notices" -> Use.notices(this, now - 7 * 86_400_000).let { l ->
                 mapOf("on" to Use.allowed(this), "times" to l.map { it.first }, "apps" to l.groupBy { it.second }.map { (p, n) -> mapOf("pkg" to p, "n" to n.size, "at" to n.maxOf { it.first }) }.sortedByDescending { it["n"] as Int })
             }
-            "seen" -> store.all("SELECT * FROM seen WHERE kind = ? ORDER BY last DESC LIMIT 1000", call.arguments)
+            "seen" -> { if (call.arguments == "near") Towers.refill(Link.dbOf(store)); store.all("SELECT * FROM seen WHERE kind = ? ORDER BY last DESC LIMIT 5000", call.arguments) }
             "server" -> store.all("SELECT * FROM server WHERE host = ? ORDER BY last DESC", call.arguments)
             "prefs" -> getSharedPreferences("app", MODE_PRIVATE).all.mapValues { it.value.toString() } + ("version" to packageManager.getPackageInfo(packageName, 0).versionName)
             "pref" -> { runOnUiThread { window.decorView.post { hide() } }; getSharedPreferences("app", MODE_PRIVATE).edit().putString(call.argument("key"), call.argument("value")).apply(); null }

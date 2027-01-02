@@ -32,7 +32,7 @@ object Street {
         "map.tile" -> { if (!on(a, "mapTiles")) throw Cant("The street map is switched off"); tiles(a).get(call.argument<Int>("z")!!, call.argument<Int>("x")!!, call.argument<Int>("y")!!) }
         "map.size" -> tiles(a).size()
         "map.clear" -> { tiles(a).clear(); null }
-        "map.places" -> store.all("SELECT key, at, lat, lon, level FROM place WHERE kind = ? AND lat IS NOT NULL ORDER BY at DESC LIMIT 8000", call.arguments)
+        "map.places" -> if (call.arguments == "cell" || call.arguments == "near") Towers.places(Link.dbOf(store), call.arguments as String) else store.all("SELECT key, at, lat, lon, level FROM place WHERE kind = ? AND lat IS NOT NULL ORDER BY at DESC LIMIT 8000", call.arguments)
         "map.mast" -> mast(a, store, call.arguments as String)
         "map.open" -> {
             val at = String.format(Locale.ROOT, "%.6f,%.6f", call.argument<Double>("lat"), call.argument<Double>("lon"))
