@@ -58,9 +58,29 @@ double rssiMetres(int level, {String? band, int? channel, double n = 3, double a
 /// stronger transmitter means a longer guessed distance for the same strength. Bounded, because the field is hostile.
 double bleAt1m(num? tx) => -40 + (tx == null ? 0 : tx.toDouble().clamp(-60.0, 20.0));
 
-/// A rough distance in metres to the serving tower from its timing advance, the round-trip delay the tower measures.
-/// One 4G step is about 78 m, one 2G step about 554 m. Null for a tower that gives none, or a kind without it.
-double? taMetres(int? ta, String? gen) => ta == null || ta < 0 ? null : switch (gen) { '4G' => ta * 78.125, '2G' => ta * 553.5, _ => null };
+/// How many metres one step of a tower's timing advance stands for. 5G steps get shorter with the spacing of its
+/// carriers, which the phone doesn't tell, so they follow what the band commonly uses.
+double? taStep(String? gen, [num? band]) => switch (gen) { '4G' => 78.125, '2G' => 553.5, '5G' => band != null && band >= 257 ? 9.8 : const {38, 40, 41, 46, 48, 50, 77, 78, 79, 90, 96}.contains(band) ? 39.0 : 78.125, _ => null };
+/// A rough distance in metres to a tower from its timing advance, the round-trip delay the tower measures. Null for one that gives none, or a kind without it.
+double? taMetres(int? ta, String? gen, [num? band]) { final step = taStep(gen, band); return ta == null || ta < 0 || step == null ? null : ta * step; }
+
+/// How far off a tower is: at least [lo], at most [hi], and [mid] to draw. [measured] by timing, otherwise guessed from the strength.
+typedef Off = ({double lo, double mid, double hi, bool measured});
+
+/// The distance to a tower from a single reading. Timing is good to about a step, and a signal that came round a corner
+/// reads too far, never too near. Strength alone is a guess with a wide range: walls, antenna and terrain easily make a
+/// difference of 20 dB, which is three times as near or as far. Null when neither was given.
+Off? towerOff(String? gen, {int? level, int? ta, num? band}) {
+  if (taMetres(ta, gen, band) case final m?) { final step = taStep(gen, band)!; return (lo: max(0, m * .7 - step), mid: m + step / 2, hi: m + step * 1.5, measured: true); }
+  if (level == null || level <= -140 || level >= 0) return null;
+  // What a usual outdoor site is heard at from 1 km away, and how fast that fades (3GPP's model for towns).
+  final m = (pow(10, (switch (gen) { '2G' => -72, '3G' => -82, '5G' => -101, _ => -98 } - level) / 37.6) * 1000).clamp(60, 20000).toDouble();
+  return (lo: m / 3, mid: m, hi: min(35000, m * 3), measured: false);
+}
+String _short(double m) => m < 950 ? '${max(1, (m / 50).round()) * 50} m' : m < 9500 ? '${(m / 1000).toStringAsFixed(1)} km' : '${(m / 1000).round()} km';
+/// The distance in words that don't claim more than is known.
+String offWords(Off o) => o.measured ? (o.lo == 0 && o.mid < 300 ? 'under ${_short(o.hi)}, measured' : 'about ${_short(o.mid)}, measured') : 'roughly ${_short(o.lo)} to ${_short(o.hi)}, guessed from the strength';
+String tilde(double m) => '~${_short(m)}';
 
 /// A spot where a transmitter was heard, and how far off it probably stood from there.
 typedef Range = ({double lat, double lon, double dist, int level});
@@ -131,7 +151,11 @@ Near? guess(Iterable<Heard> all, {double grid = 60, int need = 4, double wide = 
   return (lat: la, lon: lo, off: [floor, sqrt(sum / w), metres(la, lo, best.lat, best.lon)].reduce(max));
 }
 
-/// Everything kept about one kind, 'cell' or 'wifi': what was seen, where it was heard, and what the open map answered.
+/// Where a tower was heard, and how far off it was from there. Its direction isn't known.
+typedef Ring = ({double lat, double lon, Off off});
+
+/// Everything kept about one kind, 'cell', 'wifi' or 'ble': what was seen, where it was heard, and what the open map answered.
+/// With the towers come their neighbours that don't say who they are. Those carry [Rec] 'near'.
 class Ground {
   Ground._(this.kind);
   final String kind;
@@ -139,16 +163,28 @@ class Ground {
   final heard = <String, List<Heard>>{};
   /// Null for a tower the open map doesn't know.
   final masts = <String, Near?>{};
+  /// For each tower the spot that says most about its distance: the one with the closest limit.
+  final rings = <String, Ring>{};
   late final Map<String, Near> guesses;
 
   static Future<Ground> load(String kind) async {
-    final g = Ground._(kind), all = await Future.wait([Phone.rows('seen', kind), Phone.rows('map.places', kind), if (kind == 'cell') Phone.rows('seen', 'mast')]);
-    for (final r in all[0]) { g.seen['${r['key']}'] = {...Rec.from(jsonDecode(r['data'] as String? ?? '{}') as Map), 'key': r['key'], 'first': r['first'], 'last': r['last'], 'n': r['n']}; }
-    for (final r in all[1]) { if (r['lat'] is num && r['lon'] is num) (g.heard['${r['key']}'] ??= []).add((lat: (r['lat'] as num).toDouble(), lon: (r['lon'] as num).toDouble(), level: (r['level'] as num? ?? -140).toInt())); }
-    if (kind == 'cell') { for (final r in all[2]) { g.masts['${r['key']}'] = near({...r, 'radius': (jsonDecode(r['data'] as String? ?? '{}') as Map)['radius']}); } }
+    final g = Ground._(kind), all = await Future.wait([Phone.rows('seen', kind), Phone.rows('map.places', kind), if (kind == 'cell') ...[Phone.rows('seen', 'mast'), Phone.rows('seen', 'near'), Phone.rows('map.places', 'near')]]);
+    void take(List<Rec> seen, List<Rec> places, {bool near = false}) {
+      for (final r in seen) { g.seen['${r['key']}'] = {...Rec.from(jsonDecode(r['data'] as String? ?? '{}') as Map), 'key': r['key'], 'first': r['first'], 'last': r['last'], 'n': r['n'], if (near) 'near': true}; }
+      for (final r in places) {
+        if (r['lat'] is! num || r['lon'] is! num) continue;
+        final k = '${r['key']}', lat = (r['lat'] as num).toDouble(), lon = (r['lon'] as num).toDouble(), level = (r['level'] as num? ?? -140).toInt();
+        (g.heard[k] ??= []).add((lat: lat, lon: lon, level: level));
+        if (kind != 'cell') continue;
+        final off = towerOff(g.seen[k]?['gen'] as String?, level: level, ta: (r['ta'] as num?)?.toInt(), band: g.seen[k]?['band'] as num?);
+        if (off != null && off.hi < (g.rings[k]?.off.hi ?? double.infinity)) g.rings[k] = (lat: lat, lon: lon, off: off);
+      }
+    }
+    take(all[0], all[1]);
+    if (kind == 'cell') { take(all[3], all[4], near: true); for (final r in all[2]) { g.masts['${r['key']}'] = near({...r, 'radius': (jsonDecode(r['data'] as String? ?? '{}') as Map)['radius']}); } }
     // A tower is placed from the middle of where it was heard. A network needs readings from several spots,
     // because one spot only tells its distance, not which way it lies. Heard from one place it stays a ring (below).
-    g.guesses = {for (final e in g.heard.entries) e.key: ?(kind == 'cell' ? guess(e.value) : walk(g._ranges(e.key, e.value)))};
+    g.guesses = {for (final e in g.heard.entries) if (g.seen[e.key]?['near'] != true) e.key: ?(kind == 'cell' ? guess(e.value) : walk(g._ranges(e.key, e.value)))};
     return g;
   }
 
@@ -162,9 +198,6 @@ class Ground {
   }
   static Near? near(Rec? r) => r?['lat'] is num && r?['lon'] is num ? (lat: (r!['lat'] as num).toDouble(), lon: (r['lon'] as num).toDouble(), off: (r['radius'] as num? ?? 1000).toDouble()) : null;
 }
-
-String towerKey(Rec t) => '${t['mcc']}-${t['mnc']}-${t['area']}-${t['cell']}';
-String towerName(Rec r) => r['cell'] == null ? '${r['gen']} tower' : '${r['gen']} ${r['cell']}';
 
 // ---------- pieces of map ----------
 
@@ -209,23 +242,51 @@ class _Sheets extends ChangeNotifier {
 
 // ---------- the map ----------
 
+/// The middle and zoom that show every circle in [l] whole on a map of this size. Never closer than streets with their surroundings.
+(double, double, double)? frame(List<Near> l, Size s, {double closest = 16}) {
+  if (l.isEmpty) return null;
+  final xs = <double>[], ys = <double>[];
+  for (final p in l) {
+    final (x, y) = flat(p.lat, p.lon);
+    final r = p.off / (40075017 * cos(p.lat.clamp(-85, 85) * pi / 180));
+    // Across the date line the short way round counts.
+    final q = xs.isEmpty ? x : x - (x - xs.first).roundToDouble();
+    xs..add(q - r)..add(q + r); ys..add(y - r)..add(y + r);
+  }
+  final a = xs.reduce(min), b = xs.reduce(max), c = ys.reduce(min), d = ys.reduce(max);
+  final z = [if (b > a) log(max(60, s.width - 56) / 256 / (b - a)) / ln2, if (d > c) log(max(60, s.height - 76) / 256 / (d - c)) / ln2, closest].reduce(min);
+  return (((a + b) / 2) % 1, (c + d) / 2, max(2, z));
+}
+
 /// Something that stands somewhere. [ours] is our own guess, otherwise another source said it.
 class Spot {
-  const Spot(this.id, this.name, this.at, this.icon, {this.ours = true, this.strong = false, this.odd = false});
+  const Spot(this.id, this.name, this.at, this.icon, {this.ours = true, this.strong = false, this.odd = false, this.faint = false, this.round = false});
   final String id, name;
   final Near at;
   final IconData icon;
-  /// [strong] ones stand out, the rest stay quiet.
-  final bool ours, strong, odd;
+  /// [strong] ones stand out, the rest stay quiet, and [faint] ones step back. [round] always shows how far off it may be.
+  final bool ours, strong, odd, faint, round;
 }
 
 /// A transmitter heard from a single spot: its distance is a rough guess, its direction unknown, so it's drawn as a
-/// ring around the phone rather than placed at a made-up point. [measured] ones come from Wi-Fi RTT, not the strength.
-typedef Reach = ({String id, String name, double metres, bool measured, bool hot, bool odd});
+/// ring around that spot rather than placed at a made-up point. [measured] ones come from Wi-Fi RTT, not the strength.
+class Reach {
+  const Reach(this.id, this.name, this.metres, {this.at, this.off, this.ids = const [], this.measured = false, this.hot = false, this.odd = false, this.quiet = false});
+  final String id, name;
+  /// All that share this ring, such as the cells of one mast.
+  final List<String> ids;
+  final double metres;
+  /// Where it was heard. Null for where the phone is.
+  final Near? at;
+  /// Shades how near and how far it may be.
+  final Off? off;
+  /// [quiet] ones have no name and hardly show.
+  final bool measured, hot, odd, quiet;
+}
 
 /// A street map to drag, pinch and tap, with [spots] and the places in [tracks] on it. Without [height] it fills what it's given.
 class StreetMap extends StatefulWidget {
-  const StreetMap({super.key, this.spots = const [], this.tracks = const [], this.rings = const [], this.here, this.pick, this.many, this.menu, this.grow, this.height, this.name = 'map', this.label = 'Street map'});
+  const StreetMap({super.key, this.spots = const [], this.tracks = const [], this.rings = const [], this.here, this.pick, this.many, this.menu, this.grow, this.height, this.name = 'map', this.label = 'Street map', this.group = false, this.frame, this.focus = '', this.shape = '', this.head, this.link, this.ring});
   final List<Spot> spots;
   final List<Heard> tracks;
   /// Transmitters heard from one spot, drawn as rings at their rough distance around [here].
@@ -238,6 +299,18 @@ class StreetMap extends StatefulWidget {
   final double? height;
   /// Maps with the same name open where the last one was left.
   final String name, label;
+  /// Draws markers that would cover each other as one, with their number on it. A tap gives all of them to [many].
+  final bool group;
+  /// What has to be in view at first, each with the circle around it. Null for everything.
+  final List<Near>? frame;
+  /// When [focus] changes the map moves to [frame]. When [shape] changes it does so only if the owner hasn't moved it.
+  final String focus, shape;
+  /// Stands in the top left corner.
+  final Widget? head;
+  /// The spot joined with [here] by a line.
+  final String? link;
+  /// Called with what a tapped ring stands for.
+  final ValueChanged<List<String>>? ring;
   static bool get streets => Phone.it.prefs['mapTiles'] == 'on';
   @override
   State<StreetMap> createState() => _StreetMapState();
@@ -246,6 +319,9 @@ class StreetMap extends StatefulWidget {
 class _Camera extends ChangeNotifier {
   double x = .5, y = .5, zoom = 2;
   List<(Spot, Offset)> drawn = const [];
+  /// What stands under a marker that stands for several, and the rings that can be tapped.
+  Map<String, List<Spot>> under = const {};
+  List<(Reach, Offset, double)> round = const [];
   double get world => 256 * pow(2, zoom).toDouble();
   void set(double a, double b, double z) { zoom = z.clamp(1, 19); x = a % 1; y = b.clamp(0, 1); notifyListeners(); }
 }
@@ -262,14 +338,25 @@ class _StreetMapState extends State<StreetMap> with SingleTickerProviderStateMix
   @override
   void initState() {
     super.initState();
-    if (left[widget.name] case final l?) { cam.set(l.$1, l.$2, l.$3); set = true; }
+    // One that is told what to show opens on that, and not where it was left.
+    if (left[widget.name] case final l? when widget.frame == null) { cam.set(l.$1, l.$2, l.$3); set = true; }
     cam.addListener(() { if (mine) left[widget.name] = (cam.x, cam.y, cam.zoom); });
   }
   @override
   void dispose() { move.dispose(); cam.dispose(); super.dispose(); }
 
+  @override
+  void didUpdateWidget(StreetMap o) {
+    super.didUpdateWidget(o);
+    if (widget.frame == null || !set) return;
+    final asked = widget.focus != o.focus;
+    if (!asked && (mine || widget.shape == o.shape)) return;
+    if (frame(widget.frame!, size) case final v?) go(v.$1, v.$2, v.$3, own: false);
+  }
+
   /// Shows everything there is, once it's there.
   void fit() {
+    if (widget.frame case final f?) { if (frame(f, size) case final v?) { set = true; cam.set(v.$1, v.$2, v.$3); } return; }
     final l = [for (final s in widget.spots) (s.at.lat, s.at.lon), for (final h in widget.tracks) (h.lat, h.lon), if (widget.here case final h?) (h.lat, h.lon)];
     if (l.isEmpty) return;
     final p = [for (final (a, b) in l) flat(a, b)], xs = p.map((e) => e.$1), ys = p.map((e) => e.$2);
@@ -279,7 +366,7 @@ class _StreetMapState extends State<StreetMap> with SingleTickerProviderStateMix
     cam.set((a + b) / 2, (c + d) / 2, max(2, z));
   }
 
-  void go(double x, double y, double z, {int ms = 260}) { mine = true; from = (cam.x, cam.y, cam.zoom); to = (x, y, z.clamp(1, 19)); move..stop()..value = 0..animateTo(1, duration: Duration(milliseconds: ms), curve: Curves.decelerate); }
+  void go(double x, double y, double z, {int ms = 260, bool own = true}) { mine = own; from = (cam.x, cam.y, cam.zoom); to = (x - (x - cam.x).roundToDouble(), y, z.clamp(1, 19)); move..stop()..value = 0..animateTo(1, duration: Duration(milliseconds: ms), curve: Curves.decelerate); }
   void glide() { final k = move.value; cam.set(from.$1 + (to.$1 - from.$1) * k, from.$2 + (to.$2 - from.$2) * k, from.$3 + (to.$3 - from.$3) * k); }
   /// Keeps the place under the finger where it is.
   (double, double) around(Offset at, double z) {
@@ -306,12 +393,18 @@ class _StreetMapState extends State<StreetMap> with SingleTickerProviderStateMix
         twice: (at) => zoom(1, at),
         tap: (p) {
           final hit = [for (final (s, o) in cam.drawn) if ((o - p).distance < 26) (s, (o - p).distance)]..sort((a, b) => a.$2.compareTo(b.$2));
-          if (hit.isEmpty) return;
+          if (hit.isEmpty) {
+            // A thin line needs a wide finger. The one in front wins, and those as near as it come along.
+            final l = [for (final (x, o, r) in cam.round) if (((o - p).distance - r).abs() < 16) (x, ((o - p).distance - r).abs())]..sort((a, b) => a.$1.quiet != b.$1.quiet ? (a.$1.quiet ? 1 : -1) : a.$2.compareTo(b.$2));
+            if (l.isNotEmpty) widget.ring?.call([for (final e in l) if (e.$1.quiet == l.first.$1.quiet && e.$2 - l.first.$2 < 5) ...e.$1.ids]);
+            return;
+          }
+          if (cam.under[hit.first.$1.id] case final all? when all.length > 1 && widget.many != null) { widget.many!(all); return; }
           // Transmitters that land on one point stay separate: when the tap catches more than one, the owner chooses.
           final near = hit.where((h) => (cam.drawn.firstWhere((d) => d.$1 == hit.first.$1).$2 - cam.drawn.firstWhere((d) => d.$1 == h.$1).$2).distance < 8).map((h) => h.$1).toList();
           if (near.length > 1 && widget.many != null) { widget.many!(near); } else { widget.pick?.call(hit.first.$1); }
         },
-        child: RepaintBoundary(child: ClipRect(child: CustomPaint(painter: _Ground(cam, widget.spots, widget.tracks, widget.rings, widget.here, t, on)))),
+        child: RepaintBoundary(child: ClipRect(child: CustomPaint(painter: _Ground(cam, widget.spots, widget.tracks, widget.rings, widget.here, t, on, widget.group, widget.link)))),
       )),
       Positioned(right: 10, top: 10, child: Column(spacing: 8, children: [
         if (widget.menu != null) _Knob(LucideIcons.layers, 'Map settings', widget.menu!),
@@ -325,10 +418,10 @@ class _StreetMapState extends State<StreetMap> with SingleTickerProviderStateMix
         onTap: () => Phone.ask('map.credit').catchError((_) => null),
         child: Container(color: t.bg.withValues(alpha: .85), padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), child: Text('© OpenStreetMap contributors', style: sans(11.5, c: t.ink))),
       ))),
-      if (on) Positioned(left: 10, top: 10, right: 64, child: Align(alignment: Alignment.topLeft, child: ListenableBuilder(listenable: _Sheets.it, builder: (_, _) => _Sheets.it.trouble == null ? const SizedBox() : Material(
+      Positioned(left: 10, top: 10, right: 64, child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [?widget.head, if (on) ListenableBuilder(listenable: _Sheets.it, builder: (_, _) => _Sheets.it.trouble == null ? const SizedBox() : Material(
         color: t.bg, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: t.line)),
         child: InkWell(onTap: _Sheets.it.again, child: Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 8), child: Text.rich(TextSpan(text: '${_Sheets.it.trouble}. ', children: [TextSpan(text: 'Try again', style: sans(13, w: 600, c: t.read))]), style: sans(13, c: t.ink)))),
-      )))),
+      ))])),
     ]));
   }));
 }
@@ -350,14 +443,15 @@ const _day = ColorFilter.matrix([.48, .47, .05, 0, 0, .14, .81, .05, 0, 0, .14, 
 const _night = ColorFilter.matrix([-.2, -.67, -.07, 0, 246, -.2, -.67, -.07, 0, 246, -.2, -.67, -.07, 0, 246, 0, 0, 0, 1, 0]);
 
 class _Ground extends CustomPainter {
-  _Ground(this.cam, this.spots, this.tracks, this.rings, this.here, this.t, this.on) : super(repaint: Listenable.merge([cam, _Sheets.it]));
+  _Ground(this.cam, this.spots, this.tracks, this.rings, this.here, this.t, this.on, this.group, this.link) : super(repaint: Listenable.merge([cam, _Sheets.it]));
   final _Camera cam;
   final List<Spot> spots;
   final List<Heard> tracks;
   final List<Reach> rings;
   final Near? here;
   final Tones t;
-  final bool on;
+  final bool on, group;
+  final String? link;
   @override
   bool shouldRepaint(_Ground o) => true;
 
@@ -389,61 +483,86 @@ class _Ground extends CustomPainter {
     Offset put(double lat, double lon) { final (x, y) = flat(lat, lon); var q = x * w - ox; if (q < -w / 2) q += w; if (q > w / 2 + s.width) q -= w; return Offset(q, y * w - oy); }
     double wide(double lat, double m) => m / (40075017 * cos(lat * pi / 180)) * w;
 
-    final show = [for (final x in spots) (x, put(x.at.lat, x.at.lon))]..sort((a, b) => _rank(a.$1) - _rank(b.$1));
+    final every = [for (final x in spots) (x, put(x.at.lat, x.at.lon))]..sort((a, b) => _rank(a.$1) - _rank(b.$1)), show = group ? <(Spot, Offset)>[] : every, under = <String, List<Spot>>{};
+    if (group) {
+      // The ones that matter most stand for those they would cover.
+      for (final (x, p) in every.reversed) {
+        final lead = show.where((e) => (e.$2 - p).distance < 22).firstOrNull;
+        if (lead == null) { show.add((x, p)); under[x.id] = [x]; } else { under[lead.$1.id]!.add(x); }
+      }
+      show.setAll(0, show.reversed.toList());
+    }
+    cam.under = under;
     final inside = show.where((e) => view.inflate(20).contains(e.$2)).length, loud = show.any((e) => e.$1.strong || e.$1.odd);
     for (final (x, p) in show) {
       final r = wide(x.at.lat, x.at.off), k = x.odd ? t.stop : x.strong ? t.ink : t.dim;
-      if (r < 16 || r > 3000 || !view.inflate(r).contains(p) || loud && !x.strong && !x.odd || inside > 30 && !x.strong && !x.odd) continue;
+      if (r < 16 || r > 3000 || !view.inflate(r).contains(p) || !x.round && (loud && !x.strong && !x.odd || inside > 30 && !x.strong && !x.odd)) continue;
       c.drawCircle(p, r, Paint()..color = k.withValues(alpha: .09));
       final line = Paint()..color = k..style = PaintingStyle.stroke..strokeWidth = 1.3;
       // A dashed line for our own guess.
       if (!x.ours) { c.drawCircle(p, r, line); } else { final m = (2 * pi * r / 10).round(); for (var i = 0; i < m; i++) { c.drawArc(Rect.fromCircle(center: p, radius: r), i * 2 * pi / m, pi * 1.1 / m, false, line); } }
     }
-    final edge = Paint()..color = t.bg;
+    final edge = Paint()..color = t.bg, names = <Rect>[], reached = <(Reach, Offset, double)>[];
+    // Each tower heard from one spot lies somewhere on its own ring. The distance is rough, the direction unknown.
+    for (final quiet in const [true, false]) {
+      for (final x in rings) {
+        if (x.quiet != quiet || (x.at ?? here) == null) continue;
+        final o = x.at ?? here!, p = put(o.lat, o.lon), rr = wide(o.lat, x.metres);
+        if (rr < 10 || rr > 4000 || !view.inflate(rr).contains(p)) continue;
+        final k = x.odd ? t.stop : x.hot ? t.ink : x.quiet ? t.faint.withValues(alpha: .42) : t.dim, ring = Paint()..color = k..style = PaintingStyle.stroke..strokeWidth = x.measured || x.hot && x.at != null ? 1.7 : x.quiet ? 1 : 1.2;
+        if (x.off case final f?) {
+          final lo = wide(o.lat, f.lo), hi = wide(o.lat, f.hi);
+          c.drawPath(Path()..fillType = PathFillType.evenOdd..addOval(Rect.fromCircle(center: p, radius: hi))..addOval(Rect.fromCircle(center: p, radius: lo)), Paint()..color = k.withValues(alpha: .08));
+        }
+        // A solid ring for a measured distance, a dashed one for a guess.
+        if (x.measured) { c.drawCircle(p, rr, ring); } else { final m = (2 * pi * rr / 9).round().clamp(8, 400); for (var i = 0; i < m; i++) { c.drawArc(Rect.fromCircle(center: p, radius: rr), i * 2 * pi / m, pi / m, false, ring); } }
+        reached.add((x, p, rr));
+      }
+    }
+    cam.round = reached;
     for (final h in tracks) {
       final p = put(h.lat, h.lon);
       if (!view.inflate(8).contains(p)) continue;
-      final k = force(h.level).$1, r = k == 'ok' ? 5.5 : k == 'wait' ? 4.5 : 3.5;
+      final k = force(h.level).$1, r = (k == 'ok' ? 5.5 : k == 'wait' ? 4.5 : 3.5) * (group ? .75 : 1);
       c.drawCircle(p, r + 1.5, edge); c.drawCircle(p, r, Paint()..color = t.state(k));
     }
 
-    final drawn = <(Spot, Offset)>[], names = <Rect>[];
+    if (here case final h? when link != null) {
+      final to = show.where((e) => under[e.$1.id]?.any((s) => s.id == link) ?? e.$1.id == link).firstOrNull;
+      if (to != null) c.drawLine(put(h.lat, h.lon), to.$2, Paint()..color = t.ink..strokeWidth = 1.8);
+    }
+    final drawn = <(Spot, Offset)>[];
     for (final (x, p) in show) {
       if (!view.inflate(20).contains(p)) continue;
       drawn.add((x, p));
       final hot = x.strong || x.odd;
       if (inside > 30 && !hot) { c.drawCircle(p, 6, edge); c.drawCircle(p, 4.5, Paint()..color = t.dim); continue; }
-      final r = hot ? 14.0 : 12.0, b = RRect.fromRectAndRadius(Rect.fromCircle(center: p, radius: r), Radius.circular(x.ours ? r : 4)), k = x.odd ? t.stop : t.ink;
+      final r = hot ? 14.0 : 12.0, b = RRect.fromRectAndRadius(Rect.fromCircle(center: p, radius: r), Radius.circular(x.ours ? r : 4)), k = x.odd ? t.stop : t.ink, soft = x.faint ? t.faint : t.dim;
       c.drawRRect(b.inflate(1.5), edge); c.drawRRect(b, Paint()..color = hot ? k : t.bg);
-      if (!hot) c.drawRRect(b, Paint()..color = t.dim..style = PaintingStyle.stroke..strokeWidth = 1.2);
-      icon(c, x.odd ? LucideIcons.circleAlert : x.icon, p, hot ? 16 : 13, hot ? t.bg : t.dim);
+      if (!hot) c.drawRRect(b, Paint()..color = group && !x.faint ? t.ink : soft..style = PaintingStyle.stroke..strokeWidth = 1.2);
+      icon(c, x.odd ? LucideIcons.circleAlert : x.icon, p, hot ? 16 : 13, hot ? t.bg : group && !x.faint ? t.ink : soft);
+      if (under[x.id] case final l? when l.length > 1) { final q = p + Offset(r, -r); c.drawCircle(q, 9.5, edge); c.drawCircle(q, 8, Paint()..color = t.ink); text(c, '${l.length}', q - const Offset(0, 7), sans(11, w: 700, c: t.bg), center: true); }
     }
     cam.drawn = drawn;
 
     if (here case final h?) {
       final p = put(h.lat, h.lon), r = wide(h.lat, h.off);
       if (r > 12 && r < 2000) c.drawCircle(p, r, Paint()..color = t.read.withValues(alpha: .12));
-      // Each network heard from this one spot lies somewhere on its own ring. The distance is rough, the direction unknown.
-      final reached = <(Reach, double)>[];
-      for (final x in rings) {
-        final rr = wide(h.lat, x.metres);
-        if (rr < 10 || rr > 4000 || !view.inflate(rr).contains(p)) continue;
-        final k = x.odd ? t.stop : x.hot ? t.ink : t.dim, ring = Paint()..color = k..style = PaintingStyle.stroke..strokeWidth = x.measured ? 1.7 : 1.2;
-        // A solid ring for a measured distance, a dashed one for a guess.
-        if (x.measured) { c.drawCircle(p, rr, ring); } else { final m = (2 * pi * rr / 9).round().clamp(8, 400); for (var i = 0; i < m; i++) { c.drawArc(Rect.fromCircle(center: p, radius: rr), i * 2 * pi / m, pi / m, false, ring); } }
-        reached.add((x, rr));
-      }
       names.add(Rect.fromCircle(center: p, radius: 9)); c.drawCircle(p, 9, edge); c.drawCircle(p, 6.5, Paint()..color = t.read);
-      // A name at the top of each ring, where the rings stack apart by their size.
-      for (final (x, rr) in reached) {
-        final q = TextPainter(text: TextSpan(text: x.name, style: sans(11.5, w: x.hot || x.odd ? 600 : 500, c: x.odd ? t.stop : t.ink)), textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…')..layout(maxWidth: 120);
-        final at = Rect.fromCenter(center: p - Offset(0, rr), width: q.width + 8, height: q.height + 1);
-        if (!view.contains(at.center) || names.any(at.overlaps)) continue;
+    }
+    // A name at the top of each ring, where the rings stack apart by their size. Where that is out of view it goes below or beside.
+    for (final (x, p, rr) in reached.reversed) {
+      if (x.quiet) continue;
+      final q = TextPainter(text: TextSpan(text: x.name, style: sans(11.5, w: x.hot || x.odd ? 600 : 500, c: x.odd ? t.stop : t.ink)), textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…')..layout(maxWidth: group ? 170 : 120);
+      for (final d in [Offset(0, -rr), if (group) ...[Offset(0, rr), Offset(-rr, 0), Offset(rr, 0), for (final (a, b) in const [(-.7, -.7), (.7, -.7), (-.7, .7), (.7, .7), (-.4, -.92), (.4, .92)]) Offset(rr * a, rr * b)]]) {
+        final at = Rect.fromCenter(center: p + d, width: q.width + 8, height: q.height + 1);
+        if (!(group ? view.deflate(2).contains(at.topLeft) && view.deflate(2).contains(at.bottomRight) : view.contains(at.center)) || names.any(at.overlaps) || group && drawn.any((e) => at.overlaps(Rect.fromCircle(center: e.$2, radius: 15)))) continue;
         names.add(at); c.drawRRect(RRect.fromRectAndRadius(at, const Radius.circular(3)), Paint()..color = t.bg.withValues(alpha: .88)); q.paint(c, at.topLeft + const Offset(4, .5));
+        break;
       }
     }
     for (final (x, p) in drawn.reversed) {
-      if (inside > 12 && !x.strong && !x.odd) continue;
+      if (inside > 12 && !x.strong && !x.odd || x.faint && !x.odd) continue;
       final q = TextPainter(text: TextSpan(text: x.name, style: sans(12, w: x.strong || x.odd ? 600 : 500, c: x.odd ? t.stop : t.ink)), textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…')..layout(maxWidth: 130);
       final r = Rect.fromCenter(center: p + const Offset(0, 25), width: q.width + 8, height: q.height + 1);
       if (names.any(r.overlaps)) continue;
@@ -458,20 +577,20 @@ class _Ground extends CustomPainter {
     c.drawLine(bar, bar + Offset(px, 0), ruler); c.drawLine(bar, bar - const Offset(0, 4), ruler); c.drawLine(bar + Offset(px, 0), bar + Offset(px, -4), ruler);
     text(c, words, bar + const Offset(3, -17), sans(11.5, c: t.ink));
   }
-  static int _rank(Spot s) => s.odd ? 2 : s.strong ? 1 : 0;
+  static int _rank(Spot s) => s.odd ? 3 : s.strong ? 2 : s.faint ? 0 : 1;
 }
 
 // ---------- what was heard, on the map ----------
 
-/// The map for one kind, 'cell' or 'wifi', with what was kept and what [now] hears. Loads nothing from the network before the owner allows it.
+/// The map for Wi-Fi or Bluetooth, with what was kept and what [now] hears. Towers have their own, in towers.dart. Loads nothing from the network before the owner allows it.
 class PlacesMap extends StatefulWidget {
   const PlacesMap(this.kind, {super.key, this.now = const [], this.here, this.full = false, this.only});
   final String kind;
-  /// What the last look found: towers, or networks.
+  /// What the last look found.
   final List<Rec> now;
   final Near? here;
   final bool full;
-  /// Shows one tower or network alone.
+  /// Shows one network or device alone.
   final String? only;
   @override
   State<PlacesMap> createState() => _PlacesMapState();
@@ -480,123 +599,76 @@ class PlacesMap extends StatefulWidget {
 class _PlacesMapState extends State<PlacesMap> {
   Ground? g;
   Near? here;
-  String? only, trouble;
-  bool asking = false, walking = false;
-  bool get cell => widget.kind == 'cell';
+  String? only;
+  bool walking = false;
   bool get ble => widget.kind == 'ble';
-  IconData get _icon => cell ? LucideIcons.radioTower : ble ? LucideIcons.bluetooth : LucideIcons.wifi;
-  String key(Rec r) => cell ? towerKey(r) : ble ? '${r['key']}' : '${r['bssid']}';
+  IconData get _icon => ble ? LucideIcons.bluetooth : LucideIcons.wifi;
+  String key(Rec r) => ble ? '${r['key']}' : '${r['bssid']}';
   bool _shows(String k) => only == null || only == k;
 
   @override
   void initState() {
     super.initState();
     only = widget.only;
-    load(); Phone.it.about('runs').addListener(load); Phone.it.addListener(ask);
+    load(); Phone.it.about('runs').addListener(load); Phone.it.addListener(redraw);
     Phone.row('map.here').then((r) { if (mounted) setState(() => here = Ground.near(r == null ? null : {...r, 'radius': r['accuracy']})); }, onError: (_) {});
   }
   @override
-  void dispose() { Phone.it.about('runs').removeListener(load); Phone.it.removeListener(ask); super.dispose(); }
+  void dispose() { Phone.it.about('runs').removeListener(load); Phone.it.removeListener(redraw); super.dispose(); }
+  void redraw() { if (mounted) setState(() {}); }
   /// While a scan goes on, new places join the map every 15 seconds.
   @override
   void didUpdateWidget(PlacesMap o) { super.didUpdateWidget(o); if (!identical(o.now, widget.now) && DateTime.now().difference(read).inSeconds >= 15) load(); }
   DateTime read = DateTime.now();
-  Future<void> load() async { read = DateTime.now(); final l = await Ground.load(widget.kind); if (mounted) { setState(() => g = l); ask(); } }
-
-  /// Looks up the towers heard right now, one after another. The others wait until the owner taps them.
-  Future<void> ask() async {
-    if (mounted) setState(() {});
-    if (!cell || asking || trouble != null || g == null || Phone.it.prefs['mapCells'] != 'on') return;
-    asking = true;
-    try {
-      for (final r in widget.now) {
-        final k = key(r);
-        if (!mounted || Phone.it.prefs['mapCells'] != 'on') return;
-        if (r['cell'] == null || r['gen'] == '5G' || g!.masts.containsKey(k) || !g!.seen.containsKey(k)) continue;
-        final m = Ground.near(await Phone.row('map.mast', k));
-        if (mounted) setState(() => g!.masts[k] = m);
-      }
-    } on PlatformException catch (e) { trouble = e.message; if (mounted) setState(() {}); } finally { asking = false; }
-  }
-
-  void menu() => sheet(context, 'Map', (c) => [ListenableBuilder(listenable: Phone.it, builder: (c, _) => Column(children: [
-    Line(title: 'Streets from OpenStreetMap', lines: 4, sub: 'Loads only what you look at. Its server sees your internet address and roughly which area that is.', end: Toggle(StreetMap.streets, (v) => mapSwitch('mapTiles', v), name: 'Streets from OpenStreetMap')),
-    if (cell) _askLine(c),
-    FutureBuilder(future: Phone.ask<int>('map.size'), builder: (c, s) => Line(title: 'Saved pieces of map', sub: 'Kept on this phone for 30 days at most${s.data == null ? '' : ', ${size(s.data!)} now'}', lines: 2, end: Btn('Delete', () async { await Phone.ask('map.clear'); _Sheets.it.drop(); if (c.mounted) Navigator.pop(c); if (mounted) context.say('Saved pieces deleted'); }, kind: Kind.outline))),
-    Line(title: '© OpenStreetMap contributors', sub: 'Who makes the map, and its licence', onTap: () => Phone.ask('map.credit').catchError((_) => null)),
-  ]))]);
-  Widget _askLine(BuildContext c) => Line(title: 'Ask BeaconDB where towers stand', lines: 5, sub: 'An open map made by volunteers. It gets the numbers of the 2G, 3G and 4G towers you hear, and nothing else from Backchatter. Its server also sees your internet address, and keeps that for 28 days.', end: Toggle(Phone.it.prefs['mapCells'] == 'on', (v) { trouble = null; mapSwitch('mapCells', v); }, name: 'Ask BeaconDB where towers stand'));
+  Future<void> load() async { read = DateTime.now(); final l = await Ground.load(widget.kind); if (mounted) setState(() => g = l); }
 
   @override
   Widget build(BuildContext context) {
-    final t = context.t, g = this.g, here = widget.here ?? this.here, heard = {for (final r in widget.now) if (!cell || r['cell'] != null) key(r): r};
+    final t = context.t, g = this.g, here = widget.here ?? this.here, heard = {for (final r in widget.now) key(r): r};
     if (g == null) return SizedBox(height: widget.full ? null : 420, child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: t.faint)));
     final alarms = {for (final f in Kit.it.findings) if (f['settled'] == null) '${f['key']}'};
     bool odd(Rec r, String k) => r['odd'] == true || r['copy'] != null || alarms.contains('${widget.kind}:$k');
     Spot spot(String k, Near at, {required bool ours}) {
       final r = heard[k] ?? g.seen[k] ?? const {};
-      return Spot(k, _name(r), at, _icon, ours: ours, strong: only == k || (cell ? r['own'] == true : ble ? r['follows'] == true || r['tag'] == true : r['using'] == true), odd: odd(r, k));
+      return Spot(k, _name(r), at, _icon, ours: ours, strong: only == k || (ble ? r['follows'] == true || r['tag'] == true : r['using'] == true), odd: odd(r, k));
     }
-    final spots = [
-      for (final e in g.guesses.entries) if (_shows(e.key)) spot(e.key, e.value, ours: true),
-      for (final e in g.masts.entries) if (e.value != null && _shows(e.key)) spot(e.key, e.value!, ours: false),
-    ];
+    final spots = [for (final e in g.guesses.entries) if (_shows(e.key)) spot(e.key, e.value, ours: true)];
     // Transmitters heard right now whose place isn't known, to draw as rings around the phone.
     final rings = <Reach>[];
     // Wi-Fi or Bluetooth heard from where you stand, sorted by how far off it probably is.
     final reach = <({Rec r, String key, double dist, bool measured})>[];
-    if (!cell) {
-      for (final r in widget.now) {
-        final rtt = ble ? null : (r['rtt'] as num?)?.toDouble();
-        final lvl = ((r['level'] as num?) ?? -100).toInt().clamp(-140, -1);
-        final dist = rtt ?? (ble ? rssiMetres(lvl, at1m: bleAt1m(g.seen[key(r)]?['tx'] as num?)) : rssiMetres(lvl, band: r['band'] as String?, channel: (r['channel'] as num?)?.toInt()));
-        reach.add((r: r, key: key(r), dist: dist, measured: rtt != null));
-      }
-      reach.sort((a, b) => a.dist.compareTo(b.dist));
-      for (final x in reach) {
-        if (!_shows(x.key) || g.guesses.containsKey(x.key)) continue; // a placed network or device is a marker, not a ring
-        rings.add((id: x.key, name: _name(x.r), metres: x.dist, measured: x.measured, hot: (ble ? x.r['follows'] == true || x.r['tag'] == true : x.r['using'] == true) || only == x.key, odd: odd(x.r, x.key)));
-      }
-    } else {
-      // The serving tower's timing advance is a measured distance from the phone, drawn as a ring around it.
-      final own = widget.now.where((r) => r['own'] == true && r['ta'] != null).firstOrNull;
-      final d = own == null ? null : taMetres(((own['ta'] as num)).toInt(), own['gen'] as String?);
-      if (own != null && d != null && d > 0 && _shows(key(own))) rings.add((id: key(own), name: towerName(own), metres: d, measured: true, hot: true, odd: odd(own, key(own))));
+    for (final r in widget.now) {
+      final rtt = ble ? null : (r['rtt'] as num?)?.toDouble();
+      final lvl = ((r['level'] as num?) ?? -100).toInt().clamp(-140, -1);
+      final dist = rtt ?? (ble ? rssiMetres(lvl, at1m: bleAt1m(g.seen[key(r)]?['tx'] as num?)) : rssiMetres(lvl, band: r['band'] as String?, channel: (r['channel'] as num?)?.toInt()));
+      reach.add((r: r, key: key(r), dist: dist, measured: rtt != null));
+    }
+    reach.sort((a, b) => a.dist.compareTo(b.dist));
+    for (final x in reach) {
+      if (!_shows(x.key) || g.guesses.containsKey(x.key)) continue; // a placed network or device is a marker, not a ring
+      rings.add(Reach(x.key, _name(x.r), x.dist, measured: x.measured, hot: (ble ? x.r['follows'] == true || x.r['tag'] == true : x.r['using'] == true) || only == x.key, odd: odd(x.r, x.key)));
     }
     // With several at one place the strongest counts.
     final best = <(int, int), Heard>{};
-    if (cell || only != null) { for (final e in g.heard.entries) { if (_shows(e.key)) { for (final h in e.value) { if (h.level > -140) { final c = ((h.lat * 3000).round(), (h.lon * 3000).round()); if (h.level > (best[c]?.level ?? -999)) best[c] = h; } } } } }
+    if (only != null) { for (final e in g.heard.entries) { if (_shows(e.key)) { for (final h in e.value) { if (h.level > -140) { final c = ((h.lat * 3000).round(), (h.lon * 3000).round()); if (h.level > (best[c]?.level ?? -999)) best[c] = h; } } } } }
     final map = StreetMap(
-      spots: spots, tracks: best.values.toList(), rings: rings, here: here, name: '${widget.kind}${widget.only ?? ''}', height: widget.full ? null : 420, menu: menu,
-      label: 'Map with ${many(spots.length, cell ? 'tower' : ble ? 'device' : 'network')}, ${many(rings.length, 'distance ring')} and ${many(best.length, 'place')} where they were heard',
+      spots: spots, tracks: best.values.toList(), rings: rings, here: here, name: '${widget.kind}${widget.only ?? ''}', height: widget.full ? null : 420, menu: () => mapMenu(context),
+      label: 'Map with ${many(spots.length, ble ? 'device' : 'network')}, ${many(rings.length, 'distance ring')} and ${many(best.length, 'place')} where they were heard',
       pick: (s) => show(g, s.id), many: (l) => choose(g, l),
       grow: widget.full ? null : () => context.go(MapPage(widget.kind, now: widget.now, here: here, only: only)),
     );
     final notes = [
-      if (Phone.it.prefs['mapTiles'] == null) Note('The streets come from OpenStreetMap, piece by piece. Its server sees your internet address and roughly which area you look at. Nothing is loaded until you allow it.', icon: LucideIcons.map, action: 'Load the streets', onAction: () => mapSwitch('mapTiles', true)),
+      ?streetsNote(),
       if (only != null) Line(icon: _icon, title: 'Only ${_name(heard[only] ?? g.seen[only] ?? const {})}', sub: '${many(best.length, 'place')} where you heard it', end: widget.only != null ? null : Btn('Show all', () => setState(() => only = null), kind: Kind.outline)),
       _legend(context, spots, rings, best.isNotEmpty),
-      if (trouble != null) Note('$trouble. The other towers haven’t been looked up.', state: 'wait', action: 'Try again', onAction: () { trouble = null; ask(); }),
     ];
-    final tail = cell ? _cellTail(context, g, here) : ble ? _bleTail(context, g, here, reach) : _wifiTail(context, g, here, reach);
+    final tail = ble ? _bleTail(context, g, here, reach) : _wifiTail(context, g, here, reach);
     if (widget.full) return Column(children: [Expanded(child: map), ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .42), child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...notes, ...tail, const SizedBox(height: 8)])))]);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [map, ...notes, ...tail]);
   }
 
   /// Distinct spots the phone has scanned from, so the owner can see a walk taking shape.
   int _spotsGathered(Ground g) => {for (final l in g.heard.values) for (final h in l) ((h.lat * 111320 / 25).floor(), (h.lon * 111320 * cos(h.lat * pi / 180) / 25).floor())}.length;
-
-  List<Widget> _cellTail(BuildContext context, Ground g, Near? here) {
-    final nonePlaced = g.guesses.isEmpty && g.masts.values.every((m) => m == null);
-    return [
-      say(context, g.guesses.isEmpty ? 'No tower has a place yet. A phone can’t ask a tower where it stands, so Backchatter guesses from where you heard it: at least 4 places, spread over 300 m. Keep watching while you’re out and the map fills.'
-        : '${g.guesses.length} of ${g.seen.length} towers have a place from your own walks. A guess needs 4 places spread over 300 m. The circle shows how far off it may be.'),
-      if (widget.now.any((r) => r['own'] == true && r['ta'] != null)) say(context, 'The solid ring is how far the tower in use reported itself, from its timing advance. It’s a measured distance, but the direction isn’t known.', top: 0),
-      // When nothing is placed, offer the open-map lookup here too, not only in the layers menu. It stays off until turned on.
-      if (nonePlaced && Phone.it.prefs['mapCells'] != 'on') Note('No tower has a place yet. BeaconDB, an open map made by volunteers, may know where the 2G, 3G and 4G towers near you stand. It stays off until you turn it on.', icon: LucideIcons.radioTower, action: 'Ask BeaconDB', onAction: () => mapSwitch('mapCells', true))
-      else _askLine(context),
-    ];
-  }
 
   List<Widget> _wifiTail(BuildContext context, Ground g, Near? here, List<({Rec r, String key, double dist, bool measured})> reach) {
     final l = [for (final x in reach) if (_shows(x.key)) x], placed = g.guesses.length, total = max(g.seen.length, placed);
@@ -665,18 +737,17 @@ class _PlacesMapState extends State<PlacesMap> {
     for (final s in l) Line(icon: _icon, title: s.name, sub: s.id, lines: 2, onTap: () { Navigator.pop(c); show(g, s.id); }),
   ]);
 
-  String _name(Rec r) => cell ? towerName(r) : ble ? ('${r['name'] ?? ''}'.trim().isEmpty ? '${r['kind'] ?? 'Bluetooth device'}' : '${r['name']}') : '${r['ssid'] ?? ''}'.isEmpty ? 'Hidden network' : '${r['ssid']}';
+  String _name(Rec r) => ble ? ('${r['name'] ?? ''}'.trim().isEmpty ? '${r['kind'] ?? 'Bluetooth device'}' : '${r['name']}') : '${r['ssid'] ?? ''}'.isEmpty ? 'Hidden network' : '${r['ssid']}';
 
   void show(Ground g, String k) {
     setState(() => only = k);
     final r = {...?g.seen[k], ...?widget.now.where((r) => key(r) == k).firstOrNull};
-    if (cell) { showTower(context, r); return; }
     if (ble) {
       final at = g.guesses[k], lvl = (r['level'] as num?)?.toInt();
       final dist = lvl == null ? null : rssiMetres(lvl.clamp(-140, -1), at1m: bleAt1m(r['tx'] as num?));
       sheet(context, _name(r), (c) => [
         Facts([('Kind', r['kind'] as String?), ('Distance', dist == null ? null : '${roughly(dist)} away, guessed from strength'), ('Strength', lvl == null ? null : '$lvl dBm'), ('Address', k), ('First seen', r['first'] is int ? when(r['first'] as int) : null), ('Times seen', r['n'] == null ? null : '${r['n']}')]),
-        if (at != null) _openLine(c, 'Our guess', at, _name(r)) else if (dist != null) say(c, 'Heard from where you stand. The distance is rough; the direction isn’t known from one spot. Walk around and Backchatter can place it on the map.'),
+        if (at != null) openLine(c, 'Our guess', at, _name(r)) else if (dist != null) say(c, 'Heard from where you stand. The distance is rough; the direction isn’t known from one spot. Walk around and Backchatter can place it on the map.'),
       ]);
       return;
     }
@@ -684,25 +755,41 @@ class _PlacesMapState extends State<PlacesMap> {
     final dist = rtt ?? (lvl == null ? null : rssiMetres(lvl.clamp(-140, -1), band: r['band'] as String?, channel: (r['channel'] as num?)?.toInt()));
     sheet(context, _name(r), (c) => [
       Facts([('Protection', r['security'] as String?), ('Channel', r['channel'] == null ? null : '${r['channel']}'), ('Distance', dist == null ? null : '${roughly(dist)}${rtt != null ? ', measured' : ' away, guessed from strength'}'), ('Address', k), ('First seen', r['first'] is int ? when(r['first'] as int) : null), ('Times seen', r['n'] == null ? null : '${r['n']}')]),
-      if (at != null) _openLine(c, 'Our guess', at, _name(r)) else if (dist != null) say(c, 'Heard from where you stand. The distance is rough; the direction isn’t known from one spot. Walk around and Backchatter can place it on the map.'),
+      if (at != null) openLine(c, 'Our guess', at, _name(r)) else if (dist != null) say(c, 'Heard from where you stand. The distance is rough; the direction isn’t known from one spot. Walk around and Backchatter can place it on the map.'),
     ]);
   }
 
-  Widget _legend(BuildContext context, List<Spot> l, List<Reach> rings, bool track) {
+  Widget _legend(BuildContext context, List<Spot> l, List<Reach> rings, bool track) => Marks([
+    if (track) ...const [('ok', 'Strong here'), ('wait', 'Fair'), ('stop', 'Weak')],
+    if (l.any((s) => s.ours)) ('round', ble ? 'Device, our guess' : 'Network'),
+    if (rings.any((x) => !x.measured)) ('dashed', 'Distance only'),
+    if (rings.any((x) => x.measured)) ('solid', 'Measured, Wi-Fi RTT'),
+    if (l.any((s) => s.strong && only == null)) ('full', ble ? 'Tag' : 'In use'),
+    if (l.any((s) => s.odd)) ('odd', 'Looks odd'),
+    if (widget.here != null || here != null) ('you', 'You'),
+  ]);
+}
+
+/// What the marks on a map mean: each by its name here, and the words beside it.
+class Marks extends StatelessWidget {
+  const Marks(this.items, {super.key, this.top = 10});
+  final List<(String, String)> items;
+  final double top;
+  @override
+  Widget build(BuildContext context) {
     final t = context.t;
-    Widget k(Widget mark, String s) => Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [mark, Flexible(child: Text(s, style: sans(12.5, c: t.dim)))]);
-    Widget dot(String state, double d) => Container(width: d, height: d, decoration: BoxDecoration(color: t.state(state), shape: BoxShape.circle));
-    Widget ring(bool round) => Container(width: 13, height: 13, decoration: BoxDecoration(border: Border.all(color: t.ink, width: 1.4), borderRadius: BorderRadius.circular(round ? 7 : 2)));
-    Widget circ(bool solid) => SizedBox(width: 14, height: 14, child: CustomPaint(painter: _RingMark(t, solid)));
-    return Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 2), child: Wrap(spacing: 16, runSpacing: 5, children: [
-      if (track) ...[k(dot('ok', 11), 'Strong here'), k(dot('wait', 9), 'Fair'), k(dot('stop', 7), 'Weak')],
-      if (l.any((s) => s.ours)) k(ring(true), cell ? 'Tower, our guess' : ble ? 'Device, our guess' : 'Network'),
-      if (l.any((s) => !s.ours)) k(ring(false), 'Tower, from BeaconDB'),
-      if (rings.any((x) => !x.measured)) k(circ(false), 'Distance only'),
-      if (rings.any((x) => x.measured)) k(circ(true), cell ? 'Measured, timing advance' : 'Measured, Wi-Fi RTT'),
-      if (l.any((s) => s.strong && only == null)) k(Container(width: 13, height: 13, decoration: BoxDecoration(color: t.ink, shape: BoxShape.circle)), ble ? 'Tag' : 'In use'),
-      if (l.any((s) => s.odd)) k(Icon(LucideIcons.circleAlert, size: 14, color: t.stop), 'Looks odd'),
-      if (widget.here != null || here != null) k(dot('read', 11), 'You'),
+    Widget dot(Color k, double d) => Container(width: d, height: d, decoration: BoxDecoration(color: k, shape: BoxShape.circle));
+    Widget ring(double round, [Color? k]) => Container(width: 13, height: 13, decoration: BoxDecoration(border: Border.all(color: k ?? t.ink, width: 1.4), borderRadius: BorderRadius.circular(round)));
+    return Padding(padding: EdgeInsets.fromLTRB(16, top, 16, 2), child: Wrap(spacing: 16, runSpacing: 5, children: [
+      for (final (m, words) in items) Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+        switch (m) {
+          'ok' => dot(t.ok, 11), 'wait' => dot(t.wait, 9), 'stop' => dot(t.stop, 7), 'you' => dot(t.read, 11), 'full' => dot(t.ink, 13), 'round' => ring(7), 'square' => ring(2), 'faint' => ring(7, t.faint),
+          'odd' => Icon(LucideIcons.circleAlert, size: 14, color: t.stop),
+          'group' => Container(width: 15, height: 15, alignment: Alignment.center, decoration: BoxDecoration(color: t.ink, shape: BoxShape.circle), child: Text('2', textScaler: TextScaler.noScaling, style: sans(10, w: 700, c: t.bg))),
+          _ => SizedBox(width: 14, height: 14, child: CustomPaint(painter: _RingMark(t, m == 'solid'))),
+        },
+        Flexible(child: Text(words, style: sans(12.5, c: t.dim))),
+      ]),
     ]));
   }
 }
@@ -721,6 +808,23 @@ class _RingMark extends CustomPainter {
   bool shouldRepaint(_RingMark o) => false;
 }
 
+/// Where something stands, and who says so, with a way to look at it in another app.
+Widget openLine(BuildContext c, String who, Near at, String name) => Line(
+  title: who, sub: 'Within about ${far(at.off)}', lines: 2,
+  end: Btn('Open in Maps', () async { try { await Phone.ask('map.open', {'lat': at.lat, 'lon': at.lon, 'name': name}); } on PlatformException catch (e) { if (c.mounted) c.say(e.message ?? 'No app opens maps'); } }, kind: Kind.outline),
+);
+
+/// What the map may load, and how to get rid of it. [more] stands between, for what only one kind of map has.
+void mapMenu(BuildContext context, {Widget Function(BuildContext)? more}) => sheet(context, 'Map', (c) => [ListenableBuilder(listenable: Phone.it, builder: (c, _) => Column(children: [
+  Line(title: 'Streets from OpenStreetMap', lines: 4, sub: 'Loads only what you look at. Its server sees your internet address and roughly which area that is.', end: Toggle(StreetMap.streets, (v) => mapSwitch('mapTiles', v), name: 'Streets from OpenStreetMap')),
+  ?more?.call(c),
+  FutureBuilder(future: Phone.ask<int>('map.size'), builder: (c, s) => Line(title: 'Saved pieces of map', sub: 'Kept on this phone for 30 days at most${s.data == null ? '' : ', ${size(s.data!)} now'}', lines: 2, end: Btn('Delete', () async { await Phone.ask('map.clear'); _Sheets.it.drop(); if (c.mounted) Navigator.pop(c); if (context.mounted) context.say('Saved pieces deleted'); }, kind: Kind.outline))),
+  Line(title: '© OpenStreetMap contributors', sub: 'Who makes the map, and its licence', onTap: () => Phone.ask('map.credit').catchError((_) => null)),
+]))]);
+
+/// Asked once, before the first street is loaded.
+Widget? streetsNote() => Phone.it.prefs['mapTiles'] != null ? null : Note('The streets come from OpenStreetMap, piece by piece. Its server sees your internet address and roughly which area you look at. Nothing is loaded until you allow it.', icon: LucideIcons.map, action: 'Load the streets', onAction: () => mapSwitch('mapTiles', true));
+
 /// Writes the switch on the phone side first, which checks it before anything goes out.
 Future<void> mapSwitch(String key, bool on) async {
   await Phone.ask('pref', {'key': key, 'value': on ? 'on' : 'off'});
@@ -735,115 +839,17 @@ class MapPage extends StatelessWidget {
   final Near? here;
   final String? only;
   @override
+  Widget build(BuildContext context) => WideMap(kind == 'ble' ? 'Devices on the map' : 'Networks on the map', PlacesMap(kind, now: now, here: here, full: true, only: only));
+}
+
+/// A page that is all map.
+class WideMap extends StatelessWidget {
+  const WideMap(this.title, this.map, {super.key});
+  final String title;
+  final Widget map;
+  @override
   Widget build(BuildContext context) => Scaffold(body: SafeArea(child: Column(children: [
-    SizedBox(height: 52, child: Row(children: [Tap(LucideIcons.arrowLeft, 'Back', () => Navigator.maybePop(context)), const SizedBox(width: 2), Expanded(child: Semantics(header: true, child: Text(kind == 'cell' ? 'Towers on the map' : kind == 'ble' ? 'Devices on the map' : 'Networks on the map', maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(18.5, w: 600, c: context.t.ink))))])),
-    Expanded(child: PlacesMap(kind, now: now, here: here, full: true, only: only)),
+    SizedBox(height: 52, child: Row(children: [Tap(LucideIcons.arrowLeft, 'Back', () => Navigator.maybePop(context)), const SizedBox(width: 2), Expanded(child: Semantics(header: true, child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(18.5, w: 600, c: context.t.ink))))])),
+    Expanded(child: map),
   ])));
-}
-
-// ---------- one tower ----------
-
-Widget _openLine(BuildContext c, String who, Near at, String name) => Line(
-  title: who, sub: 'Within about ${far(at.off)}', lines: 2,
-  end: Btn('Open in Maps', () async { try { await Phone.ask('map.open', {'lat': at.lat, 'lon': at.lon, 'name': name}); } on PlatformException catch (e) { if (c.mounted) c.say(e.message ?? 'No app opens maps'); } }, kind: Kind.outline),
-);
-
-/// What is known about a tower, and where it may stand.
-void showTower(BuildContext context, Rec r) {
-  final level = r['level'] as num?, td = taMetres((r['ta'] as num?)?.toInt(), r['gen'] as String?);
-  sheet(context, towerName(r), (c) => [
-    for (final s in (r['signs'] as List? ?? const [])) sign(c, r['odd'] == true ? 'stop' : 'wait', '$s'),
-    Facts([
-      ('Operator', r['operator'] as String?), ('In use', r['own'] == null ? null : r['own'] == true ? 'Yes' : 'No, only heard'), ('Strength', level == null ? null : level <= -140 ? 'Not given' : '$level dBm, ${force(level.toInt()).$2.toLowerCase()}'),
-      ('Distance', td == null ? null : '${roughly(td)}, measured by timing advance'),
-      ('Band', r['band'] == null ? null : '${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'), ('Area code', r['area'] == null ? null : '${r['area']}'), ('Cell number', r['cell'] == null ? 'Not given' : '${r['cell']}'),
-      ('Network', r['mcc'] == null ? null : '${r['mcc']} ${r['mnc'] ?? ''}'), ('Radio channel', r['channel'] == null ? null : '${r['channel']}'), ('Radio code', r['code'] == null ? null : '${r['code']}'),
-    ]),
-    if (r['cell'] == null) say(c, 'Neighbours often don’t say who they are until the phone uses them.') else _Where(r),
-  ]);
-}
-
-class _Where extends StatefulWidget {
-  const _Where(this.r);
-  final Rec r;
-  @override
-  State<_Where> createState() => _WhereState();
-}
-
-class _WhereState extends State<_Where> {
-  Ground? g;
-  String? trouble;
-  bool busy = false;
-  late final k = towerKey(widget.r);
-  @override
-  void initState() { super.initState(); Ground.load('cell').then((v) { if (mounted) setState(() => g = v); }, onError: (_) {}); }
-  Future<void> ask() async {
-    setState(() { busy = true; trouble = null; });
-    try { final m = Ground.near(await Phone.row('map.mast', k)); g!.masts[k] = m; Phone.it.about('runs').value++; } on PlatformException catch (e) { trouble = e.message; }
-    if (mounted) setState(() => busy = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final g = this.g;
-    if (g == null) return const SizedBox(height: 40);
-    final was = g.seen[k], ours = g.guesses[k], open = g.masts[k], name = towerName(widget.r), n = g.heard[k]?.length ?? 0, can = const {'2G', '3G', '4G'}.contains(widget.r['gen']);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (was != null) Facts([('First seen', when(was['first'] as int)), ('Times seen', '${was['n']}'), ('Places', '$n')]),
-      const Head('Where it stands', top: 10),
-      if (ours != null) _openLine(context, 'Our guess from $n places', ours, name),
-      if (open != null) _openLine(context, 'BeaconDB', open, name),
-      if (ours == null && open == null) say(context, 'Not known yet. A guess needs 4 places, spread over 300 m, where you heard it.${g.masts.containsKey(k) ? ' BeaconDB doesn’t know it either.' : ''}', top: 0),
-      if (ours != null || open != null) say(context, 'Your maps app lets you look around there, with street pictures where it has them.'),
-      if (trouble != null) say(context, '$trouble.', state: 'stop'),
-      if (!g.masts.containsKey(k) && can && Phone.it.prefs['mapCells'] == 'on') Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Row(children: [Btn('Ask BeaconDB', ask, kind: Kind.outline, wide: true, busy: busy)])),
-    ]);
-  }
-}
-
-String _since(int ms) { final d = day(ms); return d == 'Today' || d == 'Yesterday' ? d.toLowerCase() : d; }
-
-/// The towers page: [now] as it was, the map, and every tower met before.
-class CellTabs extends StatefulWidget {
-  const CellTabs(this.d, this.live, {super.key, required this.now});
-  final Rec d;
-  final bool live;
-  final List<Widget> now;
-  @override
-  State<CellTabs> createState() => _CellTabsState();
-}
-
-class _CellTabsState extends State<CellTabs> {
-  /// Outlives the page, so a run that starts or ends doesn't change the tab.
-  static int tab = 0;
-  late Future<Ground> all = Ground.load('cell');
-  void fresh() { if (mounted) setState(() => all = Ground.load('cell')); }
-  @override
-  void initState() { super.initState(); Phone.it.about('runs').addListener(fresh); }
-  @override
-  void dispose() { Phone.it.about('runs').removeListener(fresh); super.dispose(); }
-
-  @override
-  Widget build(BuildContext context) {
-    // A run that has only begun says nothing yet, so the last one stays on the map.
-    final d = widget.d['towers'] == null ? Kit.it.data('cell') : widget.d;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Tabs(const [('Now', null), ('Map', null), ('History', null)], tab, (i) => setState(() => tab = i)),
-      if (tab == 0) ...widget.now else if (tab == 1) PlacesMap('cell', now: recs(d['towers']), here: Ground.near({...d, 'radius': 0}))
-      else FutureBuilder(future: all, builder: (context, s) {
-        final g = s.data, l = [...?g?.seen.values]..sort((a, b) => (b['last'] as int).compareTo(a['last'] as int));
-        if (g == null) return const SizedBox(height: 200);
-        if (l.isEmpty) return const Empty(LucideIcons.radioTower, 'No towers yet', 'Each tower the phone hears is kept here for 3 months, with when and where you met it.');
-        return Column(children: [
-          const SizedBox(height: 4),
-          for (final r in l.take(200)) Line(
-            icon: LucideIcons.radioTower, title: towerName(r), onTap: () => showTower(context, r),
-            sub: [if ('${r['operator'] ?? ''}'.isNotEmpty) '${r['operator']}', '${many(r['n'] as int, 'time')} since ${_since(r['first'] as int)}', 'last ${ago(r['last'] as int).toLowerCase()}'].join(', '), lines: 2,
-            end: g.guesses.containsKey('${r['key']}') || g.masts['${r['key']}'] != null ? Icon(LucideIcons.mapPin, size: 17, color: context.t.dim, semanticLabel: 'On the map') : null,
-          ),
-          if (l.length > 200) say(context, 'The 200 latest of ${l.length}.'),
-        ]);
-      }),
-    ]);
-  }
 }

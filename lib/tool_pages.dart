@@ -13,6 +13,7 @@ import 'street.dart' hide metres;
 import 'accept.dart';
 import 'tool_screens.dart';
 import 'tools.dart';
+import 'towers.dart';
 import 'ui.dart';
 import 'usb.dart';
 import 'weak.dart';
@@ -240,9 +241,10 @@ List<Widget> cellBody(BuildContext context, Rec d) {
     ...cellTimes(context, d),
     for (final r in l) Line(
       lead: Icon(LucideIcons.radioTower, size: 20, color: r['odd'] == true ? t.stop : t.ink), title: towerName(r),
-      sub: r['odd'] == true ? 'Looks odd: ${(r['signs'] as List).first}' : [r['gone'] == true ? 'Heard earlier' : r['own'] == true ? 'In use' : 'Heard', if (r['operator'] != null && '${r['operator']}'.isNotEmpty) '${r['operator']}', if (r['band'] != null) 'band ${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'].join(', '),
+      sub: r['odd'] == true ? 'Looks odd: ${(r['signs'] as List).first}' : [r['gone'] == true ? 'Heard earlier' : r['own'] == true ? 'In use${r['sim'] == null ? '' : ' by SIM ${r['sim']}'}' : r['cell'] == null ? 'A neighbour, channel ${r['channel'] ?? 'not given'}' : 'Heard', if (r['operator'] != null && '${r['operator']}'.isNotEmpty) '${r['operator']}', if (r['band'] != null) 'band ${r['gen'] == '5G' ? 'n' : 'B'}${r['band']}'].join(', '),
       subColor: r['odd'] == true ? t.stop : null, lines: r['odd'] == true ? 2 : 1, end: figure(context, (r['level'] as num) <= -140 ? '' : '${r['level']} dBm'), onTap: () => showTower(context, r),
     ),
+    if (l.length == 1) say(context, 'Your phone names only the tower it uses right now. Some phones keep the neighbours to themselves. Towers heard earlier are under Map and History.'),
     const Note('Towers aren’t compared with a public map. Backchatter goes by how a tower behaves, and by the ones you’ve met here before.'),
   ];
 }

@@ -82,8 +82,9 @@ class GuardService : Service() {
         override fun run() {
             try {
                 val o = Radio.cell(this@GuardService, store, null)
-                val own = (o.data["towers"] as List<*>).firstOrNull { (it as Map<*, *>)["own"] == true } as Map<*, *>?
-                val key = "${own?.get("gen")} ${own?.get("area")} ${own?.get("cell")} ${o.state}"
+                // Each SIM has a tower of its own. Their order says nothing, so it doesn't count as a change.
+                val own = (o.data["towers"] as List<*>).map { it as Map<*, *> }.filter { it["own"] == true }.map { "${it["gen"]} ${it["area"]} ${it["cell"]}" }.sorted()
+                val key = "$own ${o.state}"
                 // A run is kept only when something changed.
                 if (key != last) { last = key; Tools.save(store, "cell", o) }
                 o.findings.forEach { warn(it, "cell") }

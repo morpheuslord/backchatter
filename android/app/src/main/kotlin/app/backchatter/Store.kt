@@ -29,12 +29,7 @@ class Store private constructor(private val context: Context) :
 
     /** Adds the tables and columns that are new in this version. Nothing recorded is touched. */
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
-        for (sql in TABLES) {
-            db.execSQL(sql.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ").replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS "))
-            val (table, columns) = Regex("CREATE TABLE (\\w+)\\((.+)\\)").matchEntire(sql)?.destructured ?: continue
-            val have = db.rawQuery("PRAGMA table_info($table)").use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
-            columns.substringBefore(", PRIMARY KEY(").split(", ").filter { it.substringBefore(' ') !in have }.forEach { db.execSQL("ALTER TABLE $table ADD COLUMN $it") }
-        }
+        grow(db::execSQL) { table -> db.rawQuery("PRAGMA table_info($table)").use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } } }
     }
 
     fun all(sql: String, vararg args: Any?): List<Map<String, Any?>> =
@@ -70,11 +65,7 @@ class Store private constructor(private val context: Context) :
         for (t in listOf("flow", "http", "personal", "rulelog")) run("DELETE FROM $t WHERE at < ?", old)
         run("DELETE FROM step WHERE flow = 'decrypt' AND at < ?", old)
         run("DELETE FROM step WHERE flow != 'decrypt' AND at < ?", now - 90 * 86_400_000L)
-        // Radio readings stay about three months. Bluetooth is mostly other people's devices, so one day.
-        run("DELETE FROM seen WHERE last < ?", now - 90 * 86_400_000L)
-        run("DELETE FROM seen WHERE kind = 'ble' AND last < ?", now - 86_400_000L)
-        run("DELETE FROM place WHERE at < ?", now - 90 * 86_400_000L)
-        run("DELETE FROM place WHERE kind = 'ble' AND at < ?", now - 86_400_000L)
+        fade({ sql, before -> run(sql, before) }, now)
         // Bluetooth readings sent over time are other people's devices too, so one day like the rest of Bluetooth.
         run("DELETE FROM ble_seen WHERE at < ?", now - 86_400_000L)
         // The copy waiting in the outbox to reach the server expires with it, even if the server was never reachable.
@@ -124,14 +115,37 @@ class Store private constructor(private val context: Context) :
 
     companion object {
         const val KEEP_DAYS = 7
+        /** Towers, neighbours and networks, and where they were heard, stay about three months. */
+        const val RADIO_DAYS = 90
+
+        /** Brings an older database to [TABLES]: [run] changes it, [columns] tells which columns a table has. */
+        internal fun grow(run: (String) -> Unit, columns: (String) -> Set<String>) {
+            for (sql in TABLES) {
+                run(sql.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ").replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS "))
+                val (table, list) = Regex("CREATE TABLE (\\w+)\\((.+)\\)").matchEntire(sql)?.destructured ?: continue
+                val have = columns(table)
+                list.substringBefore(", PRIMARY KEY(").split(", ").filter { it.substringBefore(' ') !in have }.forEach { run("ALTER TABLE $table ADD COLUMN $it") }
+            }
+        }
+
+        /** Forgets radio readings that are too old. Bluetooth is mostly other people's devices, so one day. */
+        internal fun fade(run: (String, Long) -> Unit, now: Long) {
+            run("DELETE FROM seen WHERE last < ?", now - RADIO_DAYS * 86_400_000L)
+            run("DELETE FROM seen WHERE kind = 'ble' AND last < ?", now - 86_400_000L)
+            run("DELETE FROM place WHERE at < ?", now - RADIO_DAYS * 86_400_000L)
+            run("DELETE FROM place WHERE kind = 'ble' AND at < ?", now - 86_400_000L)
+        }
+
         /**
          * Goes up whenever [TABLES] changes. Raised 8 -> 9 to add flow.state (the decrypt disposition of a connection).
          * Raised 9 -> 10 to add the packet offline store (packet, pflow), ble_seen, wifi_link, the nfc read columns
          * (tag, fields, unknown, steps on nfcitem) and flow.link.
          * Raised 10 -> 11 to add pseq.lost: packets dropped for a run but not yet reported to the server, so the gap
          * survives a restart. onUpgrade adds the column (default null; readers and writers treat null as 0).
+         * Raised 11 -> 12 to add place.ta: the timing advance a tower gave at that place, which tells how far off it was
+         * from there. Null for other kinds, for towers that give none, and for places kept before.
          */
-        private const val VERSION = 11
+        private const val VERSION = 12
         /**
          * Every table Backchatter keeps. The ones the live-server work added, for feature code to write:
          *  - ble_seen: one row each time a Bluetooth device is noticed. address, name, dbm (signal), tx (advertised
@@ -174,7 +188,7 @@ class Store private constructor(private val context: Context) :
         CREATE INDEX run_tool ON run(tool, at);
         CREATE TABLE finding(key TEXT PRIMARY KEY, tool TEXT, first INTEGER, last INTEGER, state TEXT, title TEXT, detail TEXT, advice TEXT, settled TEXT);
         CREATE TABLE seen(kind TEXT, key TEXT, first INTEGER, last INTEGER, n INTEGER, lat REAL, lon REAL, data TEXT, PRIMARY KEY(kind, key));
-        CREATE TABLE place(kind TEXT, key TEXT, at INTEGER, lat REAL, lon REAL, level INTEGER);
+        CREATE TABLE place(kind TEXT, key TEXT, at INTEGER, lat REAL, lon REAL, level INTEGER, ta INTEGER);
         CREATE INDEX place_key ON place(kind, key, at);
         CREATE TABLE tag(id TEXT PRIMARY KEY, name TEXT, type TEXT, ndef BLOB, uid TEXT, made INTEGER, changed INTEGER, rev INTEGER, lock INTEGER, written INTEGER);
         CREATE TABLE nfcrec(id INTEGER PRIMARY KEY, name TEXT, start INTEGER, ended INTEGER);
