@@ -233,7 +233,8 @@ def test_usb():
     for host, want in (("allow", "accepted"), ("block", "refused"), ("none", "no_host")):
         with Sim("--host", host) as b:
             ok(b.command("lab.open", seconds=600))
-            ok(b.command("usb.test", **{"as": "keyboard"}))
+            assert b.command("usb.test", **{"as": "keyboard", "port": "usb-c"})["err"] == "bad_request"
+            ok(b.command("usb.test", **{"as": "keyboard", **({"port": "pins"} if host == "block" else {})}))
             phases, end = [], time.monotonic() + 8
             while want not in phases:
                 assert time.monotonic() < end, phases
@@ -244,6 +245,7 @@ def test_usb():
                     continue
                 if k == bcctl.EVENT and e["ev"] == "usb":
                     phases.append(e["phase"])
+                    assert e["port"] == ("pins" if host == "block" else "socket")
             assert phases == ["waiting"] + (["reading"] if host != "none" else []) + [want], phases
             typed = b.command("usb.type")
             assert typed["ok"] == (host == "allow")

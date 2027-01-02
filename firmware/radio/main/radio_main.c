@@ -26,7 +26,11 @@
 static const char *TAG = "radio";
 
 #define RING_BYTES SDR_MEMORY // the sample recorder's memory, unused while frames are queued
+#define RING_FOR_LOGINS (16 * 1024)
 #define BATCH_BYTES 4096
+// What the main chip can surely take. Other frames beyond this are dropped here,
+// where they are counted, so that the link stays free for logins.
+#define OTHER_BYTES_PER_S (400 * 1024)
 #define STATS_MS 250
 
 typedef bc_radio_cfg_t *order_t; // NULL: stop
@@ -83,6 +87,22 @@ static void on_wifi(void *buf, wifi_promiscuous_pkt_type_t type)
         return;
     }
     keep = keep > BC_SNAPLEN ? BC_SNAPLEN : keep;
+    // The last part of the queue is kept for logins: they come once, and heavy
+    // traffic must not push them out.
+    if (!bc_wifi_must_keep(cfg.mode, p->payload, n)) {
+        static int64_t since;
+        static uint32_t bytes;
+        int64_t now = esp_timer_get_time();
+        if (now - since >= 100000) {
+            since = now;
+            bytes = 0;
+        }
+        if (bytes + keep > OTHER_BYTES_PER_S / 10 || xRingbufferGetCurFreeSize(ring) < keep + RING_FOR_LOGINS) {
+            st.lost++;
+            return;
+        }
+        bytes += keep;
+    }
     bc_rec_t r = {
         .source = BC_SRC_WIFI, .channel = (uint8_t)p->rx_ctrl.channel, .rssi = (int8_t)p->rx_ctrl.rssi,
         .flags = keep < n ? BC_REC_TRUNCATED : 0, .t_us = (uint64_t)esp_timer_get_time(),
@@ -125,6 +145,17 @@ static bool wanted(const bc_rec_t *r, const uint8_t *f)
     return true; // the others were filtered on arrival
 }
 
+static bool hand_over(const uint8_t *batch, size_t len)
+{
+    for (int i = 0; i < 20; i++) { // the link can be busy for a moment
+        if (eh_cp_feat_peer_data_send(BC_RADIO_RECORDS, batch, len) == ESP_OK) {
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    return false;
+}
+
 static void sender_task(void *arg)
 {
     static uint8_t batch[BATCH_BYTES];
@@ -141,7 +172,7 @@ static void sender_task(void *arg)
                 st.kept++;
                 st.bytes += r.len;
                 if (used + n > sizeof(batch)) {
-                    if (eh_cp_feat_peer_data_send(BC_RADIO_RECORDS, batch, used) != ESP_OK) {
+                    if (!hand_over(batch, used)) {
                         st.lost += held;
                     }
                     used = held = 0;
@@ -152,7 +183,7 @@ static void sender_task(void *arg)
             }
             vRingbufferReturnItem(ring, item);
         } else {
-            if (used && eh_cp_feat_peer_data_send(BC_RADIO_RECORDS, batch, used) != ESP_OK) {
+            if (used && !hand_over(batch, used)) {
                 st.lost += held;
             }
             used = held = 0;
