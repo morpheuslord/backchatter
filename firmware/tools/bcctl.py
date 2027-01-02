@@ -14,6 +14,7 @@
   bcctl.py PORT sdr.capture center_hz=2440000000 rate_hz=16000000 samples=16380 --iq take.cs16
   bcctl.py PORT usb.test as=keyboard --for 15
   bcctl.py PORT radio.update
+  bcctl.py PORT log --for 40          what the board says about itself, to find a fault
 
 Needs pyserial. See ../PROTOCOL.md for every command.
 """
@@ -180,6 +181,20 @@ class Pcap:
             self.file.close()
 
 
+def watch(board, seconds):
+    """Shows what the board says about itself. Nothing is started."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        try:
+            kind, body = board.inbox.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        if kind == LOG:
+            print(body.decode(errors="replace").rstrip())
+        elif kind == EVENT:
+            print(json.dumps(body))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("port")
@@ -200,7 +215,16 @@ def main():
     seconds = min(args.seconds, 890)
 
     board = Board(args.port)
-    print(json.dumps(board.connect()))
+    hello = board.connect()
+    print(json.dumps(hello))
+    if args.op == "log":
+        watch(board, seconds)
+        return board.close()
+    for _ in range(30): # opening the port can restart the board, and old radio firmware takes 15 s to recognise
+        if args.op != "radio.update" or hello["radio"]["state"] != "starting":
+            break
+        time.sleep(1)
+        hello = board.command("hello")
     job = args.op not in NO_LAB
     if job:
         print(json.dumps(board.command("lab.open", seconds=seconds + 10)))

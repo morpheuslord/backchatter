@@ -900,7 +900,8 @@ static err_t run_command(bc_ctl_t *c, const char *op, const cJSON *in, cJSON *ou
             return FAIL("busy", "Stop the running job first");
         }
         if (c->radio == BC_RADIO_STARTING || c->radio == BC_RADIO_OFFLINE) {
-            return FAIL("radio_offline", "The radio chip is not answering");
+            return FAIL("radio_offline", c->radio == BC_RADIO_STARTING ? "The radio chip is still starting, try again in 15 seconds"
+                                                                       : "The radio chip is not answering");
         }
         if (!c->ops.radio_update(c->ops.ctx)) {
             return FAIL("failed", "No radio firmware is stored on the board");

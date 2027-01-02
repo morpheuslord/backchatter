@@ -171,13 +171,15 @@ unhappy paths.
   the radio parsers, the rules for sending, the RC522 driver against a pretend reader
   and pretend tags, the display's screens, the spectrum calculation, and the whole protocol between the simulator and a separate
   Python client. The parsers are fuzzed with memory checks on.
-- **Never run:** everything that touches hardware. That is the serial port, the link
-  between the two chips, everything by radio, the RC522, the display, the radio update
-  and the USB test.
+- **On a real Nano (2 January 2027):** the serial port and the RC522. It read a whole
+  MIFARE Classic card.
+- **Never seen working on a board:** the link between the two chips, the radio update,
+  everything by radio, writing to cards, the display and the USB test.
 
 First things to check on the board, in order:
 
-1. `hello` answers, and `radio.state` is `outdated`, which means the two chips talk.
+1. `hello` answers, and after up to 15 seconds `radio.state` is `outdated`, which means the
+   two chips talk. If it is `offline`, `tools/bcctl.py PORT log --for 40` shows where the link stops.
 2. `radio.update` finishes and `radio.state` becomes `ready`.
 3. `wifi.survey` lists your own network.
 4. `hello` shows the reader and the display under `parts`, if you wired them.

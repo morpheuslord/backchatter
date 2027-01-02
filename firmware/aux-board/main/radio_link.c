@@ -6,6 +6,7 @@
 #include "eh_host.h"
 #include "eh_host_core.h"
 #include "eh_host_feat_peer_data.h"
+#include "eh_host_mcu_transport_state.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_system.h"
@@ -33,6 +34,7 @@ typedef struct {
 
 static QueueHandle_t orders;
 static uint32_t running_major, running_minor;
+static const char *problem; // why the last connection failed
 
 static void on_records(uint32_t id, const uint8_t *data, size_t len, void *ctx)
 {
@@ -65,9 +67,15 @@ static const esp_partition_t *find_bundle(bundle_t *b)
 
 static bool connect_radio(void)
 {
-    if (eh_host_init(NULL) != 0 || eh_host_connect_to_slave() != 0) {
+    problem = "the link did not start";
+    if (eh_host_init(NULL) != 0) {
         return false;
     }
+    if (eh_host_connect_to_slave() != 0) {
+        problem = eh_host_mcu_transport_state_is_rx_ready() ? "the chip is there but sends no greeting" : "no chip found on the SDIO wires";
+        return false;
+    }
+    ESP_LOGI(TAG, "the chip greeted us, asking for its version");
     char running[40] = "";
     esp_hosted_app_desc_t app = {0};
     eh_host_coprocessor_fwver_t v = {0};
@@ -81,8 +89,11 @@ static bool connect_radio(void)
     if (ours) {
         snprintf(running, sizeof(running), "%.31s", app.version + strlen(BC_RADIO_PREFIX));
     } else if (!running[0]) {
-        return false; // connected, but it answers nothing
+        // Boards ship with firmware from 2024 that greets us and can be updated,
+        // but drops this question without an answer.
+        snprintf(running, sizeof(running), "unknown");
     }
+    ESP_LOGI(TAG, "it runs %s%s", ours ? "our firmware " : "other firmware, version ", running);
     if (!ours || strcmp(running, BC_FW_VERSION)) {
         post_radio_state(BC_RADIO_OUTDATED, running);
         return true;
@@ -90,6 +101,7 @@ static bool connect_radio(void)
     if (eh_host_peer_data_register(BC_RADIO_RECORDS, on_records, NULL) != ESP_OK
             || eh_host_peer_data_register(BC_RADIO_IQ, on_iq, NULL) != ESP_OK
             || eh_host_peer_data_register(BC_RADIO_STATS, on_stats, NULL) != ESP_OK) {
+        problem = "our message channel did not open";
         return false;
     }
     post_radio_state(BC_RADIO_READY, running);
@@ -111,7 +123,9 @@ static bool write_image(const esp_partition_t *p, const bundle_t *b)
         ESP_LOGE(TAG, "stored radio firmware is damaged");
         return false;
     }
-    if (eh_host_cp_ota_begin() != ESP_OK) {
+    esp_err_t err = eh_host_cp_ota_begin(); // erases the slot, which takes seconds
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "the radio chip did not start the update: %s", esp_err_to_name(err));
         return false;
     }
     int shown = -1;
@@ -121,13 +135,15 @@ static bool write_image(const esp_partition_t *p, const bundle_t *b)
             ESP_LOGE(TAG, "radio update stopped at byte %u", (unsigned)at);
             return false;
         }
+        vTaskDelay(pdMS_TO_TICKS(10)); // ESP-Hosted's own updater pauses too, for stability
         int percent = (int)((at + n) * 100 / b->size);
         if (percent != shown) {
             post_update(BC_UPDATE_WRITING, percent);
             shown = percent;
         }
     }
-    if (eh_host_cp_ota_end() != ESP_OK) {
+    if ((err = eh_host_cp_ota_end()) != ESP_OK) {
+        ESP_LOGE(TAG, "the radio chip refused the finished image: %s", esp_err_to_name(err));
         return false;
     }
     // Older factory firmware switches images at the end step and has no
@@ -153,8 +169,9 @@ static void radio_task(void *arg)
 {
     while (!connect_radio()) {
         post_radio_state(BC_RADIO_OFFLINE, NULL);
-        ESP_LOGW(TAG, "no answer from the radio chip, trying again in 15 s");
         eh_host_deinit();
+        vTaskDelay(pdMS_TO_TICKS(100)); // let the lines before this one out
+        ESP_LOGW(TAG, "%s, trying again in 15 s", problem);
         vTaskDelay(pdMS_TO_TICKS(15000));
     }
     for (;;) {
