@@ -6,22 +6,23 @@ A [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) on the 
 
     The firmware compiles for both chips and passes its tests in a simulator. Nothing that touches hardware has been tried.
 
-| Tool | What it does | Runs from |
-|---|---|---|
-| Wi-Fi survey | Lists networks on the 2.4 GHz channels | App, computer |
-| Wi-Fi capture | Records every frame to or from one network you name | App, computer |
-| Wi-Fi devices | Lists phones and gadgets, the network each uses, and the networks they ask for | Computer |
-| Wi-Fi monitor | Records everything on one or more channels | Computer |
-| Wi-Fi sending | Sends probes, test beacons and your own frames, and records the answers | Computer |
-| Zigbee and Thread survey, capture | Lists networks on channels 11 to 26, and records one you name | App, computer |
-| Bluetooth LE | Finds devices, lists what one offers, and sends a broadcast of your own | Computer |
-| RFID | Finds, reads and writes 13.56 MHz tags. Needs an [RC522 reader](wiring.md#rc522-reader) | Computer |
-| Radio spectrum | Shows signal strength around 2.4 GHz, or records raw samples. Experimental | Computer |
-| USB policy test | Poses as a keyboard, drive or serial port, and reports whether your computer allowed it | App, computer |
+| Tool | What it does |
+|---|---|
+| Wi-Fi networks | Lists networks on the 2.4 GHz channels, and records every frame to or from one you name |
+| Wi-Fi devices | Lists phones and gadgets, the network each uses, and the networks they ask for |
+| Monitor mode | Records everything on one or more channels |
+| Send packets | Sends probes, test beacons and your own frames, and records the answers |
+| Zigbee and Thread | Lists networks on channels 11 to 26, and records one you name |
+| Bluetooth LE | Finds devices, lists what one offers, and sends a broadcast of your own |
+| RFID cards | Finds, reads and writes 13.56 MHz tags. Needs an [RC522 reader](wiring.md#rc522-reader) |
+| Spectrum | Shows signal strength around 2.4 GHz, or records raw samples. Experimental |
+| USB rules test | Poses as a keyboard, drive or serial port, and reports whether your computer allowed it |
 
-In the app, the board is under **Tools**, in the Lab. The tools marked **Computer** are new in firmware 1.0.1. They run [from a computer](computer.md) until the app has pages for them.
+In the app, open **Tools**, then **Aux board**. It is in the Lab, so it asks for your fingerprint first. Wi-Fi devices, monitor mode, sending, Bluetooth, RFID cards and the spectrum need version 1.0.1 of both the app and the firmware. All tools also run [from a computer](computer.md).
 
 Start with [Flash the board](flash.md). The reader and a [small display with a knob](wiring.md#hw-787ab-display) are optional. Captured frames are saved as PCAP, so they open in Wireshark.
+
+**On its pins**, on the same page, shows whether the reader and the display are plugged in. A job you start with the display's knob shows in the app too.
 
 ## What it refuses
 
@@ -32,7 +33,7 @@ The board enforces these itself, whatever the app or computer asks for.
 - **Bluetooth:** it never pairs and never writes to a device. Broadcasts that open pairing windows on other people's devices are refused.
 - **Zigbee, Thread and raw samples:** receive only.
 - **Tags:** it writes only to the tag whose ID you name. The block with the ID, lock pages and password pages are refused.
-- **USB test:** the keyboard types one fixed line, `BACKCHATTER USB TEST`, and never presses Enter. The drive is read-only.
+- **USB rules test:** the keyboard types one fixed line, `BACKCHATTER USB TEST`, and never presses Enter. The drive is read-only.
 
 ## What it can't do
 

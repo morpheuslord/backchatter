@@ -47,6 +47,8 @@ Open **Tools**, then **RFID and radio**. It has three tabs:
 
 From **Library**, you can write a saved tag to a blank one, or show it from this phone. Both work at 13.56 MHz only. Nothing is written or sent at other frequencies, because that needs hardware Backchatter doesn't support.
 
+To read a MIFARE or NTAG card block by block, use the [add-on board](../board/index.md) with an [RC522 reader](../board/wiring.md#rc522-reader).
+
 Cards at other frequencies need a reader on the USB-C port. Cheap readers that type the card number like a keyboard work: tap **See the whole spectrum**, then the keyboard symbol, and hold a card to the reader. While that page is open, it records everything a plugged-in keyboard types, so don't type a password there.
 
 Smart card readers and software radios, such as an RTL-SDR, are recognised but can't be used yet.

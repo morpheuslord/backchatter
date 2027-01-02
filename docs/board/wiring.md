@@ -46,7 +46,7 @@ Turn the knob to choose. **CONFIRM** starts or stops, and **BACK** goes back. Th
 
 ## Check it
 
-`tools/bcctl.py /dev/ttyACM0 hello` lists what the board found under `parts`. `null` means that the part isn't there.
+In the app, **Aux board** shows both parts under **On its pins**. From a computer, `tools/bcctl.py /dev/ttyACM0 hello` lists what the board found under `parts`. `null` means that the part isn't there.
 
 ## USB test cable
 

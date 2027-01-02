@@ -60,7 +60,7 @@ The Lab opens with your fingerprint for 15 minutes, or until the screen goes off
 
 | Tool | What it does |
 |---|---|
-| [Aux board](../board/index.md) | Runs the add-on board's radio captures and USB test |
+| [Aux board](../board/index.md) | Runs the add-on board: Wi-Fi, Bluetooth, Zigbee, RFID cards, spectrum and USB test |
 | USB-C | Shows what a stick, cable or adapter says it is, and warns when it could also type or carry your traffic |
 | Shell | A command line without internet, root or a view of your files |
 
