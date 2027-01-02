@@ -1,6 +1,7 @@
 // USB policy test. Presents one harmless device to the computer under test on
-// the full-speed port: D- on GPIO26, D+ on GPIO27. Do not connect that cable's
-// 5 V wire, because the board already has power from the phone.
+// the USB-A socket (high speed), or on the header pins: D- on GPIO26, D+ on
+// GPIO27 (full speed). The cable's 5 V wire must be cut either way: the board
+// has power from the phone, and the socket always puts out 5 V of its own.
 #include "board.h"
 #include "class/hid/hid_device.h"
 #include "esp_log.h"
@@ -15,6 +16,8 @@ static const char *TAG = "usb_test";
 
 // The only thing the keyboard can ever type. No Enter, so nothing runs.
 static const char MARKER[] = "BACKCHATTER USB TEST";
+
+#define PORT (cfg.pins ? 0 : 1) // the chip's two USB controllers
 
 static usb_phy_handle_t phy;
 static bc_usb_cfg_t cfg;
@@ -40,21 +43,53 @@ uint8_t const *tud_descriptor_device_cb(void)
 
 static uint8_t const hid_report[] = {TUD_HID_REPORT_DESC_KEYBOARD()};
 
+// Packet sizes and timing depend on the speed the computer chose.
+static uint8_t const *describe(bool high, uint8_t type)
+{
+    static uint8_t d[TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN];
+    uint16_t bulk = high ? 512 : 64;
+    uint8_t const keyboard[] = {
+        TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN, 0, 100),
+        TUD_HID_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_KEYBOARD, sizeof(hid_report), 0x81, CFG_TUD_HID_EP_BUFSIZE, high ? 7 : 8),
+    };
+    uint8_t const storage[] = {
+        TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_MSC_DESC_LEN, 0, 100),
+        TUD_MSC_DESCRIPTOR(0, 0, 0x01, 0x81, bulk),
+    };
+    uint8_t const serial[] = {
+        TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN, 0, 100),
+        TUD_CDC_DESCRIPTOR(0, 0, 0x81, 8, 0x02, 0x82, bulk),
+    };
+    switch (cfg.as) {
+    case BC_USB_KEYBOARD: memcpy(d, keyboard, sizeof(keyboard)); break;
+    case BC_USB_STORAGE: memcpy(d, storage, sizeof(storage)); break;
+    default: memcpy(d, serial, sizeof(serial)); break;
+    }
+    d[1] = type;
+    return d;
+}
+
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index)
 {
-    static uint8_t const keyboard[] = {
-        TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN, 0, 100),
-        TUD_HID_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_KEYBOARD, sizeof(hid_report), 0x81, CFG_TUD_HID_EP_BUFSIZE, 10),
+    return describe(tud_speed_get() == TUSB_SPEED_HIGH, TUSB_DESC_CONFIGURATION);
+}
+
+// What we would be at the other speed. Computers ask on the fast port only.
+uint8_t const *tud_descriptor_other_speed_configuration_cb(uint8_t index)
+{
+    return cfg.pins ? NULL : describe(tud_speed_get() != TUSB_SPEED_HIGH, TUSB_DESC_OTHER_SPEED_CONFIG);
+}
+
+uint8_t const *tud_descriptor_device_qualifier_cb(void)
+{
+    static tusb_desc_device_qualifier_t q;
+    tusb_desc_device_t const *d = (tusb_desc_device_t const *)tud_descriptor_device_cb();
+    q = (tusb_desc_device_qualifier_t){
+        .bLength = sizeof(q), .bDescriptorType = TUSB_DESC_DEVICE_QUALIFIER, .bcdUSB = d->bcdUSB,
+        .bDeviceClass = d->bDeviceClass, .bDeviceSubClass = d->bDeviceSubClass, .bDeviceProtocol = d->bDeviceProtocol,
+        .bMaxPacketSize0 = d->bMaxPacketSize0, .bNumConfigurations = 1,
     };
-    static uint8_t const storage[] = {
-        TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_MSC_DESC_LEN, 0, 100),
-        TUD_MSC_DESCRIPTOR(0, 0, 0x01, 0x81, 64),
-    };
-    static uint8_t const serial[] = {
-        TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN, 0, 100),
-        TUD_CDC_DESCRIPTOR(0, 0, 0x81, 8, 0x02, 0x82, 64),
-    };
-    return cfg.as == BC_USB_KEYBOARD ? keyboard : cfg.as == BC_USB_STORAGE ? storage : serial;
+    return cfg.pins ? NULL : (uint8_t const *)&q;
 }
 
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
@@ -205,20 +240,20 @@ bool usb_test_start(const bc_usb_cfg_t *c)
         return false;
     }
     usb_phy_config_t p = {
-        .controller = USB_PHY_CTRL_OTG, .target = USB_PHY_TARGET_INT,
-        .otg_mode = USB_OTG_MODE_DEVICE, .otg_speed = USB_PHY_SPEED_FULL,
+        .controller = USB_PHY_CTRL_OTG, .target = cfg.pins ? USB_PHY_TARGET_INT : USB_PHY_TARGET_UTMI,
+        .otg_mode = USB_OTG_MODE_DEVICE, .otg_speed = cfg.pins ? USB_PHY_SPEED_FULL : USB_PHY_SPEED_HIGH,
     };
     if (usb_new_phy(&p, &phy) != ESP_OK) {
         ESP_LOGE(TAG, "USB port did not start");
         return false;
     }
-    tusb_rhport_init_t init = {.role = TUSB_ROLE_DEVICE, .speed = TUSB_SPEED_FULL};
-    if (!tusb_rhport_init(0, &init)) {
+    tusb_rhport_init_t init = {.role = TUSB_ROLE_DEVICE, .speed = cfg.pins ? TUSB_SPEED_FULL : TUSB_SPEED_HIGH};
+    if (!tusb_rhport_init(PORT, &init)) {
         usb_del_phy(phy);
         return false;
     }
     if (xTaskCreatePinnedToCore(usb_task, "usb_test", 4096, NULL, 9, NULL, 0) != pdPASS) {
-        tusb_deinit(0);
+        tusb_deinit(PORT);
         usb_del_phy(phy);
         return false;
     }
@@ -231,7 +266,7 @@ void usb_test_stop(void)
     xSemaphoreTake(stopped, portMAX_DELAY);
     tud_disconnect();
     vTaskDelay(pdMS_TO_TICKS(20));
-    tusb_deinit(0);
+    tusb_deinit(PORT);
     usb_del_phy(phy);
 }
 

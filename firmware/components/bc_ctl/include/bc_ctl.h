@@ -18,6 +18,7 @@ typedef enum { BC_UPDATE_WRITING, BC_UPDATE_RESTARTING, BC_UPDATE_FAILED } bc_up
 
 typedef struct {
     bc_usb_as_t as;
+    bool pins; // the header pins instead of the USB-A socket
     uint16_t vid, pid;
     char maker[32], product[32], serial[32];
 } bc_usb_cfg_t;

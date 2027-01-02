@@ -4,7 +4,7 @@ Turns a Waveshare ESP32-P4-NANO into Backchatter's add-on board. The phone
 plugs into the board's USB-C port, tells it what to do, and gets live status
 and captured frames back.
 
-**On a real board, only the connection and reading a card with the RC522 have been seen working so far.** See [What is tested](#what-is-tested).
+**On a real board, the connection, reading a card with the RC522, the radio update, the Wi-Fi and Bluetooth scans and recording radio samples have been seen working so far.** See [What is tested](#what-is-tested).
 
 | Tool | What it does |
 |---|---|
@@ -111,7 +111,20 @@ These hold even if the app misbehaves.
 
 ## USB test cable
 
-Cut a USB cable, or use a USB breakout, and connect it to the header:
+The test uses the board's **USB-A socket**. The USB-C port can't do it: it leads
+to a serial chip, not to the main chip.
+
+Use a USB-A to USB-A cable with its **red (5 V) wire cut**. Leave white, green
+and black connected. Plug one end into the socket and the other into the
+computer under test, then start the test.
+
+**Never use an A-to-A cable with the red wire intact.** The socket always puts
+out 5 V and the firmware can't switch that off, so the board would push power into
+the computer's port. Its power switch (DIO7003, according to Waveshare's
+circuit diagrams) only stops current flowing back in, and only once the
+computer's side is about 0.2 V higher. It does not stop current flowing out.
+
+Without such a cable, use the header pins and start the test with `port=pins`:
 
 | Cable | Header |
 |---|---|
@@ -119,10 +132,6 @@ Cut a USB cable, or use a USB breakout, and connect it to the header:
 | D+ (green) | GPIO27 |
 | Ground (black) | GND |
 | 5 V (red) | **leave unconnected** |
-
-The phone already powers the board. Connecting the computer's 5 V as well would
-tie two power supplies together. The same applies to the USB-A socket, which is
-why this firmware does not use it.
 
 ## Build
 
@@ -174,10 +183,12 @@ unhappy paths.
   the radio parsers, the rules for sending, the RC522 driver against a pretend reader
   and pretend tags, the display's screens, the spectrum calculation, and the whole protocol between the simulator and a separate
   Python client. The parsers are fuzzed with memory checks on.
-- **On a real Nano (2 January 2027):** the serial port and the RC522. It read a whole
-  MIFARE Classic card.
-- **Never seen working on a board:** the link between the two chips, the radio update,
-  everything by radio, writing to cards, the display and the USB test.
+- **On a real Nano (2 January 2027):** the serial port, the RC522 (it read a whole
+  MIFARE Classic card), the link between the two chips, the radio update, the
+  Wi-Fi and Bluetooth scans, and recording radio samples. Whether the samples show real signals is not checked.
+- **Never seen working on a board:** Wi-Fi capture, monitor mode, all sending,
+  reading a Bluetooth device, Zigbee, the live spectrum, writing to cards, the display and
+  the USB test.
 
 First things to check on the board, in order:
 

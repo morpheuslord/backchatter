@@ -8,7 +8,7 @@
 #define CFG_TUSB_MEM_ALIGN __attribute__((aligned(4)))
 
 #define CFG_TUD_ENABLED 1
-#define CFG_TUD_MAX_SPEED OPT_MODE_FULL_SPEED // the header pins are full speed
+#define CFG_TUD_MAX_SPEED OPT_MODE_HIGH_SPEED // the USB-A socket; the header pins are full speed
 #define CFG_TUD_DWC2_SLAVE_ENABLE 1
 #define CFG_TUD_DWC2_DMA_ENABLE 0
 #define CFG_TUD_ENDPOINT0_SIZE 64
@@ -18,5 +18,5 @@
 #define CFG_TUD_MSC 1
 #define CFG_TUD_MSC_EP_BUFSIZE 512
 #define CFG_TUD_CDC 1
-#define CFG_TUD_CDC_RX_BUFSIZE 64
-#define CFG_TUD_CDC_TX_BUFSIZE 64
+#define CFG_TUD_CDC_RX_BUFSIZE 512
+#define CFG_TUD_CDC_TX_BUFSIZE 512
