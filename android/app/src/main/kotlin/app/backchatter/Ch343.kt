@@ -54,6 +54,9 @@ class Ch343(manager: UsbManager, device: UsbDevice) : Wire {
         if (usb.controlTransfer(0x21, 0x20, 0, control?.id ?: data.id, b, b.size, 1000) < 0) throw IOException("The board’s port didn’t take the speed")
     }
 
+    /** The same order as Espressif's own tool: the second line holds the chip's reset, the first would pick its loader. */
+    override fun restart() { lines(2); Thread.sleep(100); lines(0); Thread.sleep(50); if (lines(3) < 0) throw IOException("The cable is gone") }
+
     /** Holds the lock while it waits, so that the port is never closed under a read. */
     override fun read(into: ByteArray, ms: Int): Int = synchronized(requests) {
         if (!open) return -1

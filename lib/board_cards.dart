@@ -143,26 +143,35 @@ class CardPage extends StatefulWidget {
 class _CardPageState extends State<CardPage> {
   Rec? card;
   bool all = false;
+  String as = 'hex';
+  /// The blocks with NFC data, and what it says.
+  Set<int> nfc = const {};
+  String? says;
 
-  Future<void> load() async { await attempt(context, () async { final s = await Phone.ask<String>('board.card', widget.name); if (mounted && s != null) setState(() => card = Rec.from(jsonDecode(s) as Map)); }); }
+  Future<void> load() async { await attempt(context, () async { final s = await Phone.ask<String>('board.card', widget.name); if (mounted && s != null) await keep(Rec.from(jsonDecode(s) as Map)); }); }
+  Future<void> keep(Rec k) async {
+    final m = message(k), l = m == null ? null : await Phone.ask<List>('board.ndef', _hex2(m.bytes));
+    if (mounted) setState(() { card = k; nfc = m?.blocks ?? const {}; says = l?.last as String?; });
+  }
 
   @override
   Widget build(BuildContext context) => BenchPage(title: 'Card', needs: 'rfid.read', build: (context, chip, b) {
     final k = card;
     if (k == null) { if (_asked != widget.name) { _asked = widget.name; WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) load(); }); } return Page(title: 'Card', actions: [chip], children: const []); }
-    final t = context.t, l = recs(k['read']), classic = k['block_bytes'] == 16, known = <String>{for (final x in l) if (x['key'] != null) x['key'] as String}, full = l.where((x) => x['data'] != null && !RegExp(r'^0*$').hasMatch(x['data'] as String)).toList(), shown = all ? l : full.take(24).toList();
+    final t = context.t, l = recs(k['read']), classic = k['block_bytes'] == 16, known = <String>{for (final x in l) if (x['key'] != null) x['key'] as String}, full = l.where((x) => x['data'] != null && !RegExp(r'^0*$').hasMatch(x['data'] as String)).toList(), visible = all ? l : full.take(24).toList();
     int? last;
     return Page(title: cardName(k['type']), actions: [chip], bottom: _bar(context, [Btn('Write to a card', () => context.go(WritePage(k)), icon: LucideIcons.penLine, wide: true)]), children: [
       if (b.runsOne({'rfid.write'})) Note(onReader(b, k['uid'] as String), state: 'wait', icon: LucideIcons.nfc),
       const SizedBox(height: 8), _CardMap(k),
-      Facts([('ID', k['uid'] as String), ('Type', cardName(k['type'])), ('Read', k['at'] == null ? null : when(k['at'] as int)), ('Keys', known.join(', ')), ('ATQA, SAK', [?k['atqa'], ?k['sak']].join(', '))]),
+      Facts([('ID', k['uid'] as String), ('Type', cardName(k['type'])), ('Read', k['at'] == null ? null : when(k['at'] as int)), ('Keys', known.join(', ')), ('NFC data', says), ('ATQA, SAK', [?k['atqa'], ?k['sak']].join(', '))]),
       ?_ended(context, {'rfid.write'}),
       Head(all ? 'All blocks' : 'Blocks with something in them', note: '${all ? l.length : full.length}', link: all ? 'Filled only' : 'Show all', onLink: () => setState(() => all = !all)),
-      for (final x in shown) ...[
+      Chips(_forms, as, (v) => setState(() => as = v)), const SizedBox(height: 4),
+      for (final x in visible) ...[
         if (classic && sectorOf(x['block'] as int) != last) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 0), child: Text('Sector ${last = sectorOf(x['block'] as int)}', style: sans(12.5, c: t.dim))),
         _block(k, x),
       ],
-      if (!all && full.length > shown.length) Line(title: 'Show all ${l.length} blocks', onTap: () => setState(() => all = true)),
+      if (!all && full.length > visible.length) Line(title: 'Show all ${l.length} blocks', onTap: () => setState(() => all = true)),
       const Head('This copy'),
       Line(icon: LucideIcons.download, title: 'Save as a card image', sub: 'For Proxmark, libnfc and other tools. Needs every block and key', onTap: () async { if (await attempt(context, () => Phone.ask('board.image', widget.name)) && context.mounted) context.say('Saved to Downloads'); }),
       Line(icon: LucideIcons.share2, title: 'Share as JSON', sub: 'Holds the card’s keys. Puts a copy in Downloads first', onTap: () => attempt(context, () => Phone.ask('board.share', widget.name))),
@@ -173,12 +182,19 @@ class _CardPageState extends State<CardPage> {
   String? _asked;
 
   Widget _block(Rec k, Rec x) {
-    final n = x['block'] as int, d = x['data'] as String?, keys = k['block_bytes'] == 16 && isTrailer(n), words = d == null || keys ? null : wordsOf(d);
+    final n = x['block'] as int, d = x['data'] as String?, named = blockName(k, n, nfc), words = d == null || named != null || as == 'text' ? null : wordsOf(d), b = d == null ? const <int>[] : unhex(d), row = as == 'bin' ? 4 : 8;
     return Line(
-      lead: Text('$n', style: mono(13, c: context.t.dim)), title: d == null ? 'Closed. None of the keys opened it' : d.length == 32 ? '${_spaced(d.substring(0, 16))}\n${_spaced(d.substring(16))}' : _spaced(d), data: d != null, lines: 4,
-      sub: n == 0 && k['block_bytes'] == 16 ? 'The maker’s block' : keys ? 'Keys and access rules' : words == null ? null : '“$words”', end: const SizedBox(), onTap: d != null && writable(k, n) ? () => _edit(k, x) : null,
+      lead: Text('$n', style: mono(13, c: context.t.dim)), title: d == null ? 'Closed. None of the keys opened it' : as == 'text' ? shown(b, as) : [for (var i = 0; i < b.length; i += row) shown(b.skip(i).take(row).toList(), as)].join('\n'), data: d != null, lines: 8,
+      sub: named ?? (words == null ? null : '“$words”'), end: const SizedBox(), onTap: d == null ? null : () => _look(k, x),
     );
   }
+
+  Future<void> _look(Rec k, Rec x) => sheet(context, 'Block ${x['block']}', (_) => [StatefulBuilder(builder: (c, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Chips(_forms, as, (v) { set(() => as = v); setState(() {}); }), const SizedBox(height: 6),
+    Bits(taken(k, x, nfc), as),
+    if (nfc.contains(x['block']) && says != null) _say(c, 'The whole NFC data says: $says'),
+    if (writable(k, x['block'] as int)) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: Row(children: [Btn('Change this block', () { Navigator.pop(c); _edit(k, x); }, icon: LucideIcons.penLine, wide: true)])),
+  ]))]);
 
   Future<void> _edit(Rec k, Rec x) async {
     final c = TextEditingController(text: _spaced(x['data'] as String)), size = k['block_bytes'] as int;
@@ -191,7 +207,7 @@ class _CardPageState extends State<CardPage> {
     final lot = lots(k, k['uid'] as String, only: [{...x, 'data': v}]).single;
     Rec? e;
     await attempt(context, () async => e = await Bench.it.run('rfid.write', name: k['uid'] as String, args: {'uid': k['uid'], 'blocks': lot.blocks, 'key': ?lot.key, 'key_type': ?lot.type}));
-    if (e?['result'] == 'done' && mounted) setState(() => card = {...k, 'read': [for (final b in recs(k['read'])) b['block'] == x['block'] ? {...b, 'data': v} : b]});
+    if (e?['result'] == 'done' && mounted) await keep({...k, 'read': [for (final b in recs(k['read'])) b['block'] == x['block'] ? {...b, 'data': v} : b]});
   }
 }
 

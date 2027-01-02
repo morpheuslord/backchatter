@@ -21,6 +21,9 @@ object Board {
     /** none, wrong, ask, opening, silent, blank, version, ready */
     @Volatile private var at = "none"
     private var talk: Talk? = null
+    /** The open port while the app only listens, because the board doesn't answer or runs something else. */
+    private var ear: Talk? = null
+    private val serial = Serial()
     private var device = ""
     private var store: Store? = null
     /** Where captures are kept. */
@@ -33,8 +36,7 @@ object Board {
     private var status = emptyMap<String, Any?>()
     private var progress = emptyMap<String, Any?>()
     private var usb = emptyMap<String, Any?>()
-    private var update: Int? = null
-    private var updateFailed = false
+    private var upgrade: Upgrade? = null
     private val finds = Finds()
     private val recent = ArrayDeque<Map<String, Any?>>()
     private val rain = ArrayDeque<List<Long>>()
@@ -71,10 +73,20 @@ object Board {
             "board.stop" -> { ask("job.stop", ms = 4000); null }
             "board.chip" -> { a.needLab(); ask("display.chip", mapOf("chip" to call.arguments as String)); null }
             "board.card" -> { a.needLab(); file(a, call.arguments as String).readText() }
+            // What the NFC data of a card says, in words.
+            "board.ndef" -> { a.needLab(); runCatching { NdefCode.sum(Finds.bytes(call.arguments as String)).toList() }.getOrNull() }
             "board.image" -> { a.needLab(); image(a, call.arguments as String); null }
             "board.type" -> { a.needLab(); ask("usb.type"); null }
-            "board.update" -> { a.needLab(); synchronized(lock) { update = 0; updateFailed = false }; try { ask("radio.update", ms = 4000) } catch (e: Cant) { synchronized(lock) { update = null }; throw e }; dirty = true; null }
+            "board.update" -> { a.needLab(); if (upgrade?.runs == true) throw Cant("The update is already running"); synchronized(lock) { upgrade = Upgrade(Talk.now()) }; try { ask("radio.update", ms = 4000) } catch (e: Cant) { synchronized(lock) { upgrade = null }; throw e }; dirty = true; null }
             "board.close" -> { shut(); null }
+            "board.log" -> { a.needLab(); mapOf("rows" to serial.after((call.arguments as Number).toLong()), "ear" to ear?.baud, "at" to at) }
+            "board.listen" -> { a.needLab(); listen(a, call.arguments as Int); state(a) }
+            "board.hush" -> { hush(); null }
+            "board.restart" -> { a.needLab(); restart(); null }
+            "board.say" -> { a.needLab(); say(call.arguments as String); null }
+            "board.log.text" -> { a.needLab(); serial.text() }
+            "board.log.save" -> { a.needLab(); val name = "Board serial${SimpleDateFormat(" yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}.txt"; down(a, name) { it.write(serial.text().toByteArray()) }; name }
+            "board.log.clear" -> { a.needLab(); serial.clear(); null }
             "board.files" -> { a.needLab(); files(a) }
             "board.save" -> { a.needLab(); save(a, call.arguments as String); null }
             "board.share" -> { a.needLab(); share(a, call.arguments as String); null }
@@ -93,25 +105,57 @@ object Board {
 
     @Synchronized private fun open(a: MainActivity) {
         if (talk != null && at == "ready") return
-        shut()
+        shut(); hush()
         look(a)
         val d = Usb.manager(a).deviceList.values.firstOrNull(Ch343::fits) ?: return
         if (!Usb.allowed(a, d)) { at = "ask"; return }
         at = "opening"; Live.tell("board", state(a))
-        val t = try { Talk(Ch343(Usb.manager(a), d), ::event, ::packet, ::gone, ::samples) } catch (e: IOException) { at = "plugged"; throw Cant(e.message ?: "The board’s port didn’t open") }
+        val t = try { Talk(Ch343(Usb.manager(a), d), ::event, ::packet, ::gone, ::samples, serial) } catch (e: IOException) { at = "plugged"; throw Cant(e.message ?: "The board’s port didn’t open") }
         synchronized(lock) { clear(); talk = t; device = d.deviceName }
+        serial.add("note", "Opened at ${Talk.SLOW} baud, looking for the Backchatter firmware")
         said(false, "hello")
-        val h = t.hello()
+        // A board that hangs gets its reset button pressed.
+        val h = t.hello(4) ?: if (t.foreign > 0) null else { serial.add("note", "No answer. Restarting the board"); runCatching { t.restart() }; t.hello() }
         if (h == null) {
             at = if (t.foreign > 0) "version" else if (t.bytes > 0) "blank" else "silent"
             synchronized(lock) { if (talk === t) talk = null }
             t.close()
+            serial.add("note", "No answer from the Backchatter firmware. Closed")
             return
         }
         synchronized(lock) { greeted(h) }
         at = "ready"
         watch(a, t)
         unlock(a)
+    }
+
+    /** Opens the port without asking the board anything, so its own words can be read whatever runs on it. */
+    @Synchronized private fun listen(a: MainActivity, baud: Int) {
+        if (baud !in SPEEDS) throw Cant("The board doesn’t use that speed")
+        if (talk != null && upgrade?.runs == true) throw Cant("The radio update is running. Wait until it ends.")
+        shut(); hush(); look(a)
+        val d = Usb.manager(a).deviceList.values.firstOrNull(Ch343::fits) ?: return
+        if (!Usb.allowed(a, d)) { at = "ask"; return }
+        val e = try { Talk(Ch343(Usb.manager(a), d), {}, {}, ::gone, {}, serial, baud) } catch (e: IOException) { throw Cant(e.message ?: "The board’s port didn’t open") }
+        synchronized(lock) { ear = e; device = d.deviceName }
+        serial.add("note", "Listening at $baud baud")
+        thread(name = "board ear", isDaemon = true) { while (ear === e) { if (a.lab == 0L || a.isDestroyed) hush(); Thread.sleep(300) } }
+    }
+    private fun hush() { val e = synchronized(lock) { ear.also { ear = null } } ?: return; e.close(); serial.add("note", "Stopped listening") }
+
+    private fun restart() {
+        val t = ear ?: talk ?: throw Cant("The board isn’t connected")
+        if (talk != null && upgrade?.phase == "writing") throw Cant("The radio update is being written. Wait until it ends.")
+        serial.add("note", "Restarting the board")
+        try { t.restart() } catch (e: IOException) { throw Cant(e.message ?: "The cable is gone") }
+    }
+
+    /** A question typed by hand that starts nothing. Jobs go through [start] like those of the screens. */
+    private fun say(op: String) {
+        if (op !in setOf("hello", "ping", "status")) throw Cant("That doesn’t work from here")
+        val e = ear ?: return ask(op).let {}
+        if (e.baud != Talk.SLOW) throw Cant("The Backchatter firmware talks at ${Talk.SLOW} baud")
+        e.ask(op) ?: throw Cant("The board didn’t answer")
     }
 
     /** Gives the board what is left of the Lab's time. It can't be made longer once it runs. */
@@ -127,11 +171,23 @@ object Board {
         while (talk === t) {
             val now = Talk.now()
             if (a.lab == 0L || a.isDestroyed) { shut(); break }
+            val u = upgrade?.takeIf { it.runs }
+            if (u != null) {
+                val d = synchronized(lock) { u.next(now) }
+                if (d == Upgrade.Do.SLOW) t.slower()
+                if (d == Upgrade.Do.RESTART) { serial.add("note", "The board didn’t come back. Restarting it over the cable"); runCatching { t.restart() } }
+                if (!u.runs) dirty = true
+            }
             if (now - ping > 2500) {
                 ping = now
-                if (t.ask("ping", ms = 1200) != null) { missed = 0; if (at == "silent") { at = "ready"; dirty = true } } else if (++missed >= 3 && talk === t) {
-                    // It may have gone back to its first speed.
-                    at = "silent"; dirty = true; t.slower()
+                if (t.ask("ping", ms = 1200) != null) {
+                    missed = 0
+                    // It may have restarted without the phone hearing it.
+                    if (at == "silent") { t.ask("hello")?.let { h -> synchronized(lock) { greeted(h) } }; at = "ready"; dirty = true }
+                } else if (++missed >= 3 && talk === t) {
+                    // It may have gone back to its first speed. While it restarts for the update, silence is normal.
+                    if (u == null) at = "silent"; dirty = true; t.slower()
+                    if (missed == 6 && u == null) { serial.add("note", "Still no answer. Restarting the board"); runCatching { t.restart() } }
                 }
             }
             if (dirty) { dirty = false; Live.tell("board", state(a)) }
@@ -142,7 +198,7 @@ object Board {
     /** Called when a USB device leaves. */
     fun unplugged(name: String) { if (name == device) thread(name = "board gone") { gone() } }
 
-    private fun gone() { val was = talk; if (was != null) { finish("unplugged"); synchronized(lock) { talk = null }; was.close() }; at = "none"; Live.tell("board", mapOf("at" to "none", "ended" to ended)) }
+    private fun gone() { serial.add("note", "The cable came out"); hush(); upgrade = null; val was = talk; if (was != null) { finish("unplugged"); synchronized(lock) { talk = null }; was.close() }; at = "none"; Live.tell("board", mapOf("at" to "none", "ended" to ended)) }
 
     /** Stops the job, locks the board and lets go of the cable. */
     fun shut() {
@@ -156,7 +212,7 @@ object Board {
     }
 
     private fun clear() {
-        hello = emptyMap(); status = emptyMap(); progress = emptyMap(); usb = emptyMap(); update = null; updateFailed = false; ended = null
+        hello = emptyMap(); status = emptyMap(); progress = emptyMap(); usb = emptyMap(); upgrade = null; ended = null
         finds.clear(); recent.clear(); rain.clear(); kinds.clear(); talked.clear(); job = null; last = 0
     }
 
@@ -215,6 +271,7 @@ object Board {
     // ---- what the board says ----
     private fun event(e: JSONObject) {
         fun s(k: String) = Claims.clean(e.optString(k))
+        synchronized(lock) { upgrade?.heard(e.optString("ev") == "hello", e.optLong("t"), e.optJSONObject("radio")?.optString("state"), Talk.now()) }
         when (val ev = e.optString("ev")) {
             "hello" -> { said(true, "hello"); finish("failed"); synchronized(lock) { greeted(e) } }
             "status" -> { synchronized(lock) {
@@ -225,7 +282,6 @@ object Board {
                     "lost" to k?.optLong("lost"), "baud" to k?.optInt("baud"), "temp" to if (e.isNull("temp_c")) null else e.optDouble("temp_c").takeIf { it.isFinite() }, "heap" to e.optInt("heap_kb"), "parts" to parts(e),
                 )
                 adopt(e.optJSONObject("job"))
-                if (update != null && r?.optString("state") == "ready") update = null
             }
                 // The message that ends a job can get lost. The board being idle says the same.
                 if (e.isNull("job")) job?.let { if (it.id != 0 && System.currentTimeMillis() - it.at > 5000) finish("done") }
@@ -236,7 +292,7 @@ object Board {
                 progress = mapOf("channel" to e.optInt("channel"), "step" to e.optInt("step"), "steps" to e.optInt("steps"), "heard" to listOf("mgmt", "data", "ctrl", "other").sumOf { f?.optLong(it) ?: 0 }, "kept" to e.optLong("kept"), "bytes" to e.optLong("bytes"), "missed" to e.optLong("lost_radio"), "fps" to e.optInt("fps"), "rssi" to e.optInt("rssi"), "sent" to e.optLong("sent"), "unsent" to e.optLong("unsent"))
             }
             "usb" -> { said(true, "usb ${s("phase")}"); synchronized(lock) { usb = mapOf("as" to s("as"), "vid" to s("vid"), "pid" to s("pid"), "phase" to s("phase"), "verdict" to (if (e.has("verdict")) s("verdict") else usb["verdict"]), "reads" to e.optInt("reads")) } }
-            "radio.update" -> synchronized(lock) { if (s("phase") == "failed") { update = null; updateFailed = true } else update = e.optInt("percent").coerceIn(0, 100) }
+            "radio.update" -> synchronized(lock) { upgrade?.told(s("phase"), e.optInt("percent"), Talk.now()) }
             else -> synchronized(lock) { finds.event(e) }?.let { said(true, it) }
         }
         dirty = true
@@ -308,7 +364,7 @@ object Board {
     private fun state(a: MainActivity): Map<String, Any?> = synchronized(lock) {
         val w = job
         mapOf(
-            "at" to at, "lab" to a.lab, "hello" to hello, "status" to status, "progress" to progress, "usb" to usb, "update" to update, "updateFailed" to updateFailed,
+            "at" to at, "ear" to ear?.baud, "lab" to a.lab, "hello" to hello, "status" to status, "progress" to progress, "usb" to usb, "update" to upgrade?.takeIf { it.runs }?.percent, "updateAt" to upgrade?.phase, "updateFailed" to (upgrade?.phase == "failed"), "updateWhy" to upgrade?.why,
             "recent" to recent.reversed(), "rain" to rain.toList(), "kinds" to listOf('n', 'a', 'd').map { kinds[it] ?: 0 },
             "talked" to synchronized(talked) { talked.reversed() }, "ended" to ended, "gaps" to talk?.lost,
             "job" to w?.let { mapOf("op" to it.op, "name" to it.name, "at" to it.at, "as" to it.args["as"], "knob" to it.knob, "frames" to it.frames, "size" to (it.pcap?.size ?: it.size.takeIf { _ -> it.out != null })) },
@@ -347,7 +403,9 @@ object Board {
         a.runOnUiThread { a.startActivity(Intent.createChooser(i, name)) }
     }
 
-    private fun type(name: String) = when (name.substringAfterLast('.')) { "pcap" -> "application/vnd.tcpdump.pcap"; "json" -> "application/json"; else -> "application/octet-stream" }
+    private fun type(name: String) = when (name.substringAfterLast('.')) { "pcap" -> "application/vnd.tcpdump.pcap"; "json" -> "application/json"; "txt" -> "text/plain"; else -> "application/octet-stream" }
+    /** The firmware's speed, and the one the chip itself and most other firmware start with. */
+    private val SPEEDS = setOf(Talk.SLOW, 115_200)
     private const val BIG = 64L shl 20
     private val OPS = setOf(
         "wifi.survey", "wifi.capture", "wifi.devices", "wifi.monitor", "wifi.send", "ble.scan", "ble.read", "ble.advertise", "rfid.scan", "rfid.read", "rfid.write", "sdr.spectrum", "sdr.capture",

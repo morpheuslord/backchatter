@@ -87,10 +87,10 @@ class FramesTest {
         val sim = listOfNotNull(System.getenv("BCSIM"), "../../firmware/out/bcsim").map(::File).firstOrNull { it.canExecute() }
         assumeTrue("No simulator", sim != null)
         val p = ProcessBuilder(sim!!.path, "--fast").redirectError(File("/dev/null")).start()
-        val events = CopyOnWriteArrayList<JSONObject>(); val heard = CopyOnWriteArrayList<Heard>(); val finds = Finds(); val whole = CopyOnWriteArrayList<ByteArray>()
+        val events = CopyOnWriteArrayList<JSONObject>(); val heard = CopyOnWriteArrayList<Heard>(); val finds = Finds(); val whole = CopyOnWriteArrayList<ByteArray>(); val log = Serial()
         fun until(ok: () -> Boolean) { val end = System.currentTimeMillis() + 8000; while (!ok()) { assertTrue("Never came: ${events.takeLast(3)}", System.currentTimeMillis() < end); Thread.sleep(10) } }
         try {
-            val t = Talk(Port(p.inputStream.bufferedReader().readLine()), { events += it; synchronized(finds) { finds.event(it) } }, { heard += it }, {}, { s -> synchronized(finds) { finds.samples(s) }?.let { whole += it } })
+            val t = Talk(Port(p.inputStream.bufferedReader().readLine()), { events += it; synchronized(finds) { finds.event(it) } }, { heard += it }, {}, { s -> synchronized(finds) { finds.samples(s) }?.let { whole += it } }, log)
             val hello = t.hello()!!
             assertTrue(hello.getBoolean("simulated")); assertTrue(hello.getJSONArray("ops").length() >= 16)
             assertEquals("lab_closed", t.ask("wifi.survey")!!.getString("err"))
@@ -128,6 +128,26 @@ class FramesTest {
             assertEquals("done", run("sdr.spectrum", mapOf("source" to sdr.getInt("id"), "center_hz" to 2_440_000_000, "bins" to 512, "count" to 3))); assertEquals(3, finds.shots)
             assertEquals("done", run("sdr.capture", mapOf("center_hz" to 2_426_000_000, "rate_hz" to 16_000_000, "samples" to 16380, "count" to 2))); assertEquals(listOf(65520, 65520), whole.map { it.size })
             assertEquals(0, t.lost)
+            val l = log.after(0); assertTrue(l.none { it["kind"] in setOf("text", "noise") }); assertTrue(l.any { it["kind"] == "out" }); assertTrue(l.any { "samples" in it["text"] as String }); assertFalse("112233445566" in log.text())
+            t.close()
+        } finally { p.destroyForcibly() }
+    }
+
+    @Test fun `updates the radio of the simulated board`() {
+        val sim = listOfNotNull(System.getenv("BCSIM"), "../../firmware/out/bcsim").map(::File).firstOrNull { it.canExecute() }
+        assumeTrue("No simulator", sim != null)
+        val p = ProcessBuilder(sim!!.path, "--radio", "outdated").redirectError(File("/dev/null")).start()
+        try {
+            val u = Upgrade(Talk.now()); val seen = CopyOnWriteArrayList<String>()
+            val t = Talk(Port(p.inputStream.bufferedReader().readLine()), { e ->
+                u.heard(e.getString("ev") == "hello", e.getLong("t"), e.optJSONObject("radio")?.optString("state"), Talk.now())
+                if (e.getString("ev") == "radio.update") u.told(e.getString("phase"), e.getInt("percent"), Talk.now())
+                seen += u.phase
+            }, {}, {})
+            assertEquals("outdated", t.hello()!!.getJSONObject("radio").getString("state"))
+            assertTrue(t.ask("radio.update", ms = 4000)!!.getBoolean("ok"))
+            val end = System.currentTimeMillis() + 15_000; while (u.runs && System.currentTimeMillis() < end) { u.next(Talk.now()); Thread.sleep(50) }
+            assertEquals(u.why, "done", u.phase); assertTrue("writing" in seen && "restarting" in seen)
             t.close()
         } finally { p.destroyForcibly() }
     }

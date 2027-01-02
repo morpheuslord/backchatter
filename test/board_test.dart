@@ -43,14 +43,21 @@ Uint8List air([int seed = 0]) { final r = Random(seed); return Uint8List.fromLis
 Rec spectrum(int n) => {'spectrum': {'n': n, 'source': 1, 'center': 2440000000, 'rate': 80000000, 'total': 512, 'loud': false, 'skipped': false, 'values': air(n)}};
 
 late Rec state;
-List<Rec> files = const [];
+List<Rec> files = const [], rows = const [];
+int? ear;
+/// A line of the cable, with the bytes it came as.
+Rec row(int n, String kind, String text, {int type = 3, bool quiet = false, List<int>? raw}) => {'n': n, 'at': now + n * 37, 'kind': kind, 'text': text, 'quiet': quiet, 'raw': kind == 'note' ? null : Uint8List.fromList(raw ?? [1, type, n, 0, ...utf8.encode(text), 1, 2, 3, 4])};
+final said = [
+  row(1, 'note', 'Opened at 921600 baud, looking for the Backchatter firmware'), row(2, 'text', 'ESP-ROM:esp32p4-eco2-20240710', raw: utf8.encode('ESP-ROM:esp32p4-eco2-20240710')), row(3, 'noise', '212 bytes that aren’t text', raw: [for (var i = 0; i < 64; i++) 255 - i]),
+  row(4, 'out', '{"id":1,"op":"status"}', type: 1), row(5, 'in', '{"ev":"status","t":61012,"lab":{"open":true,"left_s":840},"parts":{"rfid":"0x92","display":null}}', quiet: true), row(6, 'log', 'W (1200) radio: the radio chip runs old firmware', type: 0x7f), row(7, 'log', 'E (1300) radio: update stopped at byte 4096', type: 0x7f),
+];
 final calls = <(String, Object?)>[];
 /// What the phone does when a job starts.
 Rec Function(Rec args) begin = (a) => {...state, ...job(a['op'] as String, name: a['name'] as String)};
 Object? answer(MethodCall m) {
   calls.add((m.method, m.arguments));
   return switch (m.method) {
-    'lab' => 800000, 'board.look' || 'board.open' => state, 'board.files' => files, 'board.card' => jsonEncode(card),
+    'lab' => 800000, 'board.look' || 'board.open' => state, 'board.files' => files, 'board.card' => jsonEncode(card), 'board.log' => {'rows': [for (final r in rows) if ((r['n'] as int) > (m.arguments as int)) r], 'ear': ear, 'at': state['at']}, 'board.ndef' => const ['link', 'backchatter.example'], 'board.log.text' => 'lines',
     'board.start' => state = begin(Rec.from(m.arguments as Map)),
     _ => null,
   };
@@ -75,6 +82,8 @@ Future<void> show(WidgetTester t, String name, Widget page, {double w = 412, dou
 }
 List<Rec> starts() => [for (final (m, a) in calls) if (m == 'board.start') Rec.from(a as Map)];
 
+String _hex(List<int> b) => b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+
 void main() {
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(Phone.api, (m) async => answer(m));
@@ -84,7 +93,7 @@ void main() {
     final k = jsonDecode(File('.dart_tool/package_config.json').readAsStringSync())['packages'] as List, root = Uri.parse(k.firstWhere((p) => p['name'] == 'lucide_icons_flutter')['rootUri'] as String).toFilePath();
     await font('packages/lucide_icons_flutter/Lucide', ['$root/assets/lucide.ttf']);
   });
-  setUp(() { Bench.it.reset(); calls.clear(); files = const []; state = ready(); begin = (a) => {...state, ...job(a['op'] as String, name: a['name'] as String)}; });
+  setUp(() { Bench.it.reset(); Feed.it.reset(); rows = said; ear = null; calls.clear(); files = const []; state = ready(); begin = (a) => {...state, ...job(a['op'] as String, name: a['name'] as String)}; });
 
   final pages = <String, (Rec, Widget)>{
     'home': (ready(), const BoardPage()),
@@ -94,6 +103,12 @@ void main() {
     'home-knob': (ready(more: {...job('sdr.spectrum', knob: true)}), const BoardPage()),
     'absent': ({'at': 'none', 'ended': null}, const CardsPage()),
     'old': (ready(can: const ['wifi.survey'], parts: false), const BlePage()),
+    'serial': (ready(), const SerialPage()),
+    'serial-blank': ({'at': 'blank', 'ended': null}, const SerialPage()),
+    'silent': ({'at': 'silent', 'ended': null}, const BoardPage()),
+    'update': (ready(more: {'update': 40, 'updateAt': 'writing'}), const BoardPage()),
+    'update-back': (ready(more: {'update': 100, 'updateAt': 'waiting'}), const BoardPage()),
+    'update-failed': (ready(more: {'updateAt': 'failed', 'updateFailed': true, 'updateWhy': 'The board restarted, but the radio chip still runs its old firmware. You can try again.'}), const BoardPage()),
     'nets': (ready(more: {'found': nets}), const JobPage('wifi.survey')),
     'devices': (ready(more: {...job('wifi.devices'), 'found': nets, 'devices': devices, 'progress': {'channel': 6, 'heard': 1822}}), const WifiDevicesPage()),
     'devices-none': (ready(), const WifiDevicesPage()),
@@ -179,6 +194,67 @@ void main() {
     expect(w.length, 2); expect(w.every((a) => a['uid'] == '0a0b0c0d' && a['key'] == 'f' * 12 && a['trailers'] == null && (a['blocks'] as List).length == 16), isTrue);
     expect(find.textContaining('16 of 44 blocks were written'), findsOneWidget); await shoot(t, 'write-failed');
     expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the serial page reads, decodes, and asks before anything is sent', (t) async {
+    await show(t, 'x', const SerialPage(), keep: true);
+    expect(find.textContaining('left_s'), findsNothing); expect(find.textContaining('ESP-ROM'), findsOneWidget);
+    await t.tap(find.text('Binary')); await settle(t); expect(find.textContaining('01000101 01010011 01010000'), findsOneWidget); await shoot(t, 'serial-bin');
+    await t.tap(find.text('Hex')); await settle(t); expect(find.textContaining('45 53 50 2d'), findsOneWidget);
+    await t.tap(find.text('With heartbeat')); await settle(t); await t.tap(find.textContaining('7b 22 65 76').last); await settle(t); await settle(t); await shoot(t, 'serial-message');
+    expect(find.text('lab.left_s'), findsOneWidget); expect(find.text('840'), findsOneWidget); expect(find.text('Version 1'), findsOneWidget);
+    await t.tap(find.byIcon(LucideIcons.arrowLeft).last); await settle(t); await settle(t);
+    Future<void> send(String s) async { await t.enterText(find.byType(TextField), s); await t.tap(find.text('Send')); await settle(t); }
+    await send('wifi.send kind=probe channel=6 count=5'); expect(find.text('Run wifi.send?'), findsOneWidget); expect(starts(), isEmpty); await shoot(t, 'serial-ask');
+    await t.tap(find.text('Run it')); await settle(t); expect(starts().single['args'], {'kind': 'probe', 'channel': 6, 'count': 5});
+    await send('status'); expect(calls.where((c) => c.$1 == 'board.say').single.$2, 'status');
+    await t.pumpWidget(const SizedBox()); await t.pump(const Duration(seconds: 1)); expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a silent board can still be listened to', (t) async {
+    state = {'at': 'silent', 'ended': null};
+    await show(t, 'x', const SerialPage(), keep: true);
+    await t.tap(find.text('Just listen')); await settle(t); expect(calls.where((c) => c.$1 == 'board.listen').single.$2, 115200);
+    ear = 115200; await settle(t); expect(find.text('Listening at 115200 baud'), findsOneWidget);
+    await t.pumpWidget(const SizedBox()); expect(calls.last.$1, 'board.hush');
+  });
+
+  testWidgets('a block opens into its parts', (t) async {
+    await show(t, 'x', const CardPage('Card dead1001 2027-01-02 10.00.00.json'), keep: true);
+    await t.scrollUntilVisible(find.text('Keys and access rules').first, 200, scrollable: find.byType(Scrollable).first); await settle(t);
+    await t.tap(find.text('Keys and access rules').first); await settle(t); await shoot(t, 'block');
+    expect(find.textContaining('Key A changes keys and rules.'), findsOneWidget); expect(t.takeException(), isNull); await t.pumpWidget(const SizedBox());
+  });
+
+  test('typed commands', () {
+    expect(typed('wifi.survey channels=[1, 6] dwell_ms=300').$2, {'channels': [1, 6], 'dwell_ms': 300});
+    // An ID of digits only stays text.
+    expect(typed('rfid.read uid=12345678').$2, {'uid': '12345678'}); expect(typed('ble.advertise name="My board"').$2, {'name': 'My board'});
+    final (op, args, wrong) = typed('{"id":4,"op":"ble.scan","active":true}'); expect([op, args, wrong], ['ble.scan', {'active': true}, null]);
+    for (final s in ['', 'link.baud baud=3000000', 'lab.open seconds=900', 'rm', 'wifi.survey 6', 'wifi.survey foo=1', '{"op":', 'display.chip']) { expect(typed(s).$3, isNotNull, reason: s); }
+  });
+
+  test('blocks say only what their bytes show', () {
+    Rec c(Map<int, String> b, {String uid = 'dead1001', int size = 16, String type = 'mifare-1k', int blocks = 64}) => {'uid': uid, 'type': type, 'blocks': blocks, 'block_bytes': size, 'read': <Rec>[for (final e in b.entries) {'block': e.key, 'data': e.value, 'key': null, 'key_type': null}]};
+    List<Bit> of(Rec k, int n) => taken(k, (k['read'] as List<Rec>).firstWhere((b) => b['block'] == n), message(k)?.blocks ?? const {});
+    // The rules every new card has, and the ones of a card with NFC data.
+    expect(access(unhex('000000000000ff078069ffffffffffff')), [0, 0, 0, 1]); expect(access(unhex('00000000000078778869ffffffffffff')), [4, 4, 4, 3]); expect(access(unhex('000000000000ff078169ffffffffffff')), isNull);
+    final mad = c({0: 'dead1001d2${'00' * 11}', 1: '140103e103e103e103e103e103e103e1', 2: '03e1' * 8, 3: '000000000000787788c1ffffffffffff', 4: '0000030bd1010755026162632e6e6cfe', 5: '00' * 16, 6: '00' * 16, 8: '05000000faffffff0500000000ff00ff', 9: '05000000faffffff0500000000ff00fe'});
+    final m = message(mad)!; expect(m.blocks, {4}); expect(_hex(m.bytes), 'd1010755026162632e6e6c');
+    expect(blockName(mad, 1, m.blocks), 'List of what each sector is for'); expect(blockName(mad, 4, m.blocks), 'NFC data'); expect(blockName(mad, 5, m.blocks), isNull);
+    expect(blockName(mad, 8, const {}), 'A number, stored three times: 5'); expect(blockName(mad, 9, const {}), isNull);
+    expect(of(mad, 0)[1].says, 'Doesn’t fit the ID'); expect(of(c({0: 'dead100162${'00' * 11}'}), 0)[1].says, 'Fits the ID');
+    // One wrong byte in the list, and nothing is claimed.
+    expect(message(c({1: '150103e103e103e103e103e103e103e1', 2: '03e1' * 8, 3: '000000000000787788c1ffffffffffff', 4: '0000030bd1010755026162632e6e6cfe'})), isNull);
+    final tag = c({0: '04112233', 1: '44556677', 2: '00480000', 3: 'e1101200', 4: '0103a00c', 5: '34030bd1', 6: '01075502', 7: '6162632e', 8: '6e6cfe00'}, uid: '04112244556677', size: 4, type: 'ntag213', blocks: 45);
+    expect(_hex(message(tag)!.bytes), 'd1010755026162632e6e6c'); expect(of(tag, 3)[2].says, '144 bytes'); expect(of(tag, 2)[0].says, 'Fits the ID');
+    expect(message(c({3: 'e1101200', 4: '03ff0fff'}, size: 4, type: 'ntag213')), isNull); expect(message(c({3: 'e1101200', 4: '03200000'}, size: 4)), isNull);
+  });
+
+  test('a message opens into its fields', () {
+    final b = [1, 0x10, 5, 1, 1, 6, 0xcc, 2, 0x40, 0x42, 0x0f, 0, 0, 0, 0, 0, 0x2c, 1, 3, 0, 8, 2, 3, 9, 9, 9, 9];
+    expect([for (final x in opened(b)) x.says], containsAll(['Wi-Fi', '6', '-52 dBm', 'sent by the board', '1.000000 s', '300 bytes', '3 bytes'])); expect(opened(b).expand((x) => x.bytes), b);
+    expect(shown([0, 65, 255], 'bin'), '00000000 01000001 11111111'); expect(shown([0, 65, 255], 'text'), '.A.'); expect(fields('{"a":{"b":[1,2]},"c":null}'), [('a.b', '1, 2'), ('c', 'null')]);
   });
 
   test('the same card opens with the keys it was read with, and nothing dangerous is written', () {
