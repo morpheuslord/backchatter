@@ -138,13 +138,15 @@ class FramesTest {
         assumeTrue("No simulator", sim != null)
         val p = ProcessBuilder(sim!!.path, "--radio", "outdated").redirectError(File("/dev/null")).start()
         try {
-            val u = Upgrade(Talk.now()); val seen = CopyOnWriteArrayList<String>()
+            var u = Upgrade(Talk.now()); val seen = CopyOnWriteArrayList<String>()
             val t = Talk(Port(p.inputStream.bufferedReader().readLine()), { e ->
                 u.heard(e.getString("ev") == "hello", e.getLong("t"), e.optJSONObject("radio")?.optString("state"), Talk.now())
                 if (e.getString("ev") == "radio.update") u.told(e.getString("phase"), e.getInt("percent"), Talk.now())
                 seen += u.phase
             }, {}, {})
             assertEquals("outdated", t.hello()!!.getJSONObject("radio").getString("state"))
+            // As in the app, it is followed from the moment it is asked for.
+            u = Upgrade(Talk.now()); seen.clear()
             assertTrue(t.ask("radio.update", ms = 4000)!!.getBoolean("ok"))
             val end = System.currentTimeMillis() + 15_000; while (u.runs && System.currentTimeMillis() < end) { u.next(Talk.now()); Thread.sleep(50) }
             assertEquals(u.why, "done", u.phase); assertTrue("writing" in seen && "restarting" in seen)
