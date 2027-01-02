@@ -1,7 +1,10 @@
 # One image for api, ingest, worker, ai and egress. The compose file picks the command.
-FROM golang:1.26-trixie AS age
+# age/go.mod pins age and what it's made of: its own release holds an older cryptography package with known problems.
+FROM golang:1.27-trixie AS age
 ENV CGO_ENABLED=0
-RUN go install -trimpath -ldflags="-s -w" filippo.io/age/cmd/age@v1.4.0 filippo.io/age/cmd/age-keygen@v1.4.0
+WORKDIR /src
+COPY age/go.mod age/go.sum ./
+RUN go build -trimpath -ldflags="-s -w" -o /go/bin/ filippo.io/age/cmd/age filippo.io/age/cmd/age-keygen
 
 # pg_dump must not be older than the database, and Debian's own is. These come from the same release as the database image.
 FROM postgres:18-trixie AS pg
