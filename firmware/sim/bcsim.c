@@ -3,7 +3,7 @@
 // the tests. Every frame it "hears" is invented here.
 //
 //   bcsim [--radio ready|outdated|offline] [--host allow|block|none]
-//         [--tag classic|ntag|none] [--no-rfid] [--no-display] [--fast]
+//         [--tag classic|ntag|none] [--no-rfid] [--no-display] [--reset] [--fast]
 //
 // Prints the port to open on the first line.
 #define _GNU_SOURCE
@@ -477,7 +477,7 @@ int main(int argc, char **argv)
     S.host = "allow";
     S.radio = "ready";
     const char *tag = "classic";
-    bool rfid = true, display = true;
+    bool rfid = true, display = true, reset = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--fast")) {
             S.speed = 10;
@@ -489,10 +489,12 @@ int main(int argc, char **argv)
             tag = argv[++i];
         } else if (!strcmp(argv[i], "--no-rfid")) {
             rfid = false;
+        } else if (!strcmp(argv[i], "--reset")) { // starts once someone talks to it, like a board that opening the port restarts
+            reset = true;
         } else if (!strcmp(argv[i], "--no-display")) {
             display = false;
         } else {
-            fprintf(stderr, "usage: bcsim [--radio ready|outdated|offline] [--host allow|block|none] [--tag classic|ntag|none] [--no-rfid] [--no-display] [--fast]\n");
+            fprintf(stderr, "usage: bcsim [--radio ready|outdated|offline] [--host allow|block|none] [--tag classic|ntag|none] [--no-rfid] [--no-display] [--reset] [--fast]\n");
             return 2;
         }
     }
@@ -507,6 +509,13 @@ int main(int argc, char **argv)
     printf("%s\n", ttyname(slave));
     fflush(stdout);
     fcntl(S.fd, F_SETFL, O_NONBLOCK);
+
+    if (reset) {
+        struct pollfd p = {.fd = S.fd, .events = POLLIN};
+        char gone[512];
+        poll(&p, 1, -1);
+        (void)!read(S.fd, gone, sizeof(gone));
+    }
 
     srand(1);
     uint64_t t0 = real_ms();
