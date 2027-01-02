@@ -694,7 +694,7 @@ async def cleaning_state(b=In):
                   "oldest": min((counts[k]["oldest"] for k in ks if k in counts), default=None)}
                  for n, (ks, d) in cleaning.KEEP_GROUPS.items()] + [await ble.kept()],
         "runs": await db.rows("SELECT * FROM cleanings ORDER BY id DESC LIMIT 30"),
-        "files_through_tunnel": await db.setting("files_through_tunnel", False),
+        "files_through_tunnel": await cleaning.files_anywhere(),
         "jobs": await db.rows("SELECT * FROM jobs")}
 
 
