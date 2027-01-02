@@ -19,7 +19,7 @@ part 'board_air.dart';
 part 'board_cards.dart';
 
 const _poses = {'keyboard': 'Keyboard', 'storage': 'Drive', 'serial': 'Serial'};
-const _untried = 'This hasn’t been tried on a real board yet, only on a simulated one.';
+const _untried = 'The connection and reading a MIFARE card worked on a real board. Wi-Fi, Bluetooth and the spectrum have only run on a simulated one so far.';
 const _yours = 'Only for devices and networks you own or may test.';
 String _pose(Object? as) => switch (as) { 'storage' => 'drive', 'serial' => 'serial port', _ => 'keyboard' };
 String _safe(Object? s) => switch (s) { 'open' => 'open', 'enterprise' => 'company login', 'owe' => 'open, encrypted', null || '' => '', _ => '$s'.toUpperCase() };
@@ -262,6 +262,7 @@ class _BoardPageState extends State<BoardPage> {
     return Page(title: 'Aux board', actions: [chip], bottom: b.runs ? _bar(context, const []) : null, children: [
       _Figure(s: s),
       ?_ended(context),
+      if (radio == 'starting') const Note('The board’s radio is starting. This can take 15 seconds after it’s plugged in.', state: 'wait', icon: LucideIcons.hourglass),
       if (radio == 'offline') const Note('The board’s radio chip doesn’t answer. Unplug the board and plug it in again. Cards and the USB test still work.', state: 'wait', icon: LucideIcons.circleAlert),
       if (radio == 'outdated') Note('Radio jobs need the radio update.', state: 'wait', icon: LucideIcons.circleAlert, action: 'Update radio', onAction: () => setState(() => later = false)),
       const Head('Wi-Fi'),
@@ -286,7 +287,7 @@ class _BoardPageState extends State<BoardPage> {
       ..._captures(context),
       const Head('The board'),
       Totals([('Chip', temp == null ? 'Unknown' : '${temp.round()} °C'), ('Radio', switch (radio) { 'ready' => 'Ready', 'outdated' => 'Old', 'offline' => 'Silent', _ => 'Starting' }), ('Lost packets', '$lost')]),
-      Facts([('Board', b.hello['board'] as String?), ('Firmware', b.hello['fw'] as String?), ('Radio firmware', (status['radio'] as Map?)?['fw'] as String?), ('Link speed', status['baud'] == null ? null : '${status['baud']} baud'), ('Free memory', status['heap'] == null ? null : '${status['heap']} KB'), if (b.hello['simulated'] == true) ('Kind', 'Simulator. What it hears is made up.')], first: true),
+      Facts([('Board', b.hello['board'] as String?), ('Firmware', b.hello['fw'] as String?), ('Radio firmware', (status['radio'] as Map?)?['fw'] as String? ?? 'Not known yet'), ('Link speed', status['baud'] == null ? null : '${status['baud']} baud'), ('Free memory', status['heap'] == null ? null : '${status['heap']} KB'), if (b.hello['simulated'] == true) ('Kind', 'Simulator. What it hears is made up.')], first: true),
       Line(icon: LucideIcons.messagesSquare, title: talk ? 'Hide the messages' : 'Show what the board and phone say', end: const SizedBox(), onTap: () => setState(() => talk = !talk)),
       if (talk) _draw(330, _Talk(recs2(s['talked']), context.t), 'The last messages between the board and the phone'),
       if (b.hello['simulated'] != true) const Note(_untried),
@@ -303,7 +304,7 @@ class _BoardPageState extends State<BoardPage> {
     return [
       Padding(padding: const EdgeInsets.fromLTRB(24, 12, 24, 8), child: Text(failed ? 'The radio update failed' : pc == 100 ? 'The board is restarting' : going ? '${pc ?? 0}%' : 'The radio needs an update', textAlign: TextAlign.center, style: sans(going && pc != 100 ? 30 : 19, w: 600, c: failed ? t.stop : t.ink))),
       if (going) _draw(44, _Bars((pc ?? 0) / 100, t), 'Radio update, ${pc ?? 0} percent'),
-      Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 18), child: Text(going ? 'Keep the cable in.' : failed ? 'The old firmware is still there. You can try again.' : 'The chip that listens runs ${(status['radio'] as Map?)?['fw'] ?? 'other'} firmware. The right one is on the board, ready to install.', textAlign: TextAlign.center, style: sans(14.5, c: t.dim))),
+      Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 18), child: Text(going ? 'Keep the cable in.' : failed ? 'The old firmware is still there. You can try again.' : 'The chip that listens runs other firmware than the board expects. The right one is on the board, ready to install.', textAlign: TextAlign.center, style: sans(14.5, c: t.dim))),
       if (!going) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(spacing: 8, children: [
         Btn('Later', () => setState(() => later = true), kind: Kind.outline, wide: true),
         Btn('Update radio', () => attempt(context, () => Phone.ask('board.update')), wide: true),

@@ -90,6 +90,7 @@ void main() {
     'home': (ready(), const BoardPage()),
     'home-bare': (ready(rfid: null, display: null), const BoardPage()),
     'home-old': (ready(can: const ['wifi.survey', 'wifi.capture', 'zigbee.survey', 'zigbee.capture', 'usb.test'], parts: false, sdr: const []), const BoardPage()),
+    'home-starting': (ready(more: {'status': {'radio': {'state': 'starting', 'fw': null}, 'temp': 38.0, 'lost': 0, 'baud': 2000000}}), const BoardPage()),
     'home-knob': (ready(more: {...job('sdr.spectrum', knob: true)}), const BoardPage()),
     'absent': ({'at': 'none', 'ended': null}, const CardsPage()),
     'old': (ready(can: const ['wifi.survey'], parts: false), const BlePage()),
