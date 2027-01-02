@@ -236,6 +236,8 @@ class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, priv
         hello(3)
         return false
     }
+    /** Restarts the chip and listens to the text it prints by itself, which comes at a slower speed. */
+    fun startUp() { wire.speed(PLAIN); baud = PLAIN; wire.restart() }
     fun restart() { if (baud == FAST) slower(); wire.restart() }
     fun slower() { runCatching { wire.speed(SLOW) }; baud = SLOW }
 
@@ -244,6 +246,8 @@ class Talk(private val wire: Wire, private val event: (JSONObject) -> Unit, priv
     companion object {
         const val SLOW = 921_600
         const val FAST = 2_000_000
+        /** The speed of the chip itself and of most other firmware. */
+        const val PLAIN = 115_200
         fun now() = System.nanoTime() / 1_000_000
     }
 }

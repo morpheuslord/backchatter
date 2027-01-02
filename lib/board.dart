@@ -171,6 +171,7 @@ class _LiveState extends State<_Live> {
       'ask' => ('The board is here', 'Android asks once per plug whether Backchatter may use it.', 'Connect', open),
       'silent' => ('The board doesn’t answer', 'Unplug it, wait a few seconds and plug it in again. Some cables only carry power.', 'Try again', open),
       'blank' => ('The board needs its firmware', 'It is running, but not the Backchatter firmware. Put that on once from a computer. The steps are in the docs, under Add-on board.', 'Try again', open),
+      'loop' => ('The chip starts over and over', 'Most likely it has the firmware file for the other chip version. This chip needs the file ending in ${b.s['needs']}.bin. Put it on from a computer.', 'Try again', open),
       'version' => ('The versions don’t match', 'The board’s firmware is made for another version of this app. Update both.', 'Try again', open),
       _ => ('Connecting', 'The board may restart when the phone connects.', '', open),
     };

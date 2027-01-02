@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
 
 /** Talks to the ESP32-P4 Nano on the USB-C port. Answers every "board.…" question, on a background thread. */
 object Board {
-    /** none, wrong, ask, opening, silent, blank, version, ready */
+    /** none, wrong, ask, opening, silent, blank, loop, version, ready */
     @Volatile private var at = "none"
     private var talk: Talk? = null
     /** The open port while the app only listens, because the board doesn't answer or runs something else. */
@@ -37,6 +37,8 @@ object Board {
     private var progress = emptyMap<String, Any?>()
     private var usb = emptyMap<String, Any?>()
     private var upgrade: Upgrade? = null
+    /** The firmware file a chip that starts over and over most likely needs. */
+    private var needs: String? = null
     private val finds = Finds()
     private val recent = ArrayDeque<Map<String, Any?>>()
     private val rain = ArrayDeque<List<Long>>()
@@ -100,7 +102,7 @@ object Board {
         if (talk != null) return
         val l = Usb.manager(c).deviceList.values
         val d = l.firstOrNull(Ch343::fits)
-        at = if (d == null) { if (l.isEmpty()) "none" else "wrong" } else if (!Usb.manager(c).hasPermission(d)) "ask" else if (at in setOf("silent", "blank", "version", "opening")) at else "plugged"
+        at = if (d == null) { if (l.isEmpty()) "none" else "wrong" } else if (!Usb.manager(c).hasPermission(d)) "ask" else if (at in setOf("silent", "blank", "loop", "version", "opening")) at else "plugged"
     }
 
     @Synchronized private fun open(a: MainActivity) {
@@ -118,6 +120,12 @@ object Board {
         val h = t.hello(4) ?: if (t.foreign > 0) null else { serial.add("note", "No answer. Restarting the board"); runCatching { t.restart() }; t.hello() }
         if (h == null) {
             at = if (t.foreign > 0) "version" else if (t.bytes > 0) "blank" else "silent"
+            if (at == "blank") {
+                serial.add("note", "Reading the chip’s own start-up text at ${Talk.PLAIN} baud")
+                val from = serial.last
+                runCatching { t.startUp(); Thread.sleep(3000) }
+                needs = Serial.loops(serial.after(from).map { it["text"] as String })?.also { at = "loop" }
+            }
             synchronized(lock) { if (talk === t) talk = null }
             t.close()
             serial.add("note", "No answer from the Backchatter firmware. Closed")
@@ -364,7 +372,7 @@ object Board {
     private fun state(a: MainActivity): Map<String, Any?> = synchronized(lock) {
         val w = job
         mapOf(
-            "at" to at, "ear" to ear?.baud, "lab" to a.lab, "hello" to hello, "status" to status, "progress" to progress, "usb" to usb, "update" to upgrade?.takeIf { it.runs }?.percent, "updateAt" to upgrade?.phase, "updateFailed" to (upgrade?.phase == "failed"), "updateWhy" to upgrade?.why,
+            "at" to at, "needs" to needs, "ear" to ear?.baud, "lab" to a.lab, "hello" to hello, "status" to status, "progress" to progress, "usb" to usb, "update" to upgrade?.takeIf { it.runs }?.percent, "updateAt" to upgrade?.phase, "updateFailed" to (upgrade?.phase == "failed"), "updateWhy" to upgrade?.why,
             "recent" to recent.reversed(), "rain" to rain.toList(), "kinds" to listOf('n', 'a', 'd').map { kinds[it] ?: 0 },
             "talked" to synchronized(talked) { talked.reversed() }, "ended" to ended, "gaps" to talk?.lost,
             "job" to w?.let { mapOf("op" to it.op, "name" to it.name, "at" to it.at, "as" to it.args["as"], "knob" to it.knob, "frames" to it.frames, "size" to (it.pcap?.size ?: it.size.takeIf { _ -> it.out != null })) },
@@ -404,8 +412,7 @@ object Board {
     }
 
     private fun type(name: String) = when (name.substringAfterLast('.')) { "pcap" -> "application/vnd.tcpdump.pcap"; "json" -> "application/json"; "txt" -> "text/plain"; else -> "application/octet-stream" }
-    /** The firmware's speed, and the one the chip itself and most other firmware start with. */
-    private val SPEEDS = setOf(Talk.SLOW, 115_200)
+    private val SPEEDS = setOf(Talk.SLOW, Talk.PLAIN)
     private const val BIG = 64L shl 20
     private val OPS = setOf(
         "wifi.survey", "wifi.capture", "wifi.devices", "wifi.monitor", "wifi.send", "ble.scan", "ble.read", "ble.advertise", "rfid.scan", "rfid.read", "rfid.write", "sdr.spectrum", "sdr.capture",
