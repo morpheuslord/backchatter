@@ -249,7 +249,7 @@ def main():
     tag = {"blocks": {}}
     seen, ended = None, False
     until = time.monotonic() + (seconds if job and reply["ok"] else 300 if args.op == "radio.update" and reply["ok"] else 0)
-    ping_at, restarted = 0, False
+    ping_at, asked, restarted = 0, False, False
     try:
         while time.monotonic() < until:
             if job and time.monotonic() >= ping_at:
@@ -273,8 +273,11 @@ def main():
                 if args.op == "radio.update":
                     if body.get("phase") == "failed":
                         break
-                    restarted = restarted or body["ev"] == "hello"
-                    if restarted and body.get("radio", {}).get("state") in ("ready", "outdated"):
+                    # The hello after the restart can get lost.
+                    state = body.get("radio", {}).get("state")
+                    restarted = restarted or body["ev"] == "hello" or (asked and state not in (None, "updating"))
+                    asked = asked or body.get("phase") == "restarting"
+                    if restarted and state in ("ready", "outdated"):
                         break
             elif kind == PACKET and pcap:
                 pcap.add(parse_packet(body))
@@ -311,4 +314,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

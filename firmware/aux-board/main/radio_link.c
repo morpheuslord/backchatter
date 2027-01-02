@@ -106,9 +106,12 @@ static bool connect_radio(void)
         snprintf(running, sizeof(running), "unknown");
     }
     ESP_LOGI(TAG, "it runs %s%s", ours ? "our firmware " : "other firmware, version ", running);
-    if (!ours || strcmp(running, BC_FW_VERSION)) {
+    // What counts is the radio firmware stored here, not our own version.
+    bundle_t b;
+    const char *wanted = find_bundle(&b) ? b.version : BC_FW_VERSION;
+    if (!ours || strncmp(running, wanted, sizeof(b.version))) {
         if (update_unproven) {
-            ESP_LOGE(TAG, "the update did not take, the radio chip still runs its old firmware");
+            ESP_LOGE(TAG, "the update did not take: the radio chip runs %s, not %s", running, wanted);
             update_failed();
         }
         post_radio_state(BC_RADIO_OUTDATED, running);

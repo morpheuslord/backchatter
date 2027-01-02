@@ -13,6 +13,7 @@ test: out/test_core out/test_rfid out/test_ui out/bcsim
 	./out/test_core
 	./out/test_rfid
 	./out/test_ui
+	python3 -I tests/test_pack.py
 	python3 -I tests/test_link.py out/bcsim
 
 out/bcsim: sim/bcsim.c $(FAKES) $(CORE) $(wildcard components/*/include/*.h)

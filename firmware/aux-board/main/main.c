@@ -193,6 +193,7 @@ static void control(void *arg)
     };
     static uint8_t rx[512];
     ctl_task = xTaskGetCurrentTaskHandle();
+    vTaskDelay(pdMS_TO_TICKS(20)); // the other end needs a pause to follow the new speed
     uart_write_bytes(PHONE_UART, "", 1); // a zero byte ends whatever the boot code printed
     bc_ctl_init(&ctl, &ops, (uint64_t)esp_timer_get_time() / 1000);
     esp_log_set_vprintf(log_to_phone);
