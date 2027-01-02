@@ -1,5 +1,6 @@
 // The display's screens. With a folder as argument, also saves each as a PBM picture.
 #include "bc_ui.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,9 @@ static void shot(const char *name)
         return;
     }
     snprintf(path, sizeof(path), "%s/%s.pbm", dir, name);
-    FILE *f = fopen(path, "w");
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+    CHECK(f);
     fprintf(f, "P1 128 64\n");
     for (int y = 0; y < 64; y++) {
         for (int x = 0; x < 128; x++) {
