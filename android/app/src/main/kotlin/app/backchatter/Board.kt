@@ -253,7 +253,7 @@ object Board {
     /** What is plugged into the board's pins. Null when its firmware is too old to say. */
     private fun parts(e: JSONObject) = e.optJSONObject("parts")?.let { p -> listOf("rfid", "display").associateWith { k -> if (p.isNull(k)) null else Claims.clean(p.optString(k)) } }
 
-    private fun radio(r: JSONObject?) = mapOf("state" to Claims.clean(r?.optString("state")), "fw" to Claims.clean(r?.optString("fw")))
+    private fun radio(r: JSONObject?) = mapOf("state" to Claims.clean(r?.optString("state")), "fw" to r?.takeIf { !it.isNull("fw") }?.optString("fw")?.let { if (it == "unknown") "Too old to say" else Claims.clean(it) })
     private fun greeted(e: JSONObject) {
         val o = e.optJSONArray("ops")
         hello = mapOf("board" to Claims.clean(e.optString("board")), "fw" to Claims.clean(e.optString("fw")), "simulated" to e.optBoolean("simulated"), "ops" to List(minOf(o?.length() ?: 0, 64)) { Claims.clean(o!!.optString(it)) }, "sdr" to sources(e.optJSONArray("sdr")))
